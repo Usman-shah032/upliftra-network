@@ -93,3 +93,14 @@ export type Faq = {
   question: string
   answer: string
 }
+
+/**
+ * One section of a long-form information page such as the privacy or terms
+ * draft. `id` is used as the anchor for the on-page navigation.
+ */
+export type LegalSection = {
+  id: string
+  title: string
+  paragraphs: string[]
+  items?: string[]
+}

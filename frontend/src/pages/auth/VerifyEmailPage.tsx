@@ -1,7 +1,10 @@
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import { usePageMeta } from '../../hooks/usePageMeta'
 
 function VerifyEmailPage() {
+  usePageMeta('Verify your email', 'Confirm the email address for your Upliftra Network account.')
+
   return (
     <div className="w-full">
       <div className="mb-8 text-center lg:hidden">
@@ -26,25 +29,25 @@ function VerifyEmailPage() {
         </h1>
 
         <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-[#5e6b7d]">
-          We've sent a verification link to your email address. Please check
-          your inbox and click the link to verify your Upliftra Network
-          account.
+          When accounts launch, a verification link will be sent to the email
+          address you register with, and this page will confirm it.
         </p>
       </div>
 
       <div className="mt-8 rounded-2xl border border-[#dce3ec] bg-white p-5 text-center shadow-sm">
         <p className="text-sm font-semibold text-[#172033]">
-          Didn't receive the email?
+          Email verification is under development
         </p>
 
         <p className="mt-2 text-xs leading-5 text-[#8b96a7]">
-          Check your spam or junk folder. You can also request a new
-          verification email.
+          No verification email has been sent. Accounts are not available
+          yet, so there is nothing to verify at the moment.
         </p>
 
         <button
           type="button"
-          className="mt-4 inline-flex h-11 items-center justify-center rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#1769e0] transition hover:border-[#1769e0] hover:bg-[#f8faff]"
+          disabled
+          className="mt-4 inline-flex h-11 items-center justify-center rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#1769e0] opacity-60"
         >
           Resend verification email
         </button>

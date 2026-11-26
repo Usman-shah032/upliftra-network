@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Course, CourseCategory, CourseLevel } from "../../types/content";
 import { courseCategories, courses, getCourseCategory } from "../../data/courses";
+import { usePageMeta } from "../../hooks/usePageMeta";
 
 const categoryStyles: Record<CourseCategory, string> = {
 "Information Technology": "bg-blue-50 text-blue-700",
@@ -28,6 +29,11 @@ Advanced: "bg-red-50 text-red-700",
 };
 
 export default function LearningPage() {
+usePageMeta(
+"Learning",
+"Browse Upliftra Network courses and learning paths across technology, AI and data, business, healthcare, design, finance and career development.",
+);
+
 const resultsRef = useRef<HTMLDivElement | null>(null);
 const [search, setSearch] = useState("");
 const [appliedSearch, setAppliedSearch] = useState("");

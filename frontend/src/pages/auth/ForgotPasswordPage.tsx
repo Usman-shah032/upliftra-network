@@ -1,10 +1,16 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import InfoNotice from '../../components/feedback/InfoNotice'
+import { usePageMeta } from '../../hooks/usePageMeta'
 
 function ForgotPasswordPage() {
   const [submitted, setSubmitted] = useState(false)
 
+  usePageMeta('Forgot password', 'Request password reset instructions for your Upliftra Network account.')
+
+  // Password recovery is not implemented. The native submission is stopped
+  // so the email address never reaches the URL, and no reset email is sent.
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setSubmitted(true)
@@ -40,9 +46,14 @@ function ForgotPasswordPage() {
 
             <p className="mt-3 text-sm leading-6 text-[#5e6b7d]">
               Enter the email address associated with your Upliftra account
-              and we'll send you instructions to reset your password.
+              to request password reset instructions.
             </p>
           </div>
+
+          <InfoNotice title="Password recovery is under development." className="mb-6">
+            Accounts are not available yet. This form is a preview and does
+            not send an email or store the address you enter.
+          </InfoNotice>
 
           <form
             className="space-y-5"
@@ -86,22 +97,22 @@ function ForgotPasswordPage() {
           </p>
         </>
       ) : (
-        <div className="text-center">
+        <div className="text-center" role="status">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#eff6ff]">
-            <span className="text-2xl text-[#1769e0]">✓</span>
+            <span className="text-2xl text-[#1769e0]">i</span>
           </div>
 
           <p className="mt-6 text-sm font-semibold text-[#1769e0]">
-            Check your inbox
+            Under development
           </p>
 
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#172033]">
-            Reset link sent
+            Password recovery is not available yet
           </h1>
 
           <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-[#5e6b7d]">
-            If an account exists with that email address, you'll receive
-            instructions to reset your password.
+            No email was sent and nothing was stored. Account recovery will
+            work once accounts and authentication launch.
           </p>
 
           <Link
@@ -116,7 +127,7 @@ function ForgotPasswordPage() {
             onClick={() => setSubmitted(false)}
             className="mt-4 text-sm font-semibold text-[#1769e0] transition hover:text-[#0b1f3a]"
           >
-            Try another email
+            Back to the form
           </button>
         </div>
       )}

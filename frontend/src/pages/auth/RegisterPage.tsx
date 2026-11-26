@@ -1,10 +1,23 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import InfoNotice from '../../components/feedback/InfoNotice'
+import { usePageMeta } from '../../hooks/usePageMeta'
 
 function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+  const [attempted, setAttempted] = useState(false)
+
+  usePageMeta('Create your account', 'Join Upliftra Network as a student, professional, mentor or recruiter.')
+
+  // Registration is not implemented. Stop the browser's native submission,
+  // which would otherwise reload the page with every field (including the
+  // password) in the URL query string. Nothing is read, stored or sent.
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAttempted(true)
+  }
 
   return (
     <div className="w-full">
@@ -31,7 +44,12 @@ function RegisterPage() {
         </p>
       </div>
 
-      <form className="space-y-5">
+      <InfoNotice title="Registration is under development." className="mb-6">
+        Accounts are not available yet. This form is a preview and does not
+        submit, store or send anything you type.
+      </InfoNotice>
+
+      <form className="space-y-5" onSubmit={handleSubmit}>
         <div>
           <label
             htmlFor="fullName"
@@ -157,21 +175,22 @@ function RegisterPage() {
           />
 
           <span className="text-sm leading-5 text-[#5e6b7d]">
-            I agree to Upliftra Network's{' '}
+            I have read the draft{' '}
             <Link
               to="/terms"
               className="font-semibold text-[#1769e0] hover:text-[#0b1f3a]"
             >
-              Terms of Service
+              Terms and Conditions
             </Link>{' '}
-            and{' '}
+            and draft{' '}
             <Link
               to="/privacy"
               className="font-semibold text-[#1769e0] hover:text-[#0b1f3a]"
             >
               Privacy Policy
             </Link>
-            .
+            . Both are under review and will apply once approved and accounts
+            launch.
           </span>
         </label>
 
@@ -181,6 +200,16 @@ function RegisterPage() {
         >
           Create account
         </button>
+
+        {attempted && (
+          <p
+            role="status"
+            className="rounded-xl border border-[#dce3ec] bg-[#f4f7fb] px-4 py-3 text-sm leading-6 text-[#5e6b7d]"
+          >
+            Nothing was submitted. Registration will open once authentication
+            launches.
+          </p>
+        )}
       </form>
 
       <div className="my-7 flex items-center gap-4">
@@ -193,13 +222,18 @@ function RegisterPage() {
 
       <button
         type="button"
-        className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#172033] shadow-sm transition hover:border-[#1769e0] hover:bg-[#f8faff]"
+        disabled
+        aria-describedby="google-signup-note"
+        className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#172033] shadow-sm opacity-60"
       >
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f4f7fb] text-xs font-bold text-[#1769e0]">
           G
         </span>
         Continue with Google
       </button>
+      <p id="google-signup-note" className="mt-2 text-center text-xs text-[#8b96a7]">
+        Google sign-up is not available yet.
+      </p>
 
       <p className="mt-8 text-center text-sm text-[#5e6b7d]">
         Already have an account?{' '}

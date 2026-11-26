@@ -1,9 +1,22 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import InfoNotice from '../../components/feedback/InfoNotice'
+import { usePageMeta } from '../../hooks/usePageMeta'
 
 function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
+  const [attempted, setAttempted] = useState(false)
+
+  usePageMeta('Sign in', 'Sign in to your Upliftra Network account.')
+
+  // Authentication is not implemented. Stop the browser's native submission,
+  // which would otherwise reload the page with every field (including the
+  // password) in the URL query string. Nothing is read, stored or sent.
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAttempted(true)
+  }
 
   return (
     <div className="w-full">
@@ -30,7 +43,12 @@ function LoginPage() {
         </p>
       </div>
 
-      <form className="space-y-5">
+      <InfoNotice title="Sign-in is under development." className="mb-6">
+        Accounts are not available yet. This form is a preview and does not
+        submit, store or send anything you type.
+      </InfoNotice>
+
+      <form className="space-y-5" onSubmit={handleSubmit}>
         <div>
           <label
             htmlFor="email"
@@ -105,6 +123,16 @@ function LoginPage() {
         >
           Sign in
         </button>
+
+        {attempted && (
+          <p
+            role="status"
+            className="rounded-xl border border-[#dce3ec] bg-[#f4f7fb] px-4 py-3 text-sm leading-6 text-[#5e6b7d]"
+          >
+            Nothing was submitted. Sign-in will be enabled once authentication
+            launches.
+          </p>
+        )}
       </form>
 
       <div className="my-7 flex items-center gap-4">
@@ -117,13 +145,18 @@ function LoginPage() {
 
       <button
         type="button"
-        className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#172033] shadow-sm transition hover:border-[#1769e0] hover:bg-[#f8faff]"
+        disabled
+        aria-describedby="google-signin-note"
+        className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#172033] shadow-sm opacity-60"
       >
         <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f4f7fb] text-xs font-bold text-[#1769e0]">
           G
         </span>
         Continue with Google
       </button>
+      <p id="google-signin-note" className="mt-2 text-center text-xs text-[#8b96a7]">
+        Google sign-in is not available yet.
+      </p>
 
       <p className="mt-8 text-center text-sm text-[#5e6b7d]">
         Don't have an account?{' '}
@@ -136,8 +169,16 @@ function LoginPage() {
       </p>
 
       <p className="mt-6 text-center text-xs leading-5 text-[#8b96a7]">
-        By continuing, you agree to Upliftra Network's Terms of Service and
-        Privacy Policy.
+        Upliftra Network's{' '}
+        <Link to="/terms" className="font-semibold text-muted hover:text-brand-600">
+          Terms and Conditions
+        </Link>{' '}
+        and{' '}
+        <Link to="/privacy" className="font-semibold text-muted hover:text-brand-600">
+          Privacy Policy
+        </Link>{' '}
+        are drafts under review. They will apply once approved and accounts
+        launch.
       </p>
     </div>
   )

@@ -2,6 +2,7 @@
 
 import type { Opportunity, OpportunityCategory } from "../../types/content";
 import { opportunities, opportunityCategories } from "../../data/opportunities";
+import { usePageMeta } from "../../hooks/usePageMeta";
 
 type Category = "All" | OpportunityCategory;
 
@@ -45,6 +46,11 @@ function normalize(value: string) {
 }
 
 export default function OpportunitiesPage() {
+  usePageMeta(
+    "Opportunities",
+    "Explore career pathways on Upliftra Network: jobs, internships, scholarships, fellowships, workshops and competitions, with filters by category, level and format.",
+  );
+
   const [searchInput, setSearchInput] = useState("");
   const [category, setCategory] = useState<Category>("All");
   const [level, setLevel] = useState("All levels");

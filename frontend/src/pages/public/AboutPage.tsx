@@ -1,6 +1,8 @@
 
 import { Link } from 'react-router-dom'
 
+import { usePageMeta } from '../../hooks/usePageMeta'
+
 const values = [
   {
     number: '01',
@@ -50,6 +52,11 @@ const audiences = [
 ]
 
 function AboutPage() {
+  usePageMeta(
+    'About',
+    'What Upliftra Network is building: a career ecosystem for students, professionals, mentors, companies and universities in Pakistan.',
+  )
+
   return (
     <div className="min-h-screen bg-[#f4f7fb] text-[#172033]">
       <section className="relative overflow-hidden border-b border-[#dce3ec] bg-white">

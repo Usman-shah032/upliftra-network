@@ -12,6 +12,10 @@ import MentorsPage from '../pages/public/MentorsPage'
 import LearningPage from '../pages/public/LearningPage'
 import EventsPage from '../pages/public/EventsPage'
 import AboutPage from '../pages/public/AboutPage'
+import ContactPage from '../pages/public/ContactPage'
+import FaqPage from '../pages/public/FaqPage'
+import PrivacyPage from '../pages/public/PrivacyPage'
+import TermsPage from '../pages/public/TermsPage'
 import NotFoundPage from '../pages/public/NotFoundPage'
 
 import LoginPage from '../pages/auth/LoginPage'
@@ -36,11 +40,20 @@ export const router = createBrowserRouter([
           { path: '/learning', element: <LearningPage /> },
           { path: '/events', element: <EventsPage /> },
           { path: '/about', element: <AboutPage /> },
+          { path: '/contact', element: <ContactPage /> },
+          { path: '/faq', element: <FaqPage /> },
+          { path: '/privacy', element: <PrivacyPage /> },
+          { path: '/terms', element: <TermsPage /> },
+          // Catch-all stays last so every unknown path renders the 404 page.
           { path: '*', element: <NotFoundPage /> },
         ],
       },
       {
         element: <AuthLayout />,
+        // Without this, an error inside an auth page would fall through to
+        // React Router's developer error screen. ErrorLayout shows the
+        // "Something went wrong" page with links back to the site.
+        errorElement: <ErrorLayout />,
         children: [
           { path: '/login', element: <LoginPage /> },
           { path: '/register', element: <RegisterPage /> },

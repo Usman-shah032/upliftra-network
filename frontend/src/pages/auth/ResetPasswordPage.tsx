@@ -1,12 +1,18 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import InfoNotice from '../../components/feedback/InfoNotice'
+import { usePageMeta } from '../../hooks/usePageMeta'
 
 function ResetPasswordPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [updated, setUpdated] = useState(false)
 
+  usePageMeta('Reset password', 'Set a new password for your Upliftra Network account.')
+
+  // Password reset is not implemented. The native submission is stopped so
+  // the new password never reaches the URL, and nothing is changed.
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setUpdated(true)
@@ -37,6 +43,11 @@ function ResetPasswordPage() {
               Create a strong new password for your Upliftra Network account.
             </p>
           </div>
+
+          <InfoNotice title="Password reset is under development." className="mb-6">
+            Accounts are not available yet. This form is a preview and does
+            not change, store or send anything you type.
+          </InfoNotice>
 
           <form className="space-y-5" onSubmit={handleSubmit}>
             <div>
@@ -125,30 +136,38 @@ function ResetPasswordPage() {
           </p>
         </>
       ) : (
-        <div className="text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#f0fdf4]">
-            <span className="text-2xl font-bold text-[#16a34a]">✓</span>
+        <div className="text-center" role="status">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#eff6ff]">
+            <span className="text-2xl text-[#1769e0]">i</span>
           </div>
 
-          <p className="mt-6 text-sm font-semibold text-[#16a34a]">
-            Password updated
+          <p className="mt-6 text-sm font-semibold text-[#1769e0]">
+            Under development
           </p>
 
           <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#172033]">
-            You're all set
+            Password reset is not available yet
           </h1>
 
           <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-[#5e6b7d]">
-            Your password has been updated successfully. You can now sign in
-            using your new password.
+            No password was changed and nothing was stored. Password reset
+            will work once accounts and authentication launch.
           </p>
 
           <Link
             to="/login"
             className="mt-7 inline-flex h-12 w-full items-center justify-center rounded-xl bg-[#1769e0] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b1f3a]"
           >
-            Continue to sign in
+            Back to sign in
           </Link>
+
+          <button
+            type="button"
+            onClick={() => setUpdated(false)}
+            className="mt-4 text-sm font-semibold text-[#1769e0] transition hover:text-[#0b1f3a]"
+          >
+            Back to the form
+          </button>
         </div>
       )}
     </div>

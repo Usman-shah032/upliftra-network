@@ -8,6 +8,7 @@ import {
   type EventStatus,
 } from "../../data/events";
 import { useNow } from "../../hooks/useNow";
+import { usePageMeta } from "../../hooks/usePageMeta";
 
 const FLIPKART_BLUE = "#2874F0";
 
@@ -52,6 +53,11 @@ export default function EventsPage() {
   const [selectedCategory, setSelectedCategory] = useState("All categories");
   const [expandedEvents, setExpandedEvents] = useState<string[]>([]);
   const currentTime = useNow();
+
+  usePageMeta(
+    "Events",
+    "Upcoming and past Upliftra Network sessions and workshops with industry speakers, with topics, dates and registration links.",
+  );
 
   const categories = useMemo(
     () => [

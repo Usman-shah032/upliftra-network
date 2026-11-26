@@ -33,6 +33,6 @@ export const faqs: Faq[] = [
   {
     question: 'How can companies and universities collaborate?',
     answer:
-      'Organizations can publish opportunities, run recruitment drives, sponsor workshops and bootcamps, nominate speakers and mentors, or set up campus programs. Register as a company or recruiter, or reach the team through the About page.',
+      'Organizations can publish opportunities, run recruitment drives, sponsor workshops and bootcamps, nominate speakers and mentors, or set up campus programs. Register as a company or recruiter, or reach the team through the Contact page.',
   },
 ]

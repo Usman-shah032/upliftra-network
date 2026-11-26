@@ -1,6 +1,8 @@
 
 import { Link, useSearchParams } from 'react-router-dom'
 
+import { usePageMeta } from '../../hooks/usePageMeta'
+
 type GuidanceOption = {
   id: string
   label: string
@@ -166,6 +168,11 @@ const benefits: Benefit[] = [
 
 function MentorsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
+
+  usePageMeta(
+    'Mentors',
+    'Mentorship on Upliftra Network: one-to-one guidance, skill building, career direction and industry insights from experienced professionals.',
+  )
 
   const selectedGuidanceId =
     searchParams.get('guidance') ?? 'one-to-one-mentorship'

@@ -49,12 +49,12 @@ function PartnersSection() {
               Join as a company or recruiter
             </ButtonLink>
             <ButtonLink
-              to="/about"
+              to="/contact#partnerships"
               variant="ghost"
               size="lg"
               className="border border-white/20 text-white hover:bg-white/10 hover:text-white"
             >
-              Learn more
+              Discuss a partnership
             </ButtonLink>
           </div>
         </div>

@@ -58,9 +58,17 @@ function Footer() {
           <p>
             © {new Date().getFullYear()} {site.name}. All rights reserved.
           </p>
-          <p className="text-xs text-white/50">
-            Privacy Policy and Terms of Service pages are being prepared.
-          </p>
+          <nav aria-label="Legal">
+            <ul className="flex flex-wrap gap-x-5 gap-y-2">
+              {footerNav.legal.map((item) => (
+                <li key={item.path}>
+                  <Link to={item.path} className="transition hover:text-white">
+                    {item.label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
         </div>
       </div>
     </footer>

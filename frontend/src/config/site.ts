@@ -37,10 +37,15 @@ export const footerNav = {
   ],
   company: [
     { label: 'About Upliftra', path: '/about' },
-    { label: 'FAQs', path: '/#faq' },
+    { label: 'FAQs', path: '/faq' },
+    { label: 'Contact', path: '/contact' },
   ],
   account: [
     { label: 'Join Upliftra', path: '/register' },
     { label: 'Sign in', path: '/login' },
+  ],
+  legal: [
+    { label: 'Privacy', path: '/privacy' },
+    { label: 'Terms and Conditions', path: '/terms' },
   ],
 } satisfies Record<string, NavItem[]>
