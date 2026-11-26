@@ -1,86 +1,57 @@
-
 import { createBrowserRouter } from 'react-router-dom'
-import App from '../App'
+
+import RootLayout from '../layouts/RootLayout'
+import PublicLayout from '../layouts/PublicLayout'
+import AuthLayout from '../layouts/AuthLayout'
+import PortalLayout from '../layouts/PortalLayout'
+import ErrorLayout from '../layouts/ErrorLayout'
+
+import HomePage from '../pages/public/HomePage'
+import OpportunitiesPage from '../pages/public/OpportunitiesPage'
+import MentorsPage from '../pages/public/MentorsPage'
+import LearningPage from '../pages/public/LearningPage'
+import EventsPage from '../pages/public/EventsPage'
+import AboutPage from '../pages/public/AboutPage'
+import NotFoundPage from '../pages/public/NotFoundPage'
+
 import LoginPage from '../pages/auth/LoginPage'
 import RegisterPage from '../pages/auth/RegisterPage'
 import ForgotPasswordPage from '../pages/auth/ForgotPasswordPage'
 import ResetPasswordPage from '../pages/auth/ResetPasswordPage'
 import VerifyEmailPage from '../pages/auth/VerifyEmailPage'
-import OpportunitiesPage from '../pages/public/OpportunitiesPage'
-import MentorsPage from '../pages/public/MentorsPage'
-import LearningPage from '../pages/public/LearningPage'
-import AuthLayout from '../layouts/AuthLayout'
-import PortalLayout from '../layouts/PortalLayout'
-import PublicLayout from '../layouts/PublicLayout'
 
-function PortalTest() {
-  return (
-    <div className="flex min-h-screen items-center justify-center px-6">
-      <div className="rounded-2xl border border-[#dce3ec] bg-white p-10 shadow-sm">
-        <h1 className="text-2xl font-bold text-[#172033]">
-          Portal
-        </h1>
-        <p className="mt-2 text-[#5e6b7d]">
-          Portal layout is working.
-        </p>
-      </div>
-    </div>
-  )
-}
+import PortalHomePage from '../pages/portal/PortalHomePage'
 
 export const router = createBrowserRouter([
   {
-    element: <PublicLayout />,
+    element: <RootLayout />,
     children: [
       {
-        path: '/',
-        element: <App />,
+        element: <PublicLayout />,
+        errorElement: <ErrorLayout />,
+        children: [
+          { path: '/', element: <HomePage /> },
+          { path: '/opportunities', element: <OpportunitiesPage /> },
+          { path: '/mentors', element: <MentorsPage /> },
+          { path: '/learning', element: <LearningPage /> },
+          { path: '/events', element: <EventsPage /> },
+          { path: '/about', element: <AboutPage /> },
+          { path: '*', element: <NotFoundPage /> },
+        ],
       },
       {
-        path: '/opportunities',
-        element: <OpportunitiesPage />,
+        element: <AuthLayout />,
+        children: [
+          { path: '/login', element: <LoginPage /> },
+          { path: '/register', element: <RegisterPage /> },
+          { path: '/forgot-password', element: <ForgotPasswordPage /> },
+          { path: '/reset-password', element: <ResetPasswordPage /> },
+          { path: '/verify-email', element: <VerifyEmailPage /> },
+        ],
       },
       {
-        path: '/mentors',
-        element: <MentorsPage />,
-      },
-      {
-        path: '/learning',
-        element: <LearningPage />,
-      },
-    ],
-  },
-  {
-    element: <AuthLayout />,
-    children: [
-      {
-        path: '/login',
-        element: <LoginPage />,
-      },
-      {
-        path: '/register',
-        element: <RegisterPage />,
-      },
-      {
-        path: '/forgot-password',
-        element: <ForgotPasswordPage />,
-      },
-      {
-        path: '/reset-password',
-        element: <ResetPasswordPage />,
-      },
-      {
-        path: '/verify-email',
-        element: <VerifyEmailPage />,
-      },
-    ],
-  },
-  {
-    element: <PortalLayout />,
-    children: [
-      {
-        path: '/portal',
-        element: <PortalTest />,
+        element: <PortalLayout />,
+        children: [{ path: '/portal', element: <PortalHomePage /> }],
       },
     ],
   },

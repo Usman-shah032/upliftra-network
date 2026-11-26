@@ -25,10 +25,14 @@ function SearchInput({
   ...props
 }: SearchInputProps) {
   const [query, setQuery] = useState(value)
+  const [syncedValue, setSyncedValue] = useState(value)
 
-  useEffect(() => {
+  // Keep the internal query in sync when the parent changes `value`.
+  // Done during render (React-recommended pattern) instead of in an effect.
+  if (value !== syncedValue) {
+    setSyncedValue(value)
     setQuery(value)
-  }, [value])
+  }
 
   useEffect(() => {
     if (!onSearch) return
