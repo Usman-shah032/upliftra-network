@@ -20,15 +20,15 @@ function FinalCtaSection() {
                 Make your next move with Upliftra Network.
               </h2>
               <p className="mt-4 text-base leading-7 text-white/75">
-                Create your profile, explore opportunities and connect with
-                mentors, companies and universities that are building the
-                ecosystem with us.
+                Join as a student, professional, mentor or recruiter, explore
+                opportunities and connect with mentors, companies and
+                universities that are building the ecosystem with us.
               </p>
             </div>
 
             <div className="flex shrink-0 flex-col gap-3 sm:flex-row">
               <ButtonLink to="/register" variant="inverse" size="lg">
-                Create your profile
+                Join Upliftra
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </ButtonLink>
               <ButtonLink

@@ -1,13 +1,42 @@
 import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
 import InfoNotice from '../../components/feedback/InfoNotice'
 import { usePageMeta } from '../../hooks/usePageMeta'
+
+/** Roles the registration form supports. Must match the <select> options. */
+const REGISTRATION_ROLES = ['student', 'professional', 'mentor', 'recruiter'] as const
+type RegistrationRole = (typeof REGISTRATION_ROLES)[number]
+
+/**
+ * Reads the optional ?role= query parameter used by the homepage portal
+ * cards. Anything other than a supported role (missing, empty, unknown)
+ * falls back to no preselection. This is a UI convenience only; it grants
+ * nothing and is never treated as authorization.
+ */
+function parseRole(value: string | null): RegistrationRole | '' {
+  return REGISTRATION_ROLES.includes(value as RegistrationRole)
+    ? (value as RegistrationRole)
+    : ''
+}
 
 function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [attempted, setAttempted] = useState(false)
+
+  const [searchParams] = useSearchParams()
+  const requestedRole = parseRole(searchParams.get('role'))
+  const [role, setRole] = useState<RegistrationRole | ''>(requestedRole)
+
+  // Follow the query parameter when the URL changes (a different portal
+  // link, or browser back/forward) without touching a choice the visitor
+  // made manually for the current URL. Tracked during render, as in Navbar.
+  const [lastRequestedRole, setLastRequestedRole] = useState(requestedRole)
+  if (requestedRole !== lastRequestedRole) {
+    setLastRequestedRole(requestedRole)
+    setRole(requestedRole)
+  }
 
   usePageMeta('Create your account', 'Join Upliftra Network as a student, professional, mentor or recruiter.')
 
@@ -97,7 +126,8 @@ function RegisterPage() {
           <select
             id="role"
             name="role"
-            defaultValue=""
+            value={role}
+            onChange={(event) => setRole(parseRole(event.target.value))}
             className="h-12 w-full rounded-xl border border-[#dce3ec] bg-white px-4 text-sm text-[#172033] shadow-sm transition focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10"
           >
             <option value="" disabled>
@@ -108,6 +138,12 @@ function RegisterPage() {
             <option value="mentor">Mentor</option>
             <option value="recruiter">Recruiter / Company</option>
           </select>
+
+          {requestedRole && role === requestedRole && (
+            <p className="mt-2 text-xs leading-5 text-subtle">
+              Role preselected from the portal you chose. You can change it.
+            </p>
+          )}
         </div>
 
         <div>

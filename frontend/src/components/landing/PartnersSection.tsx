@@ -35,7 +35,7 @@ const partnerTypes = [
 
 function PartnersSection() {
   return (
-    <section className="bg-navy-900 text-white">
+    <section id="partners" className="scroll-mt-24 bg-navy-900 text-white">
       <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <SectionHeading
@@ -45,7 +45,7 @@ function PartnersSection() {
             tone="dark"
           />
           <div className="flex shrink-0 flex-col gap-3 sm:flex-row">
-            <ButtonLink to="/register" variant="inverse" size="lg">
+            <ButtonLink to="/register?role=recruiter" variant="inverse" size="lg">
               Join as a company or recruiter
             </ButtonLink>
             <ButtonLink

@@ -4,7 +4,7 @@ const steps = [
   {
     number: '01',
     title: 'Create your account',
-    text: 'Join as a student, professional, mentor, or recruiter and company. Your role shapes what you see.',
+    text: 'Join as a student, professional, mentor, or recruiter and company. Your role shapes what you see once accounts launch.',
   },
   {
     number: '02',
@@ -19,7 +19,7 @@ const steps = [
   {
     number: '04',
     title: 'Connect and take action',
-    text: 'Apply, request mentorship, attend sessions and build the connections that move your career forward.',
+    text: 'Apply through official routes, connect with mentors, attend sessions and build the connections that move your career forward.',
   },
 ]
 

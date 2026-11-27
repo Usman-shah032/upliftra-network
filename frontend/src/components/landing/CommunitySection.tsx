@@ -46,10 +46,11 @@ function CommunitySection() {
           </h2>
           <p className="mt-3 flex-1 text-sm leading-7 text-muted">
             Mentor a student, speak at a session or run a workshop. Mentors
-            and trainers get a verified profile and a place in the ecosystem.
+            and trainers will get a verified profile and a place in the
+            ecosystem once accounts launch.
           </p>
           <div className="mt-6">
-            <ButtonLink to="/register" variant="secondary">
+            <ButtonLink to="/register?role=mentor" variant="secondary">
               Become a mentor or speaker
             </ButtonLink>
           </div>

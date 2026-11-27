@@ -15,8 +15,20 @@ const audiences = [
 function HeroSection() {
   return (
     <section className="relative isolate overflow-hidden bg-navy-900 text-white">
-      {/* Background video with a solid navy fallback. Hidden for users who
-          prefer reduced motion. */}
+      {/* Background layers, back to front: solid navy (section background),
+          a still frame of the video, then the looping video itself. The
+          still frame is also the video poster, so the first paint shows it
+          before any video data arrives, and it stays visible when playback
+          fails, is disabled, or the visitor prefers reduced motion. */}
+      <img
+        src="/hero-poster.webp"
+        alt=""
+        aria-hidden="true"
+        width={1366}
+        height={768}
+        decoding="async"
+        className="absolute inset-0 -z-30 h-full w-full object-cover"
+      />
       <video
         className="absolute inset-0 -z-20 h-full w-full object-cover motion-reduce:hidden"
         autoPlay
@@ -24,6 +36,8 @@ function HeroSection() {
         muted
         playsInline
         preload="metadata"
+        poster="/hero-poster.webp"
+        disablePictureInPicture
         aria-hidden="true"
       >
         <source src="/hero-background.mp4" type="video/mp4" />
