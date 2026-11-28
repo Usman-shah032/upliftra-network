@@ -1,9 +1,15 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import type { Course, CourseCategory, CourseLevel } from "../../types/content";
 import { courseCategories, courses, getCourseCategory } from "../../data/courses";
 import { usePageMeta } from "../../hooks/usePageMeta";
+import {
+findCourseByParam,
+parseCategoryParam,
+readQueryParam,
+} from "../../lib/search";
 
 const categoryStyles: Record<CourseCategory, string> = {
 "Information Technology": "bg-blue-50 text-blue-700",
@@ -34,11 +40,45 @@ usePageMeta(
 "Browse Upliftra Network courses and learning paths across technology, AI and data, business, healthcare, design, finance and career development.",
 );
 
+// URL parameters (?q=, ?category=, ?item=) seed the page so links from
+// the homepage search and featured sections land on the right view.
+// Typing and filter changes stay local; only opening or closing a
+// course and "Clear search and filters" write back to the URL.
+const [searchParams, setSearchParams] = useSearchParams();
+const urlQuery = readQueryParam(searchParams);
+const urlCategory: string =
+parseCategoryParam(searchParams.get("category"), courseCategories) ?? "All";
+const selectedCourse = findCourseByParam(searchParams.get("item"));
+
 const resultsRef = useRef<HTMLDivElement | null>(null);
-const [search, setSearch] = useState("");
-const [appliedSearch, setAppliedSearch] = useState("");
-const [selectedCategory, setSelectedCategory] = useState("All");
-const [selectedCourse, setSelectedCourse] = useState<Course | null>(null);
+const [search, setSearch] = useState(urlQuery);
+const [appliedSearch, setAppliedSearch] = useState(urlQuery);
+const [selectedCategory, setSelectedCategory] = useState(urlCategory);
+
+// Follow the URL when it changes (a new link, back/forward) without
+// touching manual edits made for the current URL.
+const [syncedUrl, setSyncedUrl] = useState({ q: urlQuery, category: urlCategory });
+if (syncedUrl.q !== urlQuery || syncedUrl.category !== urlCategory) {
+setSyncedUrl({ q: urlQuery, category: urlCategory });
+setSearch(urlQuery);
+setAppliedSearch(urlQuery);
+setSelectedCategory(urlCategory);
+}
+
+const openCourse = (course: Course | null) => {
+setSearchParams(
+(params) => {
+const next = new URLSearchParams(params);
+if (course) {
+next.set("item", String(course.id));
+} else {
+next.delete("item");
+}
+return next;
+},
+{ replace: course === null },
+);
+};
 
 const filteredCourses = useMemo(() => {
 const query = appliedSearch.trim().toLowerCase();
@@ -76,6 +116,15 @@ const resetFilters = () => {
 setSearch("");
 setAppliedSearch("");
 setSelectedCategory("All");
+setSearchParams(
+(params) => {
+const next = new URLSearchParams(params);
+next.delete("q");
+next.delete("category");
+return next;
+},
+{ replace: true },
+);
 };
 
 if (selectedCourse) {
@@ -84,7 +133,7 @@ return (
 <div className="mx-auto max-w-5xl">
 <button
 type="button"
-onClick={() => setSelectedCourse(null)}
+onClick={() => openCourse(null)}
 className="mb-6 inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:text-blue-700"
 >
 <span aria-hidden="true">←</span> Back to courses
@@ -251,7 +300,7 @@ Related career paths
 <button
 type="button"
 onClick={() => {
-setSelectedCourse(null);
+openCourse(null);
 window.scrollTo({ top: 0, behavior: "smooth" });
 }}
 className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800 transition hover:border-blue-700 hover:bg-blue-700 hover:text-white"
@@ -454,7 +503,7 @@ className="rounded-md bg-slate-100 px-2.5 py-1 text-xs text-slate-700"
 <button
 type="button"
 onClick={() => {
-setSelectedCourse(course);
+openCourse(course);
 window.scrollTo({ top: 0, behavior: "smooth" });
 }}
 className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-200 px-4 py-3 text-sm font-semibold text-blue-700 transition hover:border-blue-700 hover:bg-blue-700 hover:text-white"

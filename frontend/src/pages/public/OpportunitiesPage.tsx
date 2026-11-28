@@ -1,8 +1,17 @@
 ﻿import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import type { Opportunity, OpportunityCategory } from "../../types/content";
 import { opportunities, opportunityCategories } from "../../data/opportunities";
 import { usePageMeta } from "../../hooks/usePageMeta";
+import {
+  findOpportunityByParam,
+  matchesTerms,
+  normalizeSearchText,
+  parseCategoryParam,
+  readQueryParam,
+  tokenizeQuery,
+} from "../../lib/search";
 
 type Category = "All" | OpportunityCategory;
 
@@ -17,33 +26,10 @@ const styles: Record<OpportunityCategory, string> = {
   Competitions: "bg-rose-50 text-rose-700",
 };
 
-const aliases: Record<string, string> = {
-  job: "jobs",
-  internship: "internships",
-  scholarship: "scholarships",
-  fellowship: "fellowships",
-  workshop: "workshops",
-  competition: "competitions",
-  hackathon: "competitions",
-  developer: "software",
-  programming: "software",
-  ai: "artificial intelligence",
-  cloud: "cloud",
-  beginner: "entry-level",
-  fresher: "entry-level",
-  freshers: "entry-level",
-  graduate: "graduate",
-  remote: "remote",
-  online: "online",
-};
-
-function normalize(value: string) {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9+#.\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
+// Normalization and matching live in lib/search.ts, shared with the
+// homepage search: every typed word (or its alias spelling) must start a
+// word somewhere in the pathway text.
+const normalize = normalizeSearchText;
 
 export default function OpportunitiesPage() {
   usePageMeta(
@@ -51,19 +37,62 @@ export default function OpportunitiesPage() {
     "Explore career pathways on Upliftra Network: jobs, internships, scholarships, fellowships, workshops and competitions, with filters by category, level and format.",
   );
 
-  const [searchInput, setSearchInput] = useState("");
-  const [category, setCategory] = useState<Category>("All");
+  // URL parameters (?q=, ?category=, ?item=) seed the page so links from
+  // the homepage search and featured sections land on the right view.
+  // Typing and filter changes stay local; only opening or closing a
+  // detail view and "Clear Filters" write back to the URL.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQuery = readQueryParam(searchParams);
+  const urlCategory: Category =
+    parseCategoryParam(searchParams.get("category"), opportunityCategories) ??
+    "All";
+  const selected = findOpportunityByParam(searchParams.get("item"));
+
+  const [searchInput, setSearchInput] = useState(urlQuery);
+  const [category, setCategory] = useState<Category>(urlCategory);
   const [level, setLevel] = useState("All levels");
   const [format, setFormat] = useState("All formats");
-  const [selected, setSelected] = useState<Opportunity | null>(null);
+
+  // Follow the URL when it changes (a new link, back/forward) without
+  // touching manual edits made for the current URL.
+  const [syncedUrl, setSyncedUrl] = useState({ q: urlQuery, category: urlCategory });
+  if (syncedUrl.q !== urlQuery || syncedUrl.category !== urlCategory) {
+    setSyncedUrl({ q: urlQuery, category: urlCategory });
+    setSearchInput(urlQuery);
+    setCategory(urlCategory);
+  }
 
   const resultsRef = useRef<HTMLDivElement | null>(null);
+
+  const openItem = (item: Opportunity | null) => {
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        if (item) {
+          next.set("item", String(item.id));
+        } else {
+          next.delete("item");
+        }
+        return next;
+      },
+      { replace: item === null },
+    );
+  };
 
   const clearFilters = () => {
     setSearchInput("");
     setCategory("All");
     setLevel("All levels");
     setFormat("All formats");
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.delete("q");
+        next.delete("category");
+        return next;
+      },
+      { replace: true },
+    );
   };
 
   const handleSearch = (event: FormEvent<HTMLFormElement>) => {
@@ -78,11 +107,7 @@ export default function OpportunitiesPage() {
   };
 
   const filtered = useMemo(() => {
-    const query = normalize(searchInput);
-    const terms = query
-      .split(" ")
-      .filter(Boolean)
-      .map((term) => aliases[term] || term);
+    const terms = tokenizeQuery(searchInput);
 
     return opportunities.filter((item) => {
       const text = normalize(
@@ -102,8 +127,7 @@ export default function OpportunitiesPage() {
         ].join(" "),
       );
 
-      const matchesSearch =
-        terms.length === 0 || terms.every((term) => text.includes(term));
+      const matchesSearch = matchesTerms(text, terms);
 
       const matchesCategory =
         category === "All" || item.category === category;
@@ -143,7 +167,7 @@ export default function OpportunitiesPage() {
           <div className="mx-auto max-w-7xl">
             <button
               type="button"
-              onClick={() => setSelected(null)}
+              onClick={() => openItem(null)}
               className="mb-6 rounded-lg border border-white/30 px-4 py-2 text-sm hover:bg-white/10"
             >
               ← Back to Opportunities
@@ -235,7 +259,7 @@ export default function OpportunitiesPage() {
 
                 <button
                   type="button"
-                  onClick={() => setSelected(null)}
+                  onClick={() => openItem(null)}
                   className="mt-6 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold hover:bg-blue-50"
                 >
                   Explore Other Opportunities
@@ -461,7 +485,7 @@ export default function OpportunitiesPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        setSelected(item);
+                        openItem(item);
                         window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
                       className="mt-5 w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200"

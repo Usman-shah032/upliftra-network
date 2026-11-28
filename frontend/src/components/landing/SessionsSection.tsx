@@ -9,6 +9,7 @@ import {
   sortEventsByDate,
 } from '../../data/events'
 import { useNow } from '../../hooks/useNow'
+import { site } from '../../config/site'
 import SectionHeading from './SectionHeading'
 
 /**
@@ -19,6 +20,7 @@ import SectionHeading from './SectionHeading'
 function SessionsSection() {
   const now = useNow()
   const latest = sortEventsByDate(events).slice(0, 3)
+  const hasUpcoming = events.some((event) => getEventStatus(event, now) === 'Upcoming')
 
   return (
     <section className="bg-white">
@@ -103,6 +105,22 @@ function SessionsSection() {
               )
             })}
           </div>
+        )}
+
+        {latest.length > 0 && !hasUpcoming && (
+          <p className="mt-6 rounded-2xl border border-line bg-canvas px-5 py-4 text-sm leading-6 text-muted">
+            <span className="font-semibold text-ink">No upcoming sessions are scheduled right now.</span>{' '}
+            Completed sessions stay listed for reference. New sessions are announced in the{' '}
+            <a
+              href={site.links.whatsappCommunity}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-brand-600 transition hover:text-brand-700"
+            >
+              Upliftra WhatsApp community
+            </a>
+            .
+          </p>
         )}
       </div>
     </section>

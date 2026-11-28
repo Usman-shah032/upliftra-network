@@ -4,9 +4,13 @@ import { useLocation } from 'react-router-dom'
 /**
  * Scrolls to the top on every route change, or to the element matching the
  * URL hash (for example /#faq) when one is present.
+ *
+ * Query-string changes on the same page (a homepage search, a filter, an
+ * opened detail) deliberately do not scroll: the pages that need it
+ * scroll themselves.
  */
 function ScrollToTop() {
-  const { pathname, search, hash } = useLocation()
+  const { pathname, hash } = useLocation()
 
   useEffect(() => {
     if (hash) {
@@ -17,7 +21,7 @@ function ScrollToTop() {
       }
     }
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
-  }, [pathname, search, hash])
+  }, [pathname, hash])
 
   return null
 }

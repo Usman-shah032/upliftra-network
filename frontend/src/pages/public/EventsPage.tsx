@@ -1,5 +1,6 @@
 
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import {
   events,
@@ -9,6 +10,9 @@ import {
 } from "../../data/events";
 import { useNow } from "../../hooks/useNow";
 import { usePageMeta } from "../../hooks/usePageMeta";
+import { parseCategoryParam, readQueryParam } from "../../lib/search";
+
+const eventCategories = Array.from(new Set(events.map((event) => event.category)));
 
 const FLIPKART_BLUE = "#2874F0";
 
@@ -46,13 +50,31 @@ function SpeakerAvatar({
 }
 
 export default function EventsPage() {
+  // URL parameters (?q=, ?category=) seed the page so links from the
+  // homepage search land on the right list. Typing and filter changes
+  // stay local; only "Clear filters" writes back to the URL.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlQuery = readQueryParam(searchParams);
+  const urlCategory =
+    parseCategoryParam(searchParams.get("category"), eventCategories) ??
+    "All categories";
+
   const [activeFilter, setActiveFilter] = useState<
     "All" | EventStatus
   >("All");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("All categories");
+  const [searchQuery, setSearchQuery] = useState(urlQuery);
+  const [selectedCategory, setSelectedCategory] = useState(urlCategory);
   const [expandedEvents, setExpandedEvents] = useState<string[]>([]);
   const currentTime = useNow();
+
+  // Follow the URL when it changes (a new link, back/forward) without
+  // touching manual edits made for the current URL.
+  const [syncedUrl, setSyncedUrl] = useState({ q: urlQuery, category: urlCategory });
+  if (syncedUrl.q !== urlQuery || syncedUrl.category !== urlCategory) {
+    setSyncedUrl({ q: urlQuery, category: urlCategory });
+    setSearchQuery(urlQuery);
+    setSelectedCategory(urlCategory);
+  }
 
   usePageMeta(
     "Events",
@@ -60,10 +82,7 @@ export default function EventsPage() {
   );
 
   const categories = useMemo(
-    () => [
-      "All categories",
-      ...Array.from(new Set(events.map((event) => event.category))),
-    ],
+    () => ["All categories", ...eventCategories],
     []
   );
 
@@ -145,6 +164,15 @@ export default function EventsPage() {
     setSearchQuery("");
     setSelectedCategory("All categories");
     setActiveFilter("All");
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.delete("q");
+        next.delete("category");
+        return next;
+      },
+      { replace: true }
+    );
   }
 
   return (
