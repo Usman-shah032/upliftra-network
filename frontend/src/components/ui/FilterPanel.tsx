@@ -22,16 +22,16 @@ function FilterPanel({
   return (
     <aside
       className={[
-        'w-full rounded-2xl border border-[#dce3ec] bg-white',
+        'w-full rounded-2xl border border-line bg-white',
         'shadow-[0_1px_3px_rgba(23,32,51,0.06)]',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
-      <div className="border-b border-[#dce3ec] px-5 py-4">
+      <div className="border-b border-line px-5 py-4">
         <div className="flex items-center justify-between gap-4">
-          <h2 className="text-base font-semibold text-[#172033]">
+          <h2 className="text-base font-semibold text-ink">
             {title}
           </h2>
 
@@ -39,7 +39,7 @@ function FilterPanel({
             <button
               type="button"
               onClick={onReset}
-              className="text-sm font-medium text-[#1769e0] transition hover:text-[#0b1f3a]"
+              className="text-sm font-medium text-brand-600 transition hover:text-navy-900"
             >
               {resetLabel}
             </button>
@@ -52,11 +52,11 @@ function FilterPanel({
       </div>
 
       {onApply && (
-        <div className="border-t border-[#dce3ec] px-5 py-4">
+        <div className="border-t border-line px-5 py-4">
           <button
             type="button"
             onClick={onApply}
-            className="w-full rounded-xl bg-[#1769e0] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#0b1f3a]"
+            className="w-full rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-navy-900"
           >
             {applyLabel}
           </button>

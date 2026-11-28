@@ -10,7 +10,7 @@ function ErrorLayout() {
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <Navbar />
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         <NotFoundPage />
       </main>
       <Footer />

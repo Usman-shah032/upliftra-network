@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useId, type ReactNode } from 'react'
+import { X } from 'lucide-react'
 
 type ModalProps = {
   open: boolean
@@ -16,6 +17,11 @@ const sizeClasses = {
   lg: 'max-w-2xl',
 }
 
+/**
+ * Overlay dialog. Escape and the overlay close it and body scroll is locked
+ * while open. Focus trapping and focus restoration are not implemented yet;
+ * add them before this component is used on a page.
+ */
 function Modal({
   open,
   onClose,
@@ -25,6 +31,10 @@ function Modal({
   size = 'md',
   closeOnOverlayClick = true,
 }: ModalProps) {
+  const baseId = useId()
+  const titleId = `${baseId}-title`
+  const descriptionId = `${baseId}-description`
+
   useEffect(() => {
     if (!open) {
       return
@@ -56,41 +66,34 @@ function Modal({
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
-      aria-labelledby={title ? 'modal-title' : undefined}
-      aria-describedby={description ? 'modal-description' : undefined}
+      aria-labelledby={title ? titleId : undefined}
+      aria-describedby={description ? descriptionId : undefined}
     >
       <div
-        className="absolute inset-0 bg-[#0b1f3a]/50 backdrop-blur-sm"
+        className="absolute inset-0 bg-navy-900/50"
         onClick={closeOnOverlayClick ? onClose : undefined}
         aria-hidden="true"
       />
 
       <div
         className={[
-          'relative z-10 w-full rounded-2xl border border-[#dce3ec]',
-          'bg-white shadow-[0_16px_40px_rgba(23,32,51,0.12)]',
+          'relative z-10 w-full rounded-card border border-line bg-surface shadow-float',
           'max-h-[90vh] overflow-y-auto',
           sizeClasses[size],
         ].join(' ')}
       >
         {(title || description) && (
-          <div className="border-b border-[#dce3ec] px-6 py-5">
+          <div className="border-b border-line px-6 py-5">
             <div className="flex items-start justify-between gap-4">
               <div>
                 {title && (
-                  <h2
-                    id="modal-title"
-                    className="text-lg font-semibold text-[#172033]"
-                  >
+                  <h2 id={titleId} className="text-subheading text-ink">
                     {title}
                   </h2>
                 )}
 
                 {description && (
-                  <p
-                    id="modal-description"
-                    className="mt-1 text-sm leading-6 text-[#5e6b7d]"
-                  >
+                  <p id={descriptionId} className="mt-1 text-supporting text-muted">
                     {description}
                   </p>
                 )}
@@ -99,10 +102,10 @@ function Modal({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close modal"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xl leading-none text-[#5e6b7d] transition hover:bg-[#f4f7fb] hover:text-[#172033]"
+                aria-label="Close dialog"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-muted transition-colors duration-150 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30"
               >
-                ×
+                <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
           </div>

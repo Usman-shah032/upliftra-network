@@ -33,12 +33,22 @@ const partnerTypes = [
   },
 ]
 
+/**
+ * The homepage's one dark band: organizations' collaboration routes as
+ * three bordered columns on navy, with the recruiter registration and
+ * partnership contact actions.
+ */
 function PartnersSection() {
   return (
-    <section id="partners" className="scroll-mt-24 bg-navy-900 text-white">
-      <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
+    <section
+      id="partners"
+      className="scroll-mt-24 bg-navy-900 text-white"
+      aria-labelledby="partners-heading"
+    >
+      <div className="container-page section-y">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
           <SectionHeading
+            id="partners-heading"
             eyebrow="For organizations"
             title="Partner with Upliftra Network."
             description="Reach emerging talent, strengthen your employer brand and connect academia with industry through structured collaboration."
@@ -52,34 +62,31 @@ function PartnersSection() {
               to="/contact#partnerships"
               variant="ghost"
               size="lg"
-              className="border border-white/20 text-white hover:bg-white/10 hover:text-white"
+              className="border border-white/25 text-white hover:bg-white/10 hover:text-white focus-visible:ring-white/40"
             >
               Discuss a partnership
             </ButtonLink>
           </div>
         </div>
 
-        <div className="mt-10 grid gap-4 md:grid-cols-3">
+        <ul className="mt-10 grid divide-y divide-white/10 border-y border-white/10 md:grid-cols-3 md:divide-x md:divide-y-0">
           {partnerTypes.map((type) => (
-            <article
-              key={type.title}
-              className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm"
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white/10 text-brand-200">
+            <li key={type.title} className="py-6 md:px-6 md:py-8 md:first:pl-0 md:last:pr-0">
+              <span className="flex h-11 w-11 items-center justify-center rounded-control bg-white/10 text-brand-200">
                 <type.icon className="h-5 w-5" aria-hidden="true" />
               </span>
-              <h3 className="mt-4 text-lg font-bold">{type.title}</h3>
+              <h3 className="mt-4 text-subheading text-white">{type.title}</h3>
               <ul className="mt-3 space-y-2">
                 {type.points.map((point) => (
-                  <li key={point} className="flex items-start gap-2 text-sm leading-6 text-white/75">
+                  <li key={point} className="flex items-start gap-2 text-supporting text-white/75">
                     <Check className="mt-1 h-4 w-4 shrink-0 text-brand-500" aria-hidden="true" />
                     <span>{point}</span>
                   </li>
                 ))}
               </ul>
-            </article>
+            </li>
           ))}
-        </div>
+        </ul>
       </div>
     </section>
   )

@@ -80,7 +80,7 @@ function Dropdown({
           role="menu"
           className={[
             'absolute top-full z-50 mt-2 min-w-48 overflow-hidden',
-            'rounded-xl border border-[#dce3ec] bg-white p-1',
+            'rounded-xl border border-line bg-white p-1',
             'shadow-[0_8px_24px_rgba(23,32,51,0.12)]',
             align === 'right' ? 'right-0' : 'left-0',
           ].join(' ')}
@@ -101,8 +101,8 @@ function Dropdown({
                 'text-left text-sm font-medium',
                 'transition-colors duration-150',
                 item.danger
-                  ? 'text-[#dc2626] hover:bg-[#fef2f2]'
-                  : 'text-[#172033] hover:bg-[#f4f7fb]',
+                  ? 'text-danger-700 hover:bg-danger-50'
+                  : 'text-ink hover:bg-canvas',
                 item.disabled
                   ? 'cursor-not-allowed opacity-50'
                   : '',

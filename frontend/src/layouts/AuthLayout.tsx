@@ -1,114 +1,100 @@
+import { ArrowLeft } from 'lucide-react'
 import { Link, Outlet } from 'react-router-dom'
-import logo from '../assets/upliftra-logo.png'
 
+import logo from '../assets/upliftra-logo.png'
+import { site } from '../config/site'
+
+const pillars = [
+  { title: 'Learn', text: 'Practical skills, courses and sessions' },
+  { title: 'Connect', text: 'Mentors, professionals and organizations' },
+  { title: 'Grow', text: 'Opportunities that turn skills into progress' },
+]
+
+const footerLinkClass =
+  'inline-flex min-h-9 items-center rounded-sm transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
+
+/**
+ * Two-column shell for the authentication previews: a calm brand panel on
+ * large screens and the form column everywhere. The form pages carry their
+ * own logo on small screens, so this layout shows none there.
+ */
 function AuthLayout() {
   return (
-    <div className="min-h-screen bg-[#f4f7fb] text-[#172033]">
-      <div className="grid min-h-screen lg:grid-cols-2">
-        {/* Brand Panel */}
-        <section className="relative hidden overflow-hidden bg-[#0b1f3a] lg:flex lg:flex-col lg:justify-between">
-          <div className="absolute -right-32 -top-32 h-96 w-96 rounded-full bg-[#1769e0]/20 blur-3xl" />
-          <div className="absolute -bottom-32 -left-32 h-96 w-96 rounded-full bg-[#2f8cff]/10 blur-3xl" />
-
-          <div className="relative z-10 p-10">
-            <Link to="/" className="inline-flex">
-              <img
-                src={logo}
-                alt="Upliftra Network"
-                className="h-14 w-auto object-contain"
-              />
+    <div className="min-h-screen bg-canvas text-ink">
+      <div className="grid min-h-screen lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        {/* Brand panel */}
+        <section
+          aria-label={`About ${site.name}`}
+          className="hidden bg-navy-900 text-white lg:flex lg:flex-col lg:justify-between"
+        >
+          <div className="p-10">
+            <Link
+              to="/"
+              aria-label={`${site.name} home`}
+              className="inline-flex rounded-control focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/40"
+            >
+              <img src={logo} alt={site.name} className="h-12 w-auto object-contain" />
             </Link>
           </div>
 
-          <div className="relative z-10 max-w-xl px-10 pb-20">
-            <p className="mb-4 text-sm font-semibold uppercase tracking-wider text-[#2f8cff]">
-              Pakistan's Professional & Career Ecosystem
+          <div className="max-w-md px-10 pb-16">
+            <p className="text-eyebrow text-brand-200">{site.tagline}</p>
+
+            <p className="mt-4 text-heading text-white">
+              Build your career.
+              <span className="block text-brand-500">Discover your future.</span>
             </p>
 
-            <h1 className="text-4xl font-bold leading-tight text-white xl:text-5xl">
-              Build your career.
-              <span className="block text-[#2f8cff]">
-                Discover your future.
-              </span>
-            </h1>
-
-            <p className="mt-6 max-w-lg text-base leading-7 text-[#c8d2df]">
+            <p className="mt-4 text-body text-white/75">
               Connect with opportunities, mentors, practical learning,
-              professionals, and organizations through one growing career
+              professionals and organizations through one growing career
               ecosystem.
             </p>
 
-            <div className="mt-8 grid grid-cols-3 gap-4">
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
-                <p className="text-lg font-bold text-white">Learn</p>
-                <p className="mt-1 text-xs text-[#c8d2df]">
-                  Practical skills
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
-                <p className="text-lg font-bold text-white">Connect</p>
-                <p className="mt-1 text-xs text-[#c8d2df]">
-                  People & mentors
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm">
-                <p className="text-lg font-bold text-white">Grow</p>
-                <p className="mt-1 text-xs text-[#c8d2df]">
-                  Career & impact
-                </p>
-              </div>
-            </div>
+            <ul className="mt-8 divide-y divide-white/10 border-y border-white/10">
+              {pillars.map((pillar) => (
+                <li key={pillar.title} className="flex items-baseline gap-4 py-3">
+                  <span className="w-20 shrink-0 text-label text-white">{pillar.title}</span>
+                  <span className="text-supporting text-white/70">{pillar.text}</span>
+                </li>
+              ))}
+            </ul>
           </div>
 
-          <div className="relative z-10 px-10 pb-8 text-xs text-[#8b96a7]">
-            © {new Date().getFullYear()} Upliftra Network. All rights reserved.
-          </div>
+          <p className="px-10 pb-8 text-caption text-white/60">
+            © {new Date().getFullYear()} {site.name}. All rights reserved.
+          </p>
         </section>
 
-        {/* Auth Content */}
+        {/* Form column */}
         <section className="flex min-h-screen flex-col">
-          <div className="flex items-center justify-between px-6 py-5 lg:hidden">
-            <Link to="/">
-              <img
-                src={logo}
-                alt="Upliftra Network"
-                className="h-12 w-auto object-contain"
-              />
-            </Link>
-
+          <div className="flex items-center justify-end px-5 py-3 sm:px-8 lg:hidden">
             <Link
               to="/"
-              className="text-sm font-medium text-[#5e6b7d] transition hover:text-[#1769e0]"
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-label text-muted transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30"
             >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               Back to home
             </Link>
           </div>
 
-          <main className="flex flex-1 items-center justify-center px-6 py-10 sm:px-8">
+          <main className="flex flex-1 items-center justify-center px-5 py-8 sm:px-8 sm:py-12">
             <div className="w-full max-w-md">
               <Outlet />
             </div>
           </main>
 
-          <div className="px-6 py-5 text-center text-xs text-[#8b96a7]">
-            <span>Upliftra Network</span>
-            <span className="mx-2">•</span>
-            <Link
-              to="/privacy"
-              className="transition hover:text-[#1769e0]"
-            >
+          <footer className="flex flex-wrap items-center justify-center gap-x-2 px-5 py-5 text-caption text-subtle">
+            <span>{site.name}</span>
+            <span aria-hidden="true">•</span>
+            <Link to="/privacy" className={footerLinkClass}>
               Privacy
             </Link>
-            <span className="mx-2">•</span>
-            <Link
-              to="/terms"
-              className="transition hover:text-[#1769e0]"
-            >
+            <span aria-hidden="true">•</span>
+            <Link to="/terms" className={footerLinkClass}>
               Terms
             </Link>
-          </div>
+          </footer>
         </section>
       </div>
     </div>

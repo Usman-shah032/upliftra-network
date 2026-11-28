@@ -1,4 +1,5 @@
-﻿import { useMemo, useRef, useState, type FormEvent } from "react";
+﻿import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, Check, MapPin } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
 import type { Opportunity, OpportunityCategory } from "../../types/content";
@@ -12,24 +13,61 @@ import {
   readQueryParam,
   tokenizeQuery,
 } from "../../lib/search";
+import EmptyState from "../../components/feedback/EmptyState";
+import InfoNotice from "../../components/feedback/InfoNotice";
+import Badge from "../../components/ui/Badge";
+import Button from "../../components/ui/Button";
+import PageHeader from "../../components/ui/PageHeader";
+import SearchInput from "../../components/ui/SearchInput";
+import Select from "../../components/ui/Select";
 
 type Category = "All" | OpportunityCategory;
 
 const categories: Category[] = ["All", ...opportunityCategories];
 
-const styles: Record<OpportunityCategory, string> = {
-  Jobs: "bg-blue-50 text-blue-700",
-  Internships: "bg-violet-50 text-violet-700",
-  Scholarships: "bg-emerald-50 text-emerald-700",
-  Fellowships: "bg-amber-50 text-amber-800",
-  Workshops: "bg-indigo-50 text-indigo-700",
-  Competitions: "bg-rose-50 text-rose-700",
-};
+const levelOptions = [
+  "All levels",
+  ...Array.from(new Set(opportunities.map((item) => item.level))),
+].map((value) => ({ value, label: value }));
+
+const formatOptions = [
+  "All formats",
+  "Online",
+  "Remote",
+  "Hybrid",
+  "On-site",
+  "Application-Based",
+].map((value) => ({ value, label: value }));
 
 // Normalization and matching live in lib/search.ts, shared with the
 // homepage search: every typed word (or its alias spelling) must start a
 // word somewhere in the pathway text.
 const normalize = normalizeSearchText;
+
+const chipClass = (active: boolean) =>
+  [
+    "inline-flex h-11 items-center rounded-full border px-4 text-sm font-semibold",
+    "transition-colors duration-150",
+    "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30",
+    active
+      ? "border-brand-600 bg-brand-600 text-white"
+      : "border-line bg-surface text-muted hover:border-brand-600 hover:text-brand-700",
+  ].join(" ");
+
+function SkillList({ items, label }: { items: string[]; label: string }) {
+  return (
+    <ul className="flex flex-wrap gap-2" aria-label={label}>
+      {items.map((skill) => (
+        <li
+          key={skill}
+          className="rounded-lg border border-line bg-canvas px-2.5 py-1 text-meta text-muted"
+        >
+          {skill}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export default function OpportunitiesPage() {
   usePageMeta(
@@ -40,7 +78,7 @@ export default function OpportunitiesPage() {
   // URL parameters (?q=, ?category=, ?item=) seed the page so links from
   // the homepage search and featured sections land on the right view.
   // Typing and filter changes stay local; only opening or closing a
-  // detail view and "Clear Filters" write back to the URL.
+  // detail view and "Clear filters" write back to the URL.
   const [searchParams, setSearchParams] = useSearchParams();
   const urlQuery = readQueryParam(searchParams);
   const urlCategory: Category =
@@ -63,8 +101,24 @@ export default function OpportunitiesPage() {
   }
 
   const resultsRef = useRef<HTMLDivElement | null>(null);
+  const resultsHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const detailHeadingRef = useRef<HTMLHeadingElement | null>(null);
+
+  // Opening or closing a detail swaps the whole view, so move keyboard
+  // focus to the new view's heading instead of letting it fall to <body>.
+  const selectedId = selected?.id ?? null;
+  const pendingFocus = useRef<"none" | "detail" | "list">("none");
+  useEffect(() => {
+    if (pendingFocus.current === "detail" && selectedId !== null) {
+      detailHeadingRef.current?.focus();
+    } else if (pendingFocus.current === "list" && selectedId === null) {
+      resultsHeadingRef.current?.focus();
+    }
+    pendingFocus.current = "none";
+  }, [selectedId]);
 
   const openItem = (item: Opportunity | null) => {
+    pendingFocus.current = item ? "detail" : "list";
     setSearchParams(
       (params) => {
         const next = new URLSearchParams(params);
@@ -147,381 +201,277 @@ export default function OpportunitiesPage() {
     });
   }, [searchInput, category, level, format]);
 
-  const renderSkills = (items: string[]) => (
-    <div className="flex flex-wrap gap-2">
-      {items.map((skill) => (
-        <span
-          key={skill}
-          className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600"
-        >
-          {skill}
-        </span>
-      ))}
-    </div>
-  );
+  const hasActiveFilters =
+    searchInput !== "" ||
+    category !== "All" ||
+    level !== "All levels" ||
+    format !== "All formats";
 
   if (selected) {
+    const details: [string, string][] = [
+      ["Category", selected.category],
+      ["Opportunity level", selected.level],
+      ["Location", selected.location],
+      ["Format", selected.format],
+      ["Deadline", selected.deadline],
+    ];
+
     return (
-      <main className="min-h-screen bg-slate-50">
-        <section className="bg-gradient-to-r from-blue-950 via-blue-800 to-blue-600 px-4 py-10 text-white sm:px-8">
-          <div className="mx-auto max-w-7xl">
-            <button
+      <>
+        <section className="border-b border-line bg-surface">
+          <div className="container-page section-y-sm">
+            <Button
               type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => openItem(null)}
-              className="mb-6 rounded-lg border border-white/30 px-4 py-2 text-sm hover:bg-white/10"
+              className="-ml-3"
             >
-              ← Back to Opportunities
-            </button>
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              Back to pathways
+            </Button>
 
-            <span className="rounded-full bg-white/15 px-3 py-1 text-sm">
-              {selected.category}
-            </span>
-
-            <h1 className="mt-4 text-3xl font-bold sm:text-4xl">
-              {selected.title}
-            </h1>
-
-            <p className="mt-2 text-blue-100">{selected.field}</p>
-
-            <p className="mt-4 max-w-3xl leading-7 text-blue-50">
-              {selected.summary}
-            </p>
+            <div className="mt-6 max-w-3xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge>{selected.category}</Badge>
+                <span className="text-meta text-subtle">{selected.level}</span>
+              </div>
+              <h1
+                ref={detailHeadingRef}
+                tabIndex={-1}
+                className="mt-3 text-title text-navy-900 focus-visible:outline-none"
+              >
+                {selected.title}
+              </h1>
+              <p className="mt-2 text-base font-semibold text-brand-700">{selected.field}</p>
+              <p className="mt-4 container-reading text-body-lg text-muted">
+                {selected.summary}
+              </p>
+            </div>
           </div>
         </section>
 
-        <section className="px-4 py-8 sm:px-8">
-          <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[1.6fr_0.8fr]">
-            <div className="space-y-5">
-              {[
-                ["Opportunity Overview", selected.description],
-                ["Eligibility and Requirements", selected.eligibility],
-              ].map(([heading, content]) => (
-                <article
-                  key={heading}
-                  className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-                >
-                  <h2 className="text-xl font-bold text-slate-900">
-                    {heading}
-                  </h2>
-                  <p className="mt-3 text-sm leading-7 text-slate-600">
-                    {content}
-                  </p>
-                </article>
-              ))}
+        <section className="bg-canvas">
+          <div className="container-page section-y-sm grid gap-10 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,0.8fr)] lg:gap-16">
+            <article className="container-reading">
+              <h2 className="text-subheading text-navy-900">Overview</h2>
+              <p className="mt-3 text-body text-muted">{selected.description}</p>
 
-              <article className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="text-xl font-bold text-slate-900">
-                  Potential Benefits
-                </h2>
+              <h2 className="mt-8 border-t border-line pt-8 text-subheading text-navy-900">
+                Eligibility and requirements
+              </h2>
+              <p className="mt-3 text-body text-muted">{selected.eligibility}</p>
 
-                <ul className="mt-4 space-y-3">
-                  {selected.benefits.map((benefit) => (
-                    <li
-                      key={benefit}
-                      className="flex gap-3 text-sm text-slate-600"
-                    >
-                      <span className="font-bold text-blue-700">✓</span>
-                      {benefit}
-                    </li>
-                  ))}
-                </ul>
-              </article>
+              <h2 className="mt-8 border-t border-line pt-8 text-subheading text-navy-900">
+                Potential benefits
+              </h2>
+              <ul className="mt-3 space-y-2">
+                {selected.benefits.map((benefit) => (
+                  <li key={benefit} className="flex gap-3 text-body text-muted">
+                    <Check className="mt-1 h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+                    <span>{benefit}</span>
+                  </li>
+                ))}
+              </ul>
 
-              <p className="rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-slate-600">
+              <InfoNotice title="Informational pathway" className="mt-8">
                 This is an informational pathway, not a verified live vacancy.
                 Confirm availability and requirements with the relevant
                 provider.
-              </p>
-            </div>
+              </InfoNotice>
+            </article>
 
-            <aside className="h-fit space-y-5 lg:sticky lg:top-6">
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="text-lg font-bold text-slate-900">
-                  Opportunity Details
-                </h2>
-
-                {[
-                  ["Category", selected.category],
-                  ["Opportunity Level", selected.level],
-                  ["Location", selected.location],
-                  ["Format", selected.format],
-                  ["Deadline", selected.deadline],
-                ].map(([label, value]) => (
-                  <div key={label} className="mt-4">
-                    <p className="text-xs font-semibold uppercase text-slate-400">
-                      {label}
-                    </p>
-                    <p className="mt-1 text-sm font-medium text-slate-700">
-                      {value}
-                    </p>
-                  </div>
-                ))}
-
-                <button
+            <aside className="h-fit space-y-4 lg:sticky lg:top-24">
+              <div className="rounded-card border border-line bg-surface card-pad">
+                <h2 className="text-subheading text-navy-900">Pathway details</h2>
+                <dl className="mt-4 divide-y divide-line">
+                  {details.map(([label, value]) => (
+                    <div key={label} className="flex justify-between gap-4 py-3 text-supporting">
+                      <dt className="text-muted">{label}</dt>
+                      <dd className="text-right font-semibold text-ink">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <Button
                   type="button"
+                  variant="outline"
                   onClick={() => openItem(null)}
-                  className="mt-6 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold hover:bg-blue-50"
+                  className="mt-5 w-full"
                 >
-                  Explore Other Opportunities
-                </button>
+                  Explore other pathways
+                </Button>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="mb-4 text-lg font-bold text-slate-900">
-                  Relevant Skills
-                </h2>
-                {renderSkills(selected.skills)}
+              <div className="rounded-card border border-line bg-surface card-pad">
+                <h2 className="text-subheading text-navy-900">Relevant skills</h2>
+                <div className="mt-4">
+                  <SkillList items={selected.skills} label="Relevant skills" />
+                </div>
               </div>
             </aside>
           </div>
         </section>
-      </main>
+      </>
     );
   }
 
   return (
-    <main className="min-h-screen bg-slate-50">
-      <section className="bg-gradient-to-r from-blue-950 via-blue-800 to-blue-600 px-4 py-10 text-white sm:px-8 lg:px-10">
-        <div className="mx-auto max-w-7xl">
-          <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold">
-            EXPLORE YOUR NEXT STEP
-          </span>
+    <>
+      <PageHeader
+        eyebrow="Opportunities"
+        title="Explore career pathways."
+        description="Jobs, internships, scholarships, fellowships, workshops and competitions: what each path involves, who it suits and the skills that help."
+      />
 
-          <h1 className="mt-5 text-3xl font-bold sm:text-4xl lg:text-5xl">
-            Explore Opportunities
-          </h1>
+      <section className="bg-canvas" aria-labelledby="pathway-controls-heading">
+        <div className="container-page section-y-sm">
+          <InfoNotice title="Informational pathways, not live vacancies.">
+            These entries describe career pathways rather than verified open
+            applications. Confirm availability, requirements and deadlines with
+            the relevant provider.
+          </InfoNotice>
 
-          <p className="mt-4 max-w-2xl text-sm leading-7 text-blue-100 sm:text-base">
-            Explore career opportunities, internships, scholarships,
-            fellowships, workshops and competitions.
-          </p>
-        </div>
-      </section>
+          <h2 id="pathway-controls-heading" className="sr-only">
+            Search and filter pathways
+          </h2>
 
-      <section className="px-4 py-8 sm:px-8 lg:px-10">
-        <div className="mx-auto max-w-7xl">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
-            <form
-              onSubmit={handleSearch}
-              className="rounded-2xl border border-blue-100 p-2 shadow-sm focus-within:border-blue-400"
-            >
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="search"
-                  value={searchInput}
-                  onChange={(event) => setSearchInput(event.target.value)}
-                  placeholder="Search jobs, internships, scholarships, AI, cloud..."
-                  aria-label="Search opportunities"
-                  className="h-12 min-w-0 flex-1 rounded-xl px-3 text-sm text-slate-800 outline-none placeholder:text-slate-400"
-                />
+          <form onSubmit={handleSearch} className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1">
+              <label htmlFor="pathway-search" className="mb-2 block text-label text-ink">
+                Search pathways
+              </label>
+              <SearchInput
+                id="pathway-search"
+                value={searchInput}
+                onChange={setSearchInput}
+                placeholder="Search jobs, internships, scholarships, AI, cloud..."
+                autoComplete="off"
+                maxLength={200}
+              />
+            </div>
+            <Button type="submit" className="sm:px-6">
+              Search
+            </Button>
+          </form>
 
+          <div className="mt-6" role="group" aria-labelledby="pathway-category-label">
+            <p id="pathway-category-label" className="mb-2 text-label text-ink">
+              Category
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {categories.map((item) => (
                 <button
-                  type="submit"
-                  className="rounded-xl bg-blue-700 px-7 py-3 text-sm font-semibold text-white transition hover:bg-blue-800"
+                  key={item}
+                  type="button"
+                  aria-pressed={category === item}
+                  onClick={() => setCategory(item)}
+                  className={chipClass(category === item)}
                 >
-                  Search →
+                  {item === "All" ? "All categories" : item}
                 </button>
-              </div>
-            </form>
-
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <label className="text-sm font-semibold text-slate-700">
-                Opportunity Category
-                <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as Category)}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 font-normal"
-                >
-                  {categories.map((item) => (
-                    <option key={item} value={item}>
-                      {item === "All" ? "All Categories" : item}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="text-sm font-semibold text-slate-700">
-                Opportunity Level
-                <select
-                  value={level}
-                  onChange={(e) => setLevel(e.target.value)}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 font-normal"
-                >
-                  {[
-                    "All levels",
-                    ...Array.from(new Set(opportunities.map((item) => item.level))),
-                  ].map((item) => (
-                    <option key={item}>{item}</option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="text-sm font-semibold text-slate-700">
-                Format
-                <select
-                  value={format}
-                  onChange={(e) => setFormat(e.target.value)}
-                  className="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 font-normal"
-                >
-                  {[
-                    "All formats",
-                    "Online",
-                    "Remote",
-                    "Hybrid",
-                    "On-site",
-                    "Application-Based",
-                  ].map((item) => (
-                    <option key={item}>{item}</option>
-                  ))}
-                </select>
-              </label>
+              ))}
             </div>
+          </div>
 
-            <div className="mt-5 border-t border-slate-100 pt-4">
-              <p className="mb-3 text-xs font-bold uppercase tracking-wide text-slate-400">
-                Browse by Category
-              </p>
-
-              <div className="flex gap-2 overflow-x-auto pb-1">
-                {categories.map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    onClick={() => setCategory(item)}
-                    className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold transition ${
-                      category === item
-                        ? "bg-blue-700 text-white"
-                        : "border border-slate-200 text-slate-600 hover:bg-blue-50"
-                    }`}
-                  >
-                    {item === "All" ? "All Opportunities" : item}
-                  </button>
-                ))}
-              </div>
-            </div>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:max-w-2xl">
+            <Select
+              id="pathway-level"
+              label="Opportunity level"
+              options={levelOptions}
+              value={level}
+              onChange={(event) => setLevel(event.target.value)}
+            />
+            <Select
+              id="pathway-format"
+              label="Format"
+              options={formatOptions}
+              value={format}
+              onChange={(event) => setFormat(event.target.value)}
+            />
           </div>
 
           <div
             ref={resultsRef}
-            className="mb-5 mt-8 scroll-mt-6 flex flex-wrap items-center justify-between gap-3"
+            className="mt-10 flex scroll-mt-24 flex-wrap items-end justify-between gap-3 border-t border-line pt-8"
           >
             <div>
-              <h2 className="text-2xl font-bold text-slate-900">
-                Discover Opportunities
+              <h2
+                ref={resultsHeadingRef}
+                tabIndex={-1}
+                className="text-heading text-navy-900 focus-visible:outline-none"
+              >
+                Pathways
               </h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Explore options that match your interests and career goals.
+              <p role="status" aria-live="polite" className="mt-1 text-supporting text-muted">
+                {filtered.length === opportunities.length
+                  ? `All ${opportunities.length} pathways`
+                  : `${filtered.length} of ${opportunities.length} pathways match`}
               </p>
             </div>
 
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="text-sm font-semibold text-slate-500 hover:text-blue-700"
-              >
-                Clear Filters
-              </button>
-            </div>
+            {hasActiveFilters && (
+              <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                Clear filters
+              </Button>
+            )}
           </div>
 
           {filtered.length > 0 ? (
-            <div className="grid items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            <ul className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
               {filtered.map((item) => (
-                <article
-                  key={item.id}
-                  className="group flex h-full flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white transition hover:-translate-y-1 hover:border-blue-200 hover:shadow-lg"
-                >
-                  <div className="h-1.5 bg-gradient-to-r from-blue-950 via-blue-700 to-blue-400" />
-
-                  <div className="flex flex-1 flex-col p-5">
+                <li key={item.id} className="h-full">
+                  <article className="flex h-full flex-col rounded-card border border-line bg-surface card-pad">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${styles[item.category]}`}
-                      >
-                        {item.category}
-                      </span>
-
-                      <span className="text-xs font-medium text-slate-500">
-                        {item.level}
-                      </span>
+                      <Badge>{item.category}</Badge>
+                      <span className="text-meta text-subtle">{item.level}</span>
                     </div>
 
-                    <h3 className="mt-4 text-lg font-bold leading-snug text-slate-900 group-hover:text-blue-800">
-                      {item.title}
-                    </h3>
-
-                    <p className="mt-1 text-sm font-semibold text-blue-700">
-                      {item.field}
-                    </p>
-
-                    <p className="mt-3 line-clamp-3 text-sm leading-6 text-slate-600">
-                      {item.summary}
-                    </p>
+                    <h3 className="mt-4 text-subheading text-navy-900">{item.title}</h3>
+                    <p className="mt-1 text-sm font-semibold text-brand-700">{item.field}</p>
+                    <p className="mt-3 flex-1 text-supporting text-muted">{item.summary}</p>
 
                     <div className="mt-4">
-                      <p className="mb-2 text-xs font-bold uppercase text-slate-400">
-                        Relevant Skills
-                      </p>
-                      {renderSkills(item.skills.slice(0, 3))}
+                      <SkillList items={item.skills.slice(0, 3)} label="Relevant skills" />
                     </div>
 
-                    <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-4">
-                      <div>
-                        <p className="text-xs text-slate-400">Location</p>
-                        <p className="mt-1 text-sm text-slate-700">
-                          {item.location}
-                        </p>
-                      </div>
+                    <p className="mt-5 flex items-center gap-2 border-t border-line pt-4 text-meta text-subtle">
+                      <MapPin className="h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
+                      <span>
+                        {item.location} · {item.format}
+                      </span>
+                    </p>
 
-                      <div>
-                        <p className="text-xs text-slate-400">Format</p>
-                        <p className="mt-1 text-sm text-slate-700">
-                          {item.format}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
                       onClick={() => {
                         openItem(item);
                         window.scrollTo({ top: 0, behavior: "smooth" });
                       }}
-                      className="mt-5 w-full rounded-xl bg-blue-700 px-4 py-3 text-sm font-semibold text-white transition hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-200"
+                      aria-label={`View details: ${item.title}`}
+                      className="mt-5 w-full"
                     >
-                      View Details →
-                    </button>
-                  </div>
-                </article>
+                      View details
+                    </Button>
+                  </article>
+                </li>
               ))}
-            </div>
+            </ul>
           ) : (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-5 py-14 text-center">
-              <h3 className="text-lg font-bold text-slate-900">
-                No Matching Opportunities
-              </h3>
-              <p className="mt-2 text-sm text-slate-500">
-                Try a different keyword or adjust the selected filters.
-              </p>
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="mt-5 rounded-xl bg-blue-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-800"
-              >
-                Reset Filters
-              </button>
+            <div className="mt-6">
+              <EmptyState
+                title="No matching pathways"
+                description="Try a different keyword or adjust the selected filters."
+                action={
+                  <Button type="button" onClick={clearFilters}>
+                    Reset filters
+                  </Button>
+                }
+              />
             </div>
           )}
-
-          <p className="mt-6 rounded-xl border border-slate-200 bg-white p-4 text-xs leading-5 text-slate-500 sm:text-sm">
-            <strong className="text-slate-700">Please note:</strong> These are
-            informational opportunity pathways, not verified live vacancies
-            or open applications. Confirm availability and deadlines with the
-            relevant provider.
-          </p>
         </div>
       </section>
-    </main>
+    </>
   );
 }

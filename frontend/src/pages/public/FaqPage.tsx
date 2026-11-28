@@ -25,35 +25,31 @@ function FaqPage() {
         </ButtonLink>
       </PageHeader>
 
-      <section className="bg-canvas">
-        <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-14 lg:px-8 lg:py-16">
-          <div className="grid gap-10 xl:grid-cols-[1.3fr_0.7fr] xl:gap-16">
-            <div>
-              <h2 className="sr-only">Frequently asked questions</h2>
-              <FaqAccordion faqs={faqs} idPrefix="faq-page" />
-            </div>
-
-            <aside className="h-fit rounded-2xl border border-line bg-white p-6 shadow-card sm:p-7 xl:sticky xl:top-24">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-600">
-                Still have a question?
-              </p>
-              <h2 className="mt-2 text-xl font-bold tracking-tight text-navy-900">
-                Reach the team directly.
-              </h2>
-              <p className="mt-2 text-sm leading-7 text-muted">
-                Tell us whether you are a student, professional or organization and
-                what you are trying to do, and we will point you in the right
-                direction.
-              </p>
-              <div className="mt-5 flex flex-col gap-3">
-                <ButtonLink to="/contact">Go to the Contact page</ButtonLink>
-                <ButtonLink to={site.links.whatsappCommunity} external variant="outline">
-                  Join the WhatsApp community
-                  <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                </ButtonLink>
-              </div>
-            </aside>
+      <section className="bg-canvas" aria-labelledby="faq-list-heading">
+        <div className="container-page section-y-sm grid gap-10 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,0.6fr)] lg:gap-16">
+          <div className="container-reading lg:max-w-none">
+            <h2 id="faq-list-heading" className="sr-only">
+              Frequently asked questions
+            </h2>
+            <FaqAccordion faqs={faqs} idPrefix="faq-page" />
           </div>
+
+          <aside className="h-fit rounded-card border border-line bg-surface card-pad lg:sticky lg:top-24">
+            <p className="text-eyebrow text-brand-600">Still have a question?</p>
+            <h2 className="mt-2 text-subheading text-navy-900">Reach the team directly.</h2>
+            <p className="mt-2 text-supporting text-muted">
+              Tell us whether you are a student, professional or organization and
+              what you are trying to do, and we will point you in the right
+              direction.
+            </p>
+            <div className="mt-5 flex flex-col gap-3">
+              <ButtonLink to="/contact">Go to the Contact page</ButtonLink>
+              <ButtonLink to={site.links.whatsappCommunity} external variant="outline">
+                Join the WhatsApp community
+                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </ButtonLink>
+            </div>
+          </aside>
         </div>
       </section>
     </>

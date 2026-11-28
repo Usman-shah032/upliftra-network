@@ -104,8 +104,8 @@ function ContactPage() {
         </ButtonLink>
       </PageHeader>
 
-      <section className="bg-canvas">
-        <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-14 lg:px-8 lg:py-16">
+      <section className="bg-canvas" aria-labelledby="inquiries-heading">
+        <div className="container-page section-y-sm">
           <InfoNotice title="Direct contact details are being confirmed.">
             An official email address and other direct channels will be published
             here once they are verified. Until then, the Upliftra Network WhatsApp
@@ -113,62 +113,61 @@ function ContactPage() {
             you to the right place for each kind of inquiry.
           </InfoNotice>
 
-          <div className="mt-10 grid gap-5 md:grid-cols-2">
+          <h2 id="inquiries-heading" className="mt-10 text-heading text-navy-900">
+            Choose the inquiry that fits.
+          </h2>
+
+          <ul className="mt-6 grid gap-4 md:grid-cols-2">
             {inquiries.map((inquiry) => (
-              <article
-                key={inquiry.id}
-                id={inquiry.id}
-                className="flex scroll-mt-28 flex-col rounded-2xl border border-line bg-white p-6 shadow-card sm:p-7"
-              >
-                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
-                  <inquiry.icon className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <h2 className="mt-5 text-xl font-bold tracking-tight text-navy-900">
-                  {inquiry.title}
-                </h2>
-                <p className="mt-2 text-sm leading-7 text-muted">{inquiry.description}</p>
+              <li key={inquiry.id} className="h-full">
+                <article
+                  id={inquiry.id}
+                  className="flex h-full scroll-mt-28 flex-col rounded-card border border-line bg-surface card-pad"
+                >
+                  <span className="flex h-11 w-11 items-center justify-center rounded-control bg-brand-50 text-brand-600">
+                    <inquiry.icon className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <h3 className="mt-5 text-subheading text-navy-900">{inquiry.title}</h3>
+                  <p className="mt-2 text-supporting text-muted">{inquiry.description}</p>
 
-                <p className="mt-5 text-xs font-bold uppercase tracking-[0.18em] text-subtle">
-                  Helpful to include
-                </p>
-                <ul className="mt-2 flex-1 space-y-1.5">
-                  {inquiry.include.map((item) => (
-                    <li key={item} className="flex gap-2 text-sm leading-6 text-muted">
-                      <span aria-hidden="true" className="text-brand-600">
-                        &bull;
-                      </span>
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
+                  <p className="mt-5 text-eyebrow text-subtle">Helpful to include</p>
+                  <ul className="mt-2 flex-1 space-y-1.5">
+                    {inquiry.include.map((item) => (
+                      <li key={item} className="flex gap-2 text-supporting text-muted">
+                        <span aria-hidden="true" className="text-brand-600">
+                          &bull;
+                        </span>
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
 
-                <div className="mt-6 flex flex-wrap gap-3">
-                  <ButtonLink to={inquiry.action.to} external={inquiry.action.external}>
-                    {inquiry.action.label}
-                    {inquiry.action.external && (
-                      <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </ButtonLink>
-                  {inquiry.secondary && (
-                    <ButtonLink to={inquiry.secondary.to} variant="outline">
-                      {inquiry.secondary.label}
+                  <div className="mt-6 flex flex-wrap gap-3 border-t border-line pt-5">
+                    <ButtonLink to={inquiry.action.to} external={inquiry.action.external}>
+                      {inquiry.action.label}
+                      {inquiry.action.external && (
+                        <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+                      )}
                     </ButtonLink>
-                  )}
-                </div>
-              </article>
+                    {inquiry.secondary && (
+                      <ButtonLink to={inquiry.secondary.to} variant="outline">
+                        {inquiry.secondary.label}
+                      </ButtonLink>
+                    )}
+                  </div>
+                </article>
+              </li>
             ))}
-          </div>
+          </ul>
 
-          <div className="mt-10 flex flex-col gap-5 rounded-2xl border border-line bg-white p-6 sm:flex-row sm:items-center sm:justify-between sm:p-7">
+          <div className="mt-8 flex flex-col gap-5 rounded-card border border-line bg-surface card-pad sm:flex-row sm:items-center sm:justify-between">
             <div className="flex gap-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-brand-50 text-brand-600">
                 <CircleHelp className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <h2 className="text-lg font-bold tracking-tight text-navy-900">
-                  Before you reach out
-                </h2>
-                <p className="mt-1 text-sm leading-6 text-muted">
+                <h2 className="text-subheading text-navy-900">Before you reach out</h2>
+                <p className="mt-1 container-reading text-supporting text-muted">
                   The FAQs cover who can join, what is listed, how mentorship works
                   and how organizations collaborate. Opportunities on the site are
                   informational pathways, so confirm deadlines with the provider.

@@ -11,17 +11,12 @@ const sizeClasses = {
 
 function Spinner({ size = 'md', label = 'Loading' }: SpinnerProps) {
   return (
-    <div
-      className="inline-flex items-center justify-center gap-3"
-      role="status"
-      aria-label={label}
-    >
+    <div className="inline-flex items-center justify-center gap-3" role="status" aria-label={label}>
       <span
         aria-hidden="true"
-        className={[
-          'animate-spin rounded-full border-[#dce3ec] border-t-[#1769e0]',
-          sizeClasses[size],
-        ].join(' ')}
+        className={['animate-spin rounded-full border-line border-t-brand-600', sizeClasses[size]].join(
+          ' ',
+        )}
       />
 
       <span className="sr-only">{label}</span>

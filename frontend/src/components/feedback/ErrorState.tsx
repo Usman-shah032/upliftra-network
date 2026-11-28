@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { AlertTriangle } from 'lucide-react'
 
 type ErrorStateProps = {
   title?: string
@@ -14,24 +15,14 @@ function ErrorState({
   action,
 }: ErrorStateProps) {
   return (
-    <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-[#dc2626]/15 bg-white px-6 py-12 text-center">
-      {icon ? (
-        <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fef2f2] text-[#dc2626]">
-          {icon}
-        </div>
-      ) : (
-        <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#fef2f2] text-xl font-bold text-[#dc2626]">
-          !
-        </div>
-      )}
+    <div className="flex min-h-60 flex-col items-center justify-center rounded-card border border-danger-600/20 bg-surface px-6 py-12 text-center">
+      <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-card bg-danger-50 text-danger-600">
+        {icon ?? <AlertTriangle className="h-6 w-6" aria-hidden="true" />}
+      </div>
 
-      <h3 className="text-lg font-semibold text-[#172033]">
-        {title}
-      </h3>
+      <h3 className="text-subheading text-ink">{title}</h3>
 
-      <p className="mt-2 max-w-md text-sm leading-6 text-[#5e6b7d]">
-        {description}
-      </p>
+      <p className="mt-2 max-w-md text-supporting text-muted">{description}</p>
 
       {action && <div className="mt-6">{action}</div>}
     </div>

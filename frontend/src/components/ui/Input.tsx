@@ -1,11 +1,15 @@
 import type { InputHTMLAttributes, ReactNode } from 'react'
 
+import { fieldClasses, fieldErrorClasses } from './fieldStyles'
+
 type InputProps = InputHTMLAttributes<HTMLInputElement> & {
   label?: string
   error?: string
   hint?: string
   startIcon?: ReactNode
   endIcon?: ReactNode
+  /** Interactive control at the end of the field, such as a password visibility toggle. */
+  endAction?: ReactNode
 }
 
 function Input({
@@ -14,6 +18,7 @@ function Input({
   hint,
   startIcon,
   endIcon,
+  endAction,
   className = '',
   id,
   ...props
@@ -23,17 +28,14 @@ function Input({
   return (
     <div className="w-full">
       {label && (
-        <label
-          htmlFor={inputId}
-          className="mb-2 block text-sm font-semibold text-[#172033]"
-        >
+        <label htmlFor={inputId} className="mb-2 block text-label text-ink">
           {label}
         </label>
       )}
 
       <div className="relative">
         {startIcon && (
-          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-[#8b96a7]">
+          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-subtle">
             {startIcon}
           </div>
         )}
@@ -45,17 +47,12 @@ function Input({
             error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined
           }
           className={[
-            'w-full rounded-xl border bg-white px-4 py-3',
-            'text-sm text-[#172033]',
-            'placeholder:text-[#8b96a7]',
-            'transition-all duration-200',
-            'focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10',
-            'disabled:cursor-not-allowed disabled:bg-[#f4f7fb] disabled:opacity-70',
-            error
-              ? 'border-[#dc2626] focus:border-[#dc2626] focus:ring-[#dc2626]/10'
-              : 'border-[#dce3ec]',
+            fieldClasses,
+            'px-4',
+            error ? fieldErrorClasses : 'border-control-border',
             startIcon ? 'pl-11' : '',
             endIcon ? 'pr-11' : '',
+            endAction ? 'pr-14' : '',
             className,
           ]
             .filter(Boolean)
@@ -64,26 +61,24 @@ function Input({
         />
 
         {endIcon && (
-          <div className="absolute inset-y-0 right-0 flex items-center pr-4 text-[#8b96a7]">
+          <div className="absolute inset-y-0 right-0 flex items-center pr-4 text-subtle">
             {endIcon}
           </div>
+        )}
+
+        {endAction && (
+          <div className="absolute inset-y-0 right-0.5 flex items-center">{endAction}</div>
         )}
       </div>
 
       {error && (
-        <p
-          id={`${inputId}-error`}
-          className="mt-2 text-sm text-[#dc2626]"
-        >
+        <p id={`${inputId}-error`} className="mt-2 text-supporting text-danger-700">
           {error}
         </p>
       )}
 
       {!error && hint && (
-        <p
-          id={`${inputId}-hint`}
-          className="mt-2 text-sm text-[#5e6b7d]"
-        >
+        <p id={`${inputId}-hint`} className="mt-2 text-supporting text-muted">
           {hint}
         </p>
       )}

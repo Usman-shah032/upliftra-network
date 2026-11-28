@@ -1,13 +1,9 @@
-import {
-  useEffect,
-  useState,
-  type InputHTMLAttributes,
-} from 'react'
+import { useEffect, useState, type InputHTMLAttributes } from 'react'
+import { Search, X } from 'lucide-react'
 
-type SearchInputProps = Omit<
-  InputHTMLAttributes<HTMLInputElement>,
-  'onChange'
-> & {
+import { fieldClasses } from './fieldStyles'
+
+type SearchInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange'> & {
   value?: string
   onChange?: (value: string) => void
   onSearch?: (value: string) => void
@@ -59,21 +55,9 @@ function SearchInput({
     <div className="relative w-full">
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-[#8b96a7]"
+        className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-subtle"
       >
-        <svg
-          width="18"
-          height="18"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <circle cx="11" cy="11" r="7" />
-          <path d="m20 20-4-4" />
-        </svg>
+        <Search className="h-[18px] w-[18px]" />
       </span>
 
       <input
@@ -89,14 +73,7 @@ function SearchInput({
 
           props.onKeyDown?.(event)
         }}
-        className={[
-          'w-full rounded-xl border border-[#dce3ec] bg-white',
-          'py-3 pl-11 pr-11 text-sm text-[#172033]',
-          'placeholder:text-[#8b96a7]',
-          'transition-all duration-200',
-          'focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10',
-          className,
-        ]
+        className={[fieldClasses, 'border-control-border pl-11 pr-12', className]
           .filter(Boolean)
           .join(' ')}
       />
@@ -106,21 +83,9 @@ function SearchInput({
           type="button"
           onClick={handleClear}
           aria-label="Clear search"
-          className="absolute inset-y-0 right-0 flex items-center pr-4 text-[#8b96a7] transition hover:text-[#172033]"
+          className="absolute right-1 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-subtle transition-colors duration-150 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30"
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M18 6 6 18" />
-            <path d="m6 6 12 12" />
-          </svg>
+          <X className="h-[18px] w-[18px]" aria-hidden="true" />
         </button>
       )}
     </div>

@@ -23,28 +23,43 @@ const steps = [
   },
 ]
 
+/**
+ * Numbered steps on a connecting rule: a vertical rule down the left on
+ * small screens, a horizontal rule across the top from the lg breakpoint.
+ */
 function HowItWorksSection() {
   return (
-    <section className="bg-white">
-      <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
+    <section className="bg-canvas" aria-labelledby="how-it-works-heading">
+      <div className="container-page section-y">
         <SectionHeading
+          id="how-it-works-heading"
           eyebrow="How it works"
           title="From first step to real progress."
           description="A simple journey that works the same whether you are starting out or already well into your career."
           align="center"
         />
 
-        <ol className="mt-10 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {steps.map((step) => (
+        <ol className="mt-12 grid gap-0 lg:grid-cols-4 lg:gap-8">
+          {steps.map((step, index) => (
             <li
               key={step.number}
-              className="relative rounded-2xl border border-line bg-canvas p-6"
+              className={[
+                'relative border-l-2 border-line pb-10 pl-8 last:pb-0',
+                'lg:border-l-0 lg:border-t-2 lg:pb-0 lg:pl-0 lg:pt-8',
+                index === steps.length - 1 ? 'lg:border-t-2' : '',
+              ].join(' ')}
             >
-              <span className="text-sm font-extrabold tracking-[0.2em] text-brand-600">
+              <span
+                aria-hidden="true"
+                className="absolute -left-[17px] top-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-line bg-surface text-xs font-bold text-brand-700 lg:-top-[17px] lg:left-0"
+              >
                 {step.number}
               </span>
-              <h3 className="mt-4 text-lg font-bold text-navy-900">{step.title}</h3>
-              <p className="mt-2 text-sm leading-6 text-muted">{step.text}</p>
+              <h3 className="text-subheading text-navy-900 lg:mt-1">
+                <span className="sr-only">Step {index + 1}: </span>
+                {step.title}
+              </h3>
+              <p className="mt-2 max-w-sm text-supporting text-muted">{step.text}</p>
             </li>
           ))}
         </ol>

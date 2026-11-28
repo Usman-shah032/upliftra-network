@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import Badge from '../ui/Badge'
 import ButtonLink from '../ui/ButtonLink'
 import SectionHeading from './SectionHeading'
 
@@ -74,48 +75,37 @@ const portals = [
 function PortalAccessSection() {
   return (
     <section className="bg-canvas" aria-labelledby="portal-access-heading">
-      <div className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
+      <div className="container-page section-y">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <SectionHeading
-              eyebrow="Portals"
-              title="Choose your path into the ecosystem."
-              description="Four roles, each with its own portal once accounts launch. Pick yours to open registration with the right role already selected."
-            />
+          <SectionHeading
+            id="portal-access-heading"
+            eyebrow="Portals"
+            title="Choose your path into the ecosystem."
+            description="Four roles, each with its own portal once accounts launch. Pick yours to open registration with the right role already selected."
+          />
+          <div className="flex max-w-md shrink-0 items-start gap-3 rounded-card border border-line bg-surface px-4 py-3">
+            <Badge variant="primary" className="mt-0.5 shrink-0">
+              Preview
+            </Badge>
+            <p className="text-supporting text-muted">
+              Account creation and role-based dashboards are still in development.
+            </p>
           </div>
-          <p className="inline-flex max-w-md shrink-0 items-start gap-2 rounded-xl border border-line bg-white px-4 py-3 text-sm leading-6 text-muted">
-            <span
-              aria-hidden="true"
-              className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand-500"
-            />
-            <span>
-              <span className="font-semibold text-ink">Registration preview.</span>{' '}
-              Account creation and role-based dashboards are still in
-              development.
-            </span>
-          </p>
         </div>
-
-        <h2 id="portal-access-heading" className="sr-only">
-          Role-based portals
-        </h2>
 
         <ul className="mt-10 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {portals.map((portal) => (
             <li key={portal.role} className="h-full">
-              <article className="flex h-full flex-col rounded-2xl border border-line bg-white p-6 shadow-card transition hover:border-brand-200 hover:shadow-float">
-                <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 text-brand-600">
-                  <portal.icon className="h-6 w-6" aria-hidden="true" />
+              <article className="flex h-full flex-col rounded-card border border-line bg-surface card-pad transition-[border-color,box-shadow] duration-200 hover:border-brand-200 hover:shadow-card">
+                <span className="flex h-11 w-11 items-center justify-center rounded-control bg-brand-50 text-brand-600">
+                  <portal.icon className="h-5 w-5" aria-hidden="true" />
                 </span>
-                <h3 className="mt-5 text-lg font-bold text-navy-900">{portal.title}</h3>
-                <p className="mt-2 text-sm leading-6 text-muted">{portal.text}</p>
-                <ul className="mt-5 flex-1 space-y-2">
+                <h3 className="mt-5 text-subheading text-navy-900">{portal.title}</h3>
+                <p className="mt-2 text-supporting text-muted">{portal.text}</p>
+                <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-5">
                   {portal.benefits.map((benefit) => (
-                    <li key={benefit} className="flex items-start gap-2 text-sm leading-6 text-ink">
-                      <Check
-                        className="mt-1 h-4 w-4 shrink-0 text-brand-600"
-                        aria-hidden="true"
-                      />
+                    <li key={benefit} className="flex items-start gap-2 text-supporting text-ink">
+                      <Check className="mt-1 h-4 w-4 shrink-0 text-brand-600" aria-hidden="true" />
                       <span>{benefit}</span>
                     </li>
                   ))}
@@ -135,12 +125,12 @@ function PortalAccessSection() {
           ))}
         </ul>
 
-        <p className="mt-8 text-sm leading-6 text-muted">
+        <p className="mt-8 text-supporting text-muted">
           Universities, institutes, startups and other organizations are part of
           the ecosystem too.{' '}
           <Link
             to="#partners"
-            className="inline-flex items-center gap-1 font-semibold text-brand-600 transition hover:text-brand-700"
+            className="inline-flex min-h-9 items-center gap-1 rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30"
           >
             See how organizations partner with Upliftra
             <ArrowRight className="h-4 w-4" aria-hidden="true" />

@@ -32,13 +32,13 @@ function ProgressBar({
       {(label || showValue) && (
         <div className="mb-2 flex items-center justify-between gap-4">
           {label && (
-            <span className="text-sm font-medium text-[#172033]">
+            <span className="text-sm font-medium text-ink">
               {label}
             </span>
           )}
 
           {showValue && (
-            <span className="text-sm font-semibold text-[#1769e0]">
+            <span className="text-sm font-semibold text-brand-600">
               {Math.round(percentage)}%
             </span>
           )}
@@ -47,7 +47,7 @@ function ProgressBar({
 
       <div
         className={[
-          'w-full overflow-hidden rounded-full bg-[#dce3ec]',
+          'w-full overflow-hidden rounded-full bg-line',
           sizeClasses[size],
         ].join(' ')}
         role="progressbar"
@@ -57,7 +57,7 @@ function ProgressBar({
         aria-label={label}
       >
         <div
-          className="h-full rounded-full bg-[#1769e0] transition-all duration-500"
+          className="h-full rounded-full bg-brand-600 transition-[width] duration-500"
           style={{ width: `${percentage}%` }}
         />
       </div>

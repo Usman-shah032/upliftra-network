@@ -24,7 +24,7 @@ function Textarea({
       {label && (
         <label
           htmlFor={textareaId}
-          className="mb-2 block text-sm font-semibold text-[#172033]"
+          className="mb-2 block text-sm font-semibold text-ink"
         >
           {label}
         </label>
@@ -43,14 +43,14 @@ function Textarea({
         }
         className={[
           'min-h-32 w-full resize-y rounded-xl border bg-white px-4 py-3',
-          'text-sm leading-6 text-[#172033]',
-          'placeholder:text-[#8b96a7]',
-          'transition-all duration-200',
-          'focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10',
-          'disabled:cursor-not-allowed disabled:bg-[#f4f7fb] disabled:opacity-70',
+          'text-sm leading-6 text-ink',
+          'placeholder:text-subtle',
+          'transition-[border-color,box-shadow] duration-150',
+          'focus:border-brand-600 focus:ring-4 focus:ring-brand-600/10',
+          'disabled:cursor-not-allowed disabled:bg-canvas disabled:opacity-70',
           error
-            ? 'border-[#dc2626] focus:border-[#dc2626] focus:ring-[#dc2626]/10'
-            : 'border-[#dce3ec]',
+            ? 'border-danger-600 focus:border-danger-600 focus:ring-danger-600/10'
+            : 'border-control-border',
           className,
         ]
           .filter(Boolean)
@@ -61,7 +61,7 @@ function Textarea({
       {error && (
         <p
           id={`${textareaId}-error`}
-          className="mt-2 text-sm text-[#dc2626]"
+          className="mt-2 text-sm text-danger-700"
         >
           {error}
         </p>
@@ -70,7 +70,7 @@ function Textarea({
       {!error && hint && (
         <p
           id={`${textareaId}-hint`}
-          className="mt-2 text-sm text-[#5e6b7d]"
+          className="mt-2 text-sm text-muted"
         >
           {hint}
         </p>

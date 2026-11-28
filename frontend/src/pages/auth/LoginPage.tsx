@@ -1,11 +1,18 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import Alert from '../../components/feedback/Alert'
 import InfoNotice from '../../components/feedback/InfoNotice'
+import Button from '../../components/ui/Button'
+import Checkbox from '../../components/ui/Checkbox'
+import Input from '../../components/ui/Input'
+import PasswordField from '../../components/ui/PasswordField'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
+const linkClass =
+  'rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
+
 function LoginPage() {
-  const [showPassword, setShowPassword] = useState(false)
   const [attempted, setAttempted] = useState(false)
 
   usePageMeta('Sign in', 'Sign in to your Upliftra Network account.')
@@ -21,160 +28,104 @@ function LoginPage() {
   return (
     <div className="w-full">
       <div className="mb-8 text-center lg:hidden">
-        <img
-          src={logo}
-          alt="Upliftra Network"
-          className="mx-auto h-12 w-auto object-contain"
-        />
+        <img src={logo} alt="Upliftra Network" className="mx-auto h-12 w-auto object-contain" />
       </div>
 
       <div className="mb-8">
-        <p className="text-sm font-semibold text-[#1769e0]">
-          Welcome back
-        </p>
-
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#172033]">
-          Sign in to Upliftra
-        </h1>
-
-        <p className="mt-3 text-sm leading-6 text-[#5e6b7d]">
+        <p className="text-eyebrow text-brand-600">Welcome back</p>
+        <h1 className="mt-3 text-title text-navy-900">Sign in to Upliftra</h1>
+        <p className="mt-3 text-body text-muted">
           Access your opportunities, connections, learning, and career
           journey.
         </p>
       </div>
 
       <InfoNotice title="Sign-in is under development." className="mb-6">
-        Accounts are not available yet. This form is a preview and does not
-        submit, store or send anything you type.
+        Accounts are not available yet. This form is a preview: use placeholder
+        details only, because nothing you type is submitted, stored or sent.
       </InfoNotice>
 
-      <form className="space-y-5" onSubmit={handleSubmit}>
-        <div>
-          <label
-            htmlFor="email"
-            className="mb-2 block text-sm font-semibold text-[#172033]"
-          >
-            Email address
-          </label>
-
-          <input
-            id="email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            placeholder="you@example.com"
-            className="h-12 w-full rounded-xl border border-[#dce3ec] bg-white px-4 text-sm text-[#172033] shadow-sm transition placeholder:text-[#8b96a7] focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10"
-          />
-        </div>
+      <form className="space-y-5" onSubmit={handleSubmit} noValidate={false}>
+        <Input
+          id="email"
+          name="email"
+          type="email"
+          label="Email address"
+          autoComplete="email"
+          placeholder="you@example.com"
+        />
 
         <div>
-          <div className="mb-2 flex items-center justify-between">
-            <label
-              htmlFor="password"
-              className="block text-sm font-semibold text-[#172033]"
-            >
+          <div className="mb-2 flex items-center justify-between gap-4">
+            <label htmlFor="password" className="block text-label text-ink">
               Password
             </label>
-
             <Link
               to="/forgot-password"
-              className="text-sm font-semibold text-[#1769e0] transition hover:text-[#0b1f3a]"
+              className={`${linkClass} -my-2 inline-flex min-h-11 items-center text-sm`}
             >
               Forgot password?
             </Link>
           </div>
-
-          <div className="relative">
-            <input
-              id="password"
-              name="password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password"
-              placeholder="Enter your password"
-              className="h-12 w-full rounded-xl border border-[#dce3ec] bg-white px-4 pr-20 text-sm text-[#172033] shadow-sm transition placeholder:text-[#8b96a7] focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10"
-            />
-
-            <button
-              type="button"
-              onClick={() => setShowPassword((value) => !value)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-semibold text-[#5e6b7d] transition hover:bg-[#f4f7fb] hover:text-[#1769e0]"
-            >
-              {showPassword ? 'Hide' : 'Show'}
-            </button>
-          </div>
+          <PasswordField
+            id="password"
+            name="password"
+            autoComplete="current-password"
+            placeholder="Enter your password"
+          />
         </div>
 
-        <div className="flex items-center">
-          <label className="flex cursor-pointer items-center gap-3">
-            <input
-              type="checkbox"
-              className="h-4 w-4 rounded border-[#c8d2df] text-[#1769e0] focus:ring-[#1769e0]/20"
-            />
+        <Checkbox id="remember-me" name="rememberMe" label="Remember me" />
 
-            <span className="text-sm text-[#5e6b7d]">
-              Remember me
-            </span>
-          </label>
-        </div>
-
-        <button
-          type="submit"
-          className="h-12 w-full rounded-xl bg-[#1769e0] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b1f3a] focus:outline-none focus:ring-4 focus:ring-[#1769e0]/20"
-        >
+        <Button type="submit" size="lg" className="w-full">
           Sign in
-        </button>
+        </Button>
 
         {attempted && (
-          <p
-            role="status"
-            className="rounded-xl border border-[#dce3ec] bg-[#f4f7fb] px-4 py-3 text-sm leading-6 text-[#5e6b7d]"
-          >
+          <Alert variant="info">
             Nothing was submitted. Sign-in will be enabled once authentication
             launches.
-          </p>
+          </Alert>
         )}
       </form>
 
-      <div className="my-7 flex items-center gap-4">
-        <div className="h-px flex-1 bg-[#dce3ec]" />
-        <span className="text-xs font-medium uppercase tracking-wide text-[#8b96a7]">
-          or continue with
-        </span>
-        <div className="h-px flex-1 bg-[#dce3ec]" />
+      <div className="my-7 flex items-center gap-4" aria-hidden="true">
+        <div className="h-px flex-1 bg-line" />
+        <span className="text-eyebrow text-subtle">or continue with</span>
+        <div className="h-px flex-1 bg-line" />
       </div>
 
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="lg"
         disabled
         aria-describedby="google-signin-note"
-        className="flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#172033] shadow-sm opacity-60"
+        className="w-full"
       >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#f4f7fb] text-xs font-bold text-[#1769e0]">
+        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas text-xs font-bold text-brand-700">
           G
         </span>
         Continue with Google
-      </button>
-      <p id="google-signin-note" className="mt-2 text-center text-xs text-[#8b96a7]">
+      </Button>
+      <p id="google-signin-note" className="mt-2 text-center text-caption text-muted">
         Google sign-in is not available yet.
       </p>
 
-      <p className="mt-8 text-center text-sm text-[#5e6b7d]">
+      <p className="mt-8 text-center text-supporting text-muted">
         Don't have an account?{' '}
-        <Link
-          to="/register"
-          className="font-semibold text-[#1769e0] transition hover:text-[#0b1f3a]"
-        >
+        <Link to="/register" className={linkClass}>
           Create an account
         </Link>
       </p>
 
-      <p className="mt-6 text-center text-xs leading-5 text-[#8b96a7]">
+      <p className="mt-6 text-center text-caption text-muted">
         Upliftra Network's{' '}
-        <Link to="/terms" className="font-semibold text-muted hover:text-brand-600">
+        <Link to="/terms" className={linkClass}>
           Terms and Conditions
         </Link>{' '}
         and{' '}
-        <Link to="/privacy" className="font-semibold text-muted hover:text-brand-600">
+        <Link to="/privacy" className={linkClass}>
           Privacy Policy
         </Link>{' '}
         are drafts under review. They will apply once approved and accounts

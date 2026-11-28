@@ -4,30 +4,36 @@ import FaqAccordion from '../ui/FaqAccordion'
 import SectionHeading from './SectionHeading'
 import { faqs } from '../../data/faqs'
 
+const inlineLinkClass =
+  'rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
+
 function FaqSection() {
   return (
-    <section id="faq" className="scroll-mt-24 bg-white">
-      <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 sm:py-16 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16 lg:px-8 lg:py-20">
+    <section id="faq" className="scroll-mt-24 bg-surface" aria-labelledby="faq-heading">
+      <div className="container-page section-y grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16">
         <div>
           <SectionHeading
+            id="faq-heading"
             eyebrow="FAQs"
             title="Questions people ask before joining."
             description="Short answers about the platform, opportunities, mentorship and collaboration."
           />
-          <p className="mt-6 text-sm leading-7 text-muted">
+          <p className="mt-6 text-supporting text-muted">
             Need something else?{' '}
-            <Link to="/faq" className="font-semibold text-brand-600 hover:text-brand-700">
+            <Link to="/faq" className={inlineLinkClass}>
               See all FAQs
             </Link>{' '}
             or{' '}
-            <Link to="/contact" className="font-semibold text-brand-600 hover:text-brand-700">
+            <Link to="/contact" className={inlineLinkClass}>
               contact the team
             </Link>
             .
           </p>
         </div>
 
-        <FaqAccordion faqs={faqs} idPrefix="faq" />
+        <div className="container-reading lg:max-w-none">
+          <FaqAccordion faqs={faqs} idPrefix="faq" />
+        </div>
       </div>
     </section>
   )

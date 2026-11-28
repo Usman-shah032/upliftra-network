@@ -40,7 +40,7 @@ function Breadcrumbs({
                   strokeWidth="2"
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className="text-[#8b96a7]"
+                  className="text-subtle"
                 >
                   <path d="m9 18 6-6-6-6" />
                 </svg>
@@ -51,8 +51,8 @@ function Breadcrumbs({
                   className={[
                     'flex items-center gap-1.5',
                     isLast
-                      ? 'font-medium text-[#172033]'
-                      : 'text-[#5e6b7d]',
+                      ? 'font-medium text-ink'
+                      : 'text-muted',
                   ].join(' ')}
                   aria-current={isLast ? 'page' : undefined}
                 >
@@ -62,7 +62,7 @@ function Breadcrumbs({
               ) : (
                 <a
                   href={item.href}
-                  className="flex items-center gap-1.5 text-[#5e6b7d] transition-colors hover:text-[#1769e0]"
+                  className="flex items-center gap-1.5 text-muted transition-colors duration-150 hover:text-brand-600"
                 >
                   {item.icon}
                   {item.label}

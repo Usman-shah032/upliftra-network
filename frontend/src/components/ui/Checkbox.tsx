@@ -1,8 +1,8 @@
-import type { InputHTMLAttributes } from 'react'
+import type { InputHTMLAttributes, ReactNode } from 'react'
 
 type CheckboxProps = InputHTMLAttributes<HTMLInputElement> & {
-  label?: string
-  description?: string
+  label?: ReactNode
+  description?: ReactNode
   error?: string
 }
 
@@ -28,10 +28,10 @@ function Checkbox({
           aria-invalid={Boolean(error)}
           className={[
             'mt-0.5 h-4 w-4 shrink-0 appearance-none rounded border',
-            'border-[#c8d2df] bg-white',
-            'checked:border-[#1769e0] checked:bg-[#1769e0]',
-            'focus:outline-none focus:ring-4 focus:ring-[#1769e0]/10',
-            'transition-all duration-200',
+            'border-control-border bg-white',
+            'checked:border-brand-600 checked:bg-brand-600',
+            'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30',
+            'transition-[background-color,border-color] duration-150',
             'checked:after:block',
             'checked:after:ml-[5px] checked:after:mt-[2px]',
             'checked:after:h-[7px] checked:after:w-[4px]',
@@ -48,13 +48,13 @@ function Checkbox({
 
         <span className="min-w-0">
           {label && (
-            <span className="block text-sm font-medium text-[#172033]">
+            <span className="block text-supporting font-medium text-ink">
               {label}
             </span>
           )}
 
           {description && (
-            <span className="mt-1 block text-sm leading-5 text-[#5e6b7d]">
+            <span className="mt-1 block text-supporting text-muted">
               {description}
             </span>
           )}
@@ -62,7 +62,7 @@ function Checkbox({
       </label>
 
       {error && (
-        <p className="mt-2 text-sm text-[#dc2626]">
+        <p className="mt-2 text-sm text-danger-700">
           {error}
         </p>
       )}

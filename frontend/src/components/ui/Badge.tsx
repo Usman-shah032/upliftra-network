@@ -1,33 +1,27 @@
 import type { HTMLAttributes, ReactNode } from 'react'
 
-type BadgeVariant =
-  | 'default'
-  | 'primary'
-  | 'success'
-  | 'warning'
-  | 'danger'
-  | 'info'
+type BadgeVariant = 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
 
 type BadgeProps = HTMLAttributes<HTMLSpanElement> & {
   children: ReactNode
   variant?: BadgeVariant
 }
 
+/**
+ * Text colours are the 700 shades so a 12px label stays above 4.5:1 on its
+ * tinted surface. `default` is the neutral category badge; the others are
+ * for status, never for categories.
+ */
 const variantClasses: Record<BadgeVariant, string> = {
-  default: 'bg-[#f4f7fb] text-[#5e6b7d] border-[#dce3ec]',
-  primary: 'bg-[#1769e0]/10 text-[#1769e0] border-[#1769e0]/20',
-  success: 'bg-[#f0fdf4] text-[#16a34a] border-[#16a34a]/20',
-  warning: 'bg-[#fffbeb] text-[#d97706] border-[#d97706]/20',
-  danger: 'bg-[#fef2f2] text-[#dc2626] border-[#dc2626]/20',
-  info: 'bg-[#eff6ff] text-[#2563eb] border-[#2563eb]/20',
+  default: 'border-line bg-canvas text-muted',
+  primary: 'border-brand-200 bg-brand-50 text-brand-700',
+  success: 'border-success-600/20 bg-success-50 text-success-700',
+  warning: 'border-warning-600/20 bg-warning-50 text-warning-700',
+  danger: 'border-danger-600/20 bg-danger-50 text-danger-700',
+  info: 'border-line bg-surface text-brand-700',
 }
 
-function Badge({
-  children,
-  variant = 'default',
-  className = '',
-  ...props
-}: BadgeProps) {
+function Badge({ children, variant = 'default', className = '', ...props }: BadgeProps) {
   return (
     <span
       className={[

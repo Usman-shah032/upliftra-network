@@ -20,47 +20,24 @@ function Section({
   contentClassName = '',
 }: SectionProps) {
   return (
-    <section
-      className={[
-        'w-full py-12 md:py-16',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
+    <section className={['w-full section-y', className].filter(Boolean).join(' ')}>
       {(eyebrow || title || description || action) && (
         <div className="mb-8 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
           <div className="max-w-3xl">
-            {eyebrow && (
-              <p className="mb-2 text-sm font-semibold uppercase tracking-wider text-[#1769e0]">
-                {eyebrow}
-              </p>
-            )}
+            {eyebrow && <p className="mb-2 text-eyebrow text-brand-600">{eyebrow}</p>}
 
-            {title && (
-              <h2 className="text-2xl font-bold tracking-tight text-[#172033] md:text-3xl">
-                {title}
-              </h2>
-            )}
+            {title && <h2 className="text-heading text-ink">{title}</h2>}
 
             {description && (
-              <p className="mt-3 max-w-2xl text-base leading-7 text-[#5e6b7d]">
-                {description}
-              </p>
+              <p className="mt-3 container-reading text-body text-muted">{description}</p>
             )}
           </div>
 
-          {action && (
-            <div className="shrink-0">
-              {action}
-            </div>
-          )}
+          {action && <div className="shrink-0">{action}</div>}
         </div>
       )}
 
-      <div className={contentClassName}>
-        {children}
-      </div>
+      <div className={contentClassName}>{children}</div>
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import Button from './Button'
 import Modal from './Modal'
 
 type ConfirmDialogProps = {
@@ -24,42 +25,26 @@ function ConfirmDialog({
   variant = 'default',
 }: ConfirmDialogProps) {
   return (
-    <Modal
-      open={open}
-      onClose={onCancel}
-      title={title}
-    >
+    <Modal open={open} onClose={onCancel} title={title}>
       <div className="space-y-6">
-        {description && (
-          <p className="text-sm leading-6 text-[#5e6b7d]">
-            {description}
-          </p>
-        )}
+        {description && <p className="text-supporting text-muted">{description}</p>}
 
         <div className="flex justify-end gap-3">
-          <button
-            type="button"
-            onClick={onCancel}
-            disabled={loading}
-            className="rounded-xl border border-[#dce3ec] bg-white px-4 py-2.5 text-sm font-semibold text-[#172033] transition hover:bg-[#f4f7fb] disabled:cursor-not-allowed disabled:opacity-60"
-          >
+          <Button variant="outline" onClick={onCancel} disabled={loading}>
             {cancelLabel}
-          </button>
+          </Button>
 
-          <button
-            type="button"
+          <Button
             onClick={onConfirm}
-            disabled={loading}
-            className={[
-              'rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition',
-              'disabled:cursor-not-allowed disabled:opacity-60',
+            loading={loading}
+            className={
               variant === 'danger'
-                ? 'bg-[#dc2626] hover:bg-[#b91c1c]'
-                : 'bg-[#1769e0] hover:bg-[#0b1f3a]',
-            ].join(' ')}
+                ? 'bg-danger-600 hover:bg-danger-700 active:bg-danger-700 focus-visible:ring-danger-600/30'
+                : ''
+            }
           >
             {loading ? 'Please wait...' : confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </Modal>

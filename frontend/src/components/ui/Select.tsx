@@ -1,7 +1,7 @@
-import type {
-  SelectHTMLAttributes,
-  ReactNode,
-} from 'react'
+import type { SelectHTMLAttributes, ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
+
+import { fieldClasses, fieldErrorClasses } from './fieldStyles'
 
 type SelectOption = {
   value: string
@@ -35,17 +35,14 @@ function Select({
   return (
     <div className="w-full">
       {label && (
-        <label
-          htmlFor={selectId}
-          className="mb-2 block text-sm font-semibold text-[#172033]"
-        >
+        <label htmlFor={selectId} className="mb-2 block text-label text-ink">
           {label}
         </label>
       )}
 
       <div className="relative">
         {startIcon && (
-          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center pl-4 text-[#8b96a7]">
+          <div className="pointer-events-none absolute inset-y-0 left-0 z-10 flex items-center pl-4 text-subtle">
             {startIcon}
           </div>
         )}
@@ -58,14 +55,9 @@ function Select({
             error ? `${selectId}-error` : hint ? `${selectId}-hint` : undefined
           }
           className={[
-            'w-full appearance-none rounded-xl border bg-white px-4 py-3 pr-11',
-            'text-sm text-[#172033]',
-            'transition-all duration-200',
-            'focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10',
-            'disabled:cursor-not-allowed disabled:bg-[#f4f7fb] disabled:opacity-70',
-            error
-              ? 'border-[#dc2626] focus:border-[#dc2626] focus:ring-[#dc2626]/10'
-              : 'border-[#dce3ec]',
+            fieldClasses,
+            'appearance-none px-4 pr-11',
+            error ? fieldErrorClasses : 'border-control-border',
             startIcon ? 'pl-11' : '',
             className,
           ]
@@ -80,11 +72,7 @@ function Select({
           )}
 
           {options.map((option) => (
-            <option
-              key={option.value}
-              value={option.value}
-              disabled={option.disabled}
-            >
+            <option key={option.value} value={option.value} disabled={option.disabled}>
               {option.label}
             </option>
           ))}
@@ -92,37 +80,20 @@ function Select({
 
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-4 text-[#8b96a7]"
+          className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-4 text-subtle"
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="m6 9 6 6 6-6" />
-          </svg>
+          <ChevronDown className="h-4 w-4" />
         </div>
       </div>
 
       {error && (
-        <p
-          id={`${selectId}-error`}
-          className="mt-2 text-sm text-[#dc2626]"
-        >
+        <p id={`${selectId}-error`} className="mt-2 text-supporting text-danger-700">
           {error}
         </p>
       )}
 
       {!error && hint && (
-        <p
-          id={`${selectId}-hint`}
-          className="mt-2 text-sm text-[#5e6b7d]"
-        >
+        <p id={`${selectId}-hint`} className="mt-2 text-supporting text-muted">
           {hint}
         </p>
       )}

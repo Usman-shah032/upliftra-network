@@ -5,43 +5,221 @@
    Registered with Tailwind so pages use utilities such as
    bg-brand-600, text-ink, text-muted, border-line, bg-canvas, bg-navy-900
    instead of raw hex values.
+
+   Every foreground/background pair below was measured against WCAG 2.2:
+   normal text ≥ 4.5:1, large text and UI parts ≥ 3:1.
    ------------------------------------------------------------------ */
 @theme {
   --font-sans:
     "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system,
     "Segoe UI", sans-serif;
 
-  /* Brand blues */
+  /* Brand blues: actions, links, emphasis */
   --color-brand-50: #eaf3ff;
   --color-brand-100: #d6e6ff;
   --color-brand-200: #b3d1ff;
-  --color-brand-500: #2f8cff;
-  --color-brand-600: #1769e0;
-  --color-brand-700: #1258bd;
+  --color-brand-500: #2f8cff; /* accent on navy only (4.97:1 on navy-900) */
+  --color-brand-600: #1769e0; /* primary action, links (5.08:1 on white) */
+  --color-brand-700: #1258bd; /* hover/active, small brand text (6.65:1) */
 
-  /* Navy (headings, dark surfaces) */
+  /* Navy: headings, dark surfaces */
   --color-navy-800: #12345f;
   --color-navy-900: #0b1f3a;
 
   /* Text */
-  --color-ink: #172033;
-  --color-muted: #5e6b7d;
-  --color-subtle: #8b96a7;
+  --color-ink: #172033; /* primary text (16.3:1) */
+  --color-muted: #5e6b7d; /* secondary text (5.42:1 white, 5.04:1 canvas) */
+  --color-subtle: #5f6d87; /* metadata, captions (5.22:1 white, 4.86:1 canvas, 4.66:1 brand-50) */
 
   /* Lines and surfaces */
   --color-line: #dce3ec;
   --color-line-strong: #c8d2df;
-  --color-canvas: #f4f7fb;
-  --color-surface: #ffffff;
+  --color-control-border: #7b8aa3; /* enabled form-control boundaries (3.50:1 white, 3.25:1 canvas, 3.12:1 brand-50) */
+  --color-canvas: #f4f7fb; /* page background */
+  --color-surface: #ffffff; /* cards, panels, inputs */
 
-  /* Status */
-  --color-success-600: #16a34a;
+  /* Focus indicator (used with an alpha modifier, e.g. ring-focus/30) */
+  --color-focus: #1769e0;
+
+  /* Status: the 50 shade is the surface, the 700 shade is small text on it,
+     the 600 shade is for icons and large text on white. */
   --color-success-50: #f0fdf4;
-  --color-danger-600: #dc2626;
+  --color-success-600: #16a34a; /* icons / large text only (3.30:1 on white) */
+  --color-success-700: #15803d; /* text (5.02:1 white, 4.79:1 success-50) */
+  --color-warning-50: #fffbeb;
+  --color-warning-600: #d97706; /* icons / large text only */
+  --color-warning-700: #b45309; /* text (5.02:1 white, 4.84:1 warning-50) */
+  --color-danger-50: #fef2f2;
+  --color-danger-600: #dc2626; /* icons, borders, large text (4.83:1 white) */
+  --color-danger-700: #b91c1c; /* text (6.47:1 white, 5.91:1 danger-50) */
+  /* Informational states reuse brand-50 / brand-700 (5.94:1). */
 
+  /* Shape */
+  --radius-control: 0.75rem; /* buttons, inputs, chips */
+  --radius-card: 1rem; /* cards, panels, notices */
+
+  /* Elevation: two levels only */
   --shadow-card: 0 1px 3px rgba(23, 32, 51, 0.06);
   --shadow-float: 0 8px 24px rgba(23, 32, 51, 0.08);
-  --shadow-lift: 0 18px 45px rgba(23, 32, 51, 0.12);
+
+  /* Layout */
+  --container-page: 80rem; /* 1280px, the site-wide content width */
+  --container-reading: 44rem; /* ~70 characters of body text */
+
+  /* Motion: 150ms fast (buttons, links), 200ms base (cards, panels),
+     250ms slow (accordions, dialogs). */
+  --default-transition-duration: 200ms;
+  --animate-reveal: reveal 200ms ease-out;
+
+  @keyframes reveal {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------
+   Typography scale
+   Sizes are fluid between 360px and 1280px viewports, so headings need
+   no per-breakpoint classes. Colour is set separately (text-ink,
+   text-muted, text-subtle) so the same scale works on dark surfaces.
+   ------------------------------------------------------------------ */
+
+/* Hero headline */
+@utility text-display {
+  font-size: clamp(2.25rem, 1.6rem + 2.4vw, 3.5rem); /* 36 → 56 */
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+
+/* Page title (h1) */
+@utility text-title {
+  font-size: clamp(1.875rem, 1.5rem + 1.3vw, 2.625rem); /* 30 → 42 */
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+
+/* Section heading (h2) */
+@utility text-heading {
+  font-size: clamp(1.5rem, 1.3rem + 0.8vw, 2.125rem); /* 24 → 34 */
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  font-weight: 700;
+}
+
+/* Card or panel heading (h3) */
+@utility text-subheading {
+  font-size: 1.125rem; /* 18 */
+  line-height: 1.5rem;
+  letter-spacing: -0.01em;
+  font-weight: 700;
+}
+
+/* Body copy */
+@utility text-body {
+  font-size: 1rem; /* 16 */
+  line-height: 1.625rem;
+}
+
+/* Lead paragraphs under page titles */
+@utility text-body-lg {
+  font-size: 1.125rem; /* 18 */
+  line-height: 1.75rem;
+}
+
+/* Supporting copy inside cards and lists */
+@utility text-supporting {
+  font-size: 0.875rem; /* 14 */
+  line-height: 1.5rem;
+}
+
+/* Form labels and small headings */
+@utility text-label {
+  font-size: 0.875rem; /* 14 */
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+/* Captions and helper text */
+@utility text-caption {
+  font-size: 0.75rem; /* 12 */
+  line-height: 1.25rem;
+}
+
+/* Metadata rows (dates, levels, counts) */
+@utility text-meta {
+  font-size: 0.75rem; /* 12 */
+  line-height: 1rem;
+  font-weight: 500;
+}
+
+/* Section eyebrow above a heading */
+@utility text-eyebrow {
+  font-size: 0.75rem; /* 12 */
+  line-height: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------------------
+   Layout conventions
+   ------------------------------------------------------------------ */
+
+/* Full-width page content: 16px gutters, 24px from 640px, 32px from 1024px. */
+@utility container-page {
+  width: 100%;
+  max-width: var(--container-page);
+  margin-inline: auto;
+  padding-inline: 1rem;
+  @media (width >= 40rem) {
+    padding-inline: 1.5rem;
+  }
+  @media (width >= 64rem) {
+    padding-inline: 2rem;
+  }
+}
+
+/* Reading width for long-form text (About, legal pages, descriptions). */
+@utility container-reading {
+  max-width: var(--container-reading);
+}
+
+/* Standard section rhythm: 48 / 64 / 80px. */
+@utility section-y {
+  padding-block: 3rem;
+  @media (width >= 40rem) {
+    padding-block: 4rem;
+  }
+  @media (width >= 64rem) {
+    padding-block: 5rem;
+  }
+}
+
+/* Compact section rhythm for page headers and secondary pages: 40 / 48 / 64px. */
+@utility section-y-sm {
+  padding-block: 2.5rem;
+  @media (width >= 40rem) {
+    padding-block: 3rem;
+  }
+  @media (width >= 64rem) {
+    padding-block: 4rem;
+  }
+}
+
+/* Card padding: 20px on phones, 24px from 640px. */
+@utility card-pad {
+  padding: 1.25rem;
+  @media (width >= 40rem) {
+    padding: 1.5rem;
+  }
 }
 
 /* Base styles live in the base layer so Tailwind utilities (which sit in
@@ -104,14 +282,13 @@
   }
 
   ::selection {
-    background: rgba(23, 105, 224, 0.18);
+    background: color-mix(in srgb, var(--color-brand-600) 18%, transparent);
     color: var(--color-ink);
   }
 
-  :focus-visible {
-    outline: 3px solid rgba(23, 105, 224, 0.35);
-    outline-offset: 2px;
-  }
+  /* Keyboard focus indicator: see the unlayered rule at the end of this
+     file. It is kept outside the cascade layers so that it also applies to
+     components that use focus-visible:outline-none with a soft ring. */
 
   /* ---------------------------------------------------------------- */
   /* Scrollbar                                                         */
@@ -123,11 +300,11 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #edf2f7;
+    background: var(--color-canvas);
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #c5d0dc;
+    background: var(--color-line-strong);
     border-radius: 999px;
   }
 
@@ -152,4 +329,35 @@
       transition-duration: 0.01ms !important;
     }
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Keyboard focus indicator (deliberately outside the cascade layers)   */
+/* ------------------------------------------------------------------ */
+
+/* A solid 2px outline, offset from the control, for every element that
+   receives keyboard focus. Unlayered styles win over Tailwind's layered
+   utilities, so this also covers components that use
+   focus-visible:outline-none with a translucent ring: the ring remains as
+   a soft halo and this outline is the indicator.
+   brand-600 outline: 5.08:1 on white, 4.73:1 on canvas, 4.56:1 on brand-50. */
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  /* Show the indicator at once: Tailwind's transition-colors would otherwise
+     fade the outline in from the text colour over 150ms. */
+  transition: none;
+}
+
+/* Controls whose parent clips overflow (scrolling tab lists, rounded
+   accordion items) draw the outline just inside their own box instead. */
+.focus-outline-inset:focus-visible {
+  outline-offset: -2px;
+}
+
+/* On navy surfaces the brand outline would drop to 2.44:1 (navy-800), so
+   controls inside them use the white surface colour instead (16:1). */
+.bg-navy-900 :focus-visible,
+.bg-navy-800 :focus-visible {
+  outline-color: var(--color-surface);
 }

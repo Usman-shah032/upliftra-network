@@ -8,8 +8,8 @@ type SkeletonProps = HTMLAttributes<HTMLDivElement> & {
 
 const roundedClasses = {
   sm: 'rounded-md',
-  md: 'rounded-xl',
-  lg: 'rounded-2xl',
+  md: 'rounded-control',
+  lg: 'rounded-card',
   full: 'rounded-full',
 }
 
@@ -24,11 +24,7 @@ function Skeleton({
   return (
     <div
       aria-hidden="true"
-      className={[
-        'animate-pulse bg-[#dce3ec]',
-        roundedClasses[rounded],
-        className,
-      ]
+      className={['animate-pulse bg-line', roundedClasses[rounded], className]
         .filter(Boolean)
         .join(' ')}
       style={{

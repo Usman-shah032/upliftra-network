@@ -1,5 +1,9 @@
+import { Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
+import InfoNotice from '../../components/feedback/InfoNotice'
+import Button from '../../components/ui/Button'
+import ButtonLink from '../../components/ui/ButtonLink'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
 function VerifyEmailPage() {
@@ -8,62 +12,50 @@ function VerifyEmailPage() {
   return (
     <div className="w-full">
       <div className="mb-8 text-center lg:hidden">
-        <img
-          src={logo}
-          alt="Upliftra Network"
-          className="mx-auto h-12 w-auto object-contain"
-        />
+        <img src={logo} alt="Upliftra Network" className="mx-auto h-12 w-auto object-contain" />
       </div>
 
       <div className="text-center">
-        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#eff6ff]">
-          <span className="text-2xl text-[#1769e0]">✉</span>
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+          <Mail className="h-6 w-6" aria-hidden="true" />
         </div>
 
-        <p className="mt-6 text-sm font-semibold text-[#1769e0]">
-          Email verification
-        </p>
-
-        <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#172033]">
-          Verify your email
-        </h1>
-
-        <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-[#5e6b7d]">
+        <p className="mt-6 text-eyebrow text-brand-600">Email verification</p>
+        <h1 className="mt-3 text-title text-navy-900">Verify your email</h1>
+        <p className="mx-auto mt-3 max-w-sm text-body text-muted">
           When accounts launch, a verification link will be sent to the email
           address you register with, and this page will confirm it.
         </p>
       </div>
 
-      <div className="mt-8 rounded-2xl border border-[#dce3ec] bg-white p-5 text-center shadow-sm">
-        <p className="text-sm font-semibold text-[#172033]">
-          Email verification is under development
-        </p>
+      <InfoNotice title="Email verification is under development." className="mt-8">
+        No verification email has been sent. Accounts are not available yet,
+        so there is nothing to verify at the moment.
+      </InfoNotice>
 
-        <p className="mt-2 text-xs leading-5 text-[#8b96a7]">
-          No verification email has been sent. Accounts are not available
-          yet, so there is nothing to verify at the moment.
-        </p>
-
-        <button
+      <div className="mt-4 text-center">
+        <Button
           type="button"
+          variant="outline"
           disabled
-          className="mt-4 inline-flex h-11 items-center justify-center rounded-xl border border-[#dce3ec] bg-white px-5 text-sm font-semibold text-[#1769e0] opacity-60"
+          aria-describedby="resend-note"
+          className="w-full"
         >
           Resend verification email
-        </button>
+        </Button>
+        <p id="resend-note" className="mt-2 text-caption text-muted">
+          Resending is not available until accounts launch.
+        </p>
       </div>
 
-      <div className="mt-7 space-y-3 text-center">
-        <Link
-          to="/login"
-          className="inline-flex h-12 w-full items-center justify-center rounded-xl bg-[#1769e0] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b1f3a] focus:outline-none focus:ring-4 focus:ring-[#1769e0]/20"
-        >
+      <div className="mt-7 flex flex-col items-center gap-3">
+        <ButtonLink to="/login" size="lg" className="w-full">
           Continue to sign in
-        </Link>
+        </ButtonLink>
 
         <Link
           to="/"
-          className="inline-flex text-sm font-semibold text-[#5e6b7d] transition hover:text-[#1769e0]"
+          className="hidden min-h-11 items-center rounded-control px-2 text-label text-muted transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30 lg:inline-flex"
         >
           Back to home
         </Link>

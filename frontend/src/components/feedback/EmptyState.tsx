@@ -7,28 +7,19 @@ type EmptyStateProps = {
   action?: ReactNode
 }
 
-function EmptyState({
-  title,
-  description,
-  icon,
-  action,
-}: EmptyStateProps) {
+function EmptyState({ title, description, icon, action }: EmptyStateProps) {
   return (
-    <div className="flex min-h-60 flex-col items-center justify-center rounded-2xl border border-dashed border-[#dce3ec] bg-white px-6 py-12 text-center">
+    <div className="flex min-h-60 flex-col items-center justify-center rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
       {icon && (
-        <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#f4f7fb] text-[#8b96a7]">
+        <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-card bg-canvas text-subtle">
           {icon}
         </div>
       )}
 
-      <h3 className="text-lg font-semibold text-[#172033]">
-        {title}
-      </h3>
+      <h3 className="text-subheading text-ink">{title}</h3>
 
       {description && (
-        <p className="mt-2 max-w-md text-sm leading-6 text-[#5e6b7d]">
-          {description}
-        </p>
+        <p className="mt-2 max-w-md text-supporting text-muted">{description}</p>
       )}
 
       {action && <div className="mt-6">{action}</div>}

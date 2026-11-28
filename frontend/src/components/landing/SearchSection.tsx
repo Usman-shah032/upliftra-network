@@ -2,6 +2,7 @@ import { useCallback, useId, useMemo, useState, type FormEvent } from 'react'
 import { ArrowRight, SearchX } from 'lucide-react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 
+import Badge from '../ui/Badge'
 import Button from '../ui/Button'
 import SearchInput from '../ui/SearchInput'
 import Tabs from '../ui/Tabs'
@@ -26,10 +27,11 @@ import {
 /** Results shown before the visitor asks for the rest. */
 const PREVIEW_LIMIT = 6
 
+/* Content type pill: three distinct treatments, each readable on white. */
 const typeBadgeClasses: Record<SearchResult['type'], string> = {
   opportunity: 'bg-brand-50 text-brand-700',
   course: 'bg-navy-900 text-white',
-  event: 'bg-canvas text-ink border border-line',
+  event: 'border border-line bg-surface text-ink',
 }
 
 /** Where each content type can be explored further with the same query. */
@@ -39,12 +41,15 @@ const browseLinks: { type: SearchResult['type']; label: string; path: string }[]
   { type: 'event', label: 'Events', path: '/events' },
 ]
 
+const inlineLinkClass =
+  'inline-flex min-h-9 items-center gap-1 rounded-sm text-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
+
 function ResultCard({ result }: { result: SearchResult }) {
   return (
     <li>
       <Link
         to={result.href}
-        className="flex h-full flex-col rounded-2xl border border-line bg-white p-5 shadow-card transition hover:border-brand-200 hover:shadow-float focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-600/20"
+        className="flex h-full flex-col rounded-card border border-line bg-surface p-5 transition-[border-color,box-shadow] duration-200 hover:border-brand-200 hover:shadow-float focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30"
       >
         <div className="flex flex-wrap items-center gap-2">
           <span
@@ -52,31 +57,16 @@ function ResultCard({ result }: { result: SearchResult }) {
           >
             {searchResultTypeLabels[result.type]}
           </span>
-          <span className="rounded-full bg-canvas px-2.5 py-1 text-[11px] font-semibold text-muted">
-            {result.category}
-          </span>
+          <Badge>{result.category}</Badge>
           {result.eventStatus && (
-            <span
-              className={[
-                'rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider',
-                result.eventStatus === 'Upcoming'
-                  ? 'bg-success-50 text-success-600'
-                  : 'bg-canvas text-subtle',
-              ].join(' ')}
-            >
+            <Badge variant={result.eventStatus === 'Upcoming' ? 'success' : 'default'}>
               {result.eventStatus}
-            </span>
+            </Badge>
           )}
         </div>
-        <h3 className="mt-3 text-base font-bold leading-snug text-navy-900">
-          {result.title}
-        </h3>
-        <p className="mt-2 line-clamp-2 flex-1 text-sm leading-6 text-muted">
-          {result.summary}
-        </p>
-        <p className="mt-3 text-xs font-medium text-subtle">
-          {result.details.join(' · ')}
-        </p>
+        <h3 className="mt-3 text-subheading text-navy-900">{result.title}</h3>
+        <p className="mt-2 line-clamp-2 flex-1 text-supporting text-muted">{result.summary}</p>
+        <p className="mt-3 text-meta text-subtle">{result.details.join(' · ')}</p>
       </Link>
     </li>
   )
@@ -211,14 +201,10 @@ function SearchSection() {
   }
 
   const resultsPanel = !applied ? (
-    <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+    <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-supporting text-muted">
       <span>Or browse everything:</span>
       {browseLinks.map((link) => (
-        <Link
-          key={link.type}
-          to={link.path}
-          className="inline-flex items-center gap-1 font-semibold text-brand-600 transition hover:text-brand-700"
-        >
+        <Link key={link.type} to={link.path} className={inlineLinkClass}>
           {link.label}
           <ArrowRight className="h-4 w-4" aria-hidden="true" />
         </Link>
@@ -230,13 +216,9 @@ function SearchSection() {
       title={`No results for “${applied}”`}
       description="Try another keyword, a broader term or a different scope. Content is matched by title, category, skills, tools and description."
       action={
-        <div className="flex flex-wrap justify-center gap-3">
+        <div className="flex flex-wrap justify-center gap-x-5 gap-y-1">
           {browseLinks.map((link) => (
-            <Link
-              key={link.type}
-              to={link.path}
-              className="inline-flex items-center gap-1 text-sm font-semibold text-brand-600 transition hover:text-brand-700"
-            >
+            <Link key={link.type} to={link.path} className={inlineLinkClass}>
               Browse {link.label}
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
@@ -253,7 +235,7 @@ function SearchSection() {
       </ul>
 
       <div className="mt-6 flex flex-col gap-4 border-t border-line pt-5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-supporting text-muted">
           <span className="font-semibold text-ink">Continue on a page:</span>
           {browseLinks
             .filter((link) => counts[link.type] > 0)
@@ -261,7 +243,7 @@ function SearchSection() {
               <Link
                 key={link.type}
                 to={buildSearchUrl(link.path, { q: applied })}
-                className="inline-flex items-center gap-1 font-semibold text-brand-600 transition hover:text-brand-700"
+                className={inlineLinkClass}
               >
                 {link.label} ({counts[link.type]})
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -290,16 +272,11 @@ function SearchSection() {
   }))
 
   return (
-    <section className="border-b border-line bg-white" aria-labelledby="site-search-heading">
-      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
+    <section className="border-b border-line bg-surface" aria-labelledby="site-search-heading">
+      <div className="container-page py-10 sm:py-12 lg:py-14">
         <div className="max-w-2xl">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-600">
-            Search
-          </p>
-          <h2
-            id="site-search-heading"
-            className="mt-2 text-2xl font-bold tracking-tight text-navy-900 sm:text-3xl"
-          >
+          <p className="text-eyebrow text-brand-600">Search</p>
+          <h2 id="site-search-heading" className="mt-2 text-heading text-navy-900">
             Find opportunities, courses and events.
           </h2>
         </div>
@@ -310,10 +287,7 @@ function SearchSection() {
           className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-end"
         >
           <div className="min-w-0 flex-1">
-            <label
-              htmlFor={inputId}
-              className="mb-2 block text-sm font-semibold text-ink"
-            >
+            <label htmlFor={inputId} className="mb-2 block text-label text-ink">
               Search by keyword
             </label>
             <SearchInput
@@ -327,15 +301,14 @@ function SearchSection() {
               maxLength={200}
             />
           </div>
-          <div className="flex gap-3">
-            <Button type="submit" className="h-12 shrink-0 px-6">
+          <div className="flex gap-2">
+            <Button type="submit" className="flex-1 sm:flex-none sm:px-6">
               Search
             </Button>
             {(draft || applied) && (
               <Button
                 type="button"
                 variant="ghost"
-                className="h-12 shrink-0"
                 onClick={() => {
                   setDraft('')
                   apply('')
@@ -352,17 +325,12 @@ function SearchSection() {
           role="status"
           aria-live="polite"
           aria-atomic="true"
-          className="mt-3 text-sm text-muted"
+          className="mt-3 text-supporting text-muted"
         >
           {statusText}
         </p>
 
-        <Tabs
-          tabs={tabs}
-          activeTab={scope}
-          onChange={handleScopeChange}
-          className="mt-4"
-        />
+        <Tabs tabs={tabs} activeTab={scope} onChange={handleScopeChange} className="mt-4" />
       </div>
     </section>
   )

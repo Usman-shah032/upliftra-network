@@ -65,7 +65,7 @@ function Pagination({
         onClick={() => onPageChange(currentPage - 1)}
         disabled={currentPage === 1}
         aria-label="Previous page"
-        className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#dce3ec] bg-white text-[#5e6b7d] transition hover:border-[#1769e0] hover:text-[#1769e0] disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex h-10 w-10 items-center justify-center rounded-control border border-line bg-surface text-muted transition-colors duration-150 hover:border-brand-600 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <svg
           width="18"
@@ -87,7 +87,7 @@ function Pagination({
           return (
             <span
               key={`ellipsis-${index}`}
-              className="flex h-10 w-10 items-center justify-center text-sm text-[#8b96a7]"
+              className="flex h-10 w-10 items-center justify-center text-sm text-subtle"
             >
               …
             </span>
@@ -103,11 +103,11 @@ function Pagination({
             onClick={() => onPageChange(page)}
             aria-current={isActive ? 'page' : undefined}
             className={[
-              'flex h-10 min-w-10 items-center justify-center rounded-lg px-3',
-              'text-sm font-semibold transition-all duration-200',
+              'flex h-10 min-w-10 items-center justify-center rounded-control px-3',
+              'text-sm font-semibold transition-colors duration-150',
               isActive
-                ? 'bg-[#1769e0] text-white'
-                : 'border border-[#dce3ec] bg-white text-[#5e6b7d] hover:border-[#1769e0] hover:text-[#1769e0]',
+                ? 'bg-brand-600 text-white'
+                : 'border border-line bg-surface text-muted hover:border-brand-600 hover:text-brand-600',
             ].join(' ')}
           >
             {page}
@@ -120,7 +120,7 @@ function Pagination({
         onClick={() => onPageChange(currentPage + 1)}
         disabled={currentPage === totalPages}
         aria-label="Next page"
-        className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#dce3ec] bg-white text-[#5e6b7d] transition hover:border-[#1769e0] hover:text-[#1769e0] disabled:cursor-not-allowed disabled:opacity-40"
+        className="flex h-10 w-10 items-center justify-center rounded-control border border-line bg-surface text-muted transition-colors duration-150 hover:border-brand-600 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <svg
           width="18"

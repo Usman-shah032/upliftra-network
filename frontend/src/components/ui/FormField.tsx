@@ -20,21 +20,11 @@ function FormField({
   className = '',
 }: FormFieldProps) {
   return (
-    <div
-      className={[
-        'space-y-2',
-        className,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      <label
-        htmlFor={htmlFor}
-        className="block text-sm font-semibold text-[#172033]"
-      >
+    <div className={['space-y-2', className].filter(Boolean).join(' ')}>
+      <label htmlFor={htmlFor} className="block text-label text-ink">
         {label}
         {required && (
-          <span className="ml-1 text-[#dc2626]" aria-hidden="true">
+          <span className="ml-1 text-danger-600" aria-hidden="true">
             *
           </span>
         )}
@@ -43,13 +33,11 @@ function FormField({
       {children}
 
       {error ? (
-        <p className="text-sm text-[#dc2626]" role="alert">
+        <p className="text-supporting text-danger-700" role="alert">
           {error}
         </p>
       ) : hint ? (
-        <p className="text-sm text-[#5e6b7d]">
-          {hint}
-        </p>
+        <p className="text-supporting text-muted">{hint}</p>
       ) : null}
     </div>
   )

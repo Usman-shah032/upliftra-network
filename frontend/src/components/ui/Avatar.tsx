@@ -57,12 +57,12 @@ function Avatar({
           {...props}
           src={src}
           alt={alt ?? name ?? 'User avatar'}
-          className="h-full w-full rounded-full border border-[#dce3ec] object-cover"
+          className="h-full w-full rounded-full border border-line object-cover"
         />
       ) : (
         <span
           aria-label={alt ?? name ?? 'User avatar'}
-          className="flex h-full w-full items-center justify-center rounded-full bg-[#0b1f3a] font-semibold text-white"
+          className="flex h-full w-full items-center justify-center rounded-full bg-navy-900 font-semibold text-white"
         >
           {initials}
         </span>
@@ -71,7 +71,7 @@ function Avatar({
       {online && (
         <span
           aria-label="Online"
-          className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-[#16a34a]"
+          className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-success-600"
         />
       )}
     </span>

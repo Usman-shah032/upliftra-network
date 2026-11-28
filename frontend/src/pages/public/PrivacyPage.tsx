@@ -21,14 +21,17 @@ function PrivacyPage() {
         description="How the Upliftra Network website handles information today, and how we intend to handle it as accounts and new features are introduced."
       />
 
-      <section className="bg-canvas">
-        <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-14 lg:px-8 lg:py-16">
-          <InfoNotice title="This page is a draft and is not yet in effect." className="mb-10">
+      <section className="bg-canvas" aria-label="Privacy information draft">
+        <div className="container-page section-y-sm">
+          <InfoNotice title="This page is a draft and is not yet in effect." className="mb-8 lg:mb-10">
             It has not been approved and is not a final legal policy. The approved
             version will be published with an effective date before any feature
             that stores personal information launches. Questions about the draft
             can be raised through the{' '}
-            <Link to="/contact" className="font-semibold text-brand-600 hover:text-brand-700">
+            <Link
+              to="/contact"
+              className="font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:rounded-sm focus-visible:ring-4 focus-visible:ring-focus/30"
+            >
               Contact page
             </Link>
             .

@@ -22,19 +22,19 @@ function TablePagination({
     <div
       className={[
         'flex flex-wrap items-center justify-between gap-4',
-        'border-t border-[#dce3ec] bg-white px-5 py-4',
+        'border-t border-line bg-white px-5 py-4',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
     >
-      <p className="text-sm text-[#5e6b7d]">
+      <p className="text-sm text-muted">
         Page{' '}
-        <span className="font-semibold text-[#172033]">
+        <span className="font-semibold text-ink">
           {currentPage}
         </span>{' '}
         of{' '}
-        <span className="font-semibold text-[#172033]">
+        <span className="font-semibold text-ink">
           {totalPages}
         </span>
       </p>
@@ -44,7 +44,7 @@ function TablePagination({
           type="button"
           onClick={() => onPageChange(currentPage - 1)}
           disabled={!canGoPrevious}
-          className="rounded-lg border border-[#dce3ec] bg-white px-3 py-2 text-sm font-medium text-[#172033] transition hover:border-[#1769e0] hover:text-[#1769e0] disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium text-ink transition hover:border-brand-600 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Previous
         </button>
@@ -53,7 +53,7 @@ function TablePagination({
           type="button"
           onClick={() => onPageChange(currentPage + 1)}
           disabled={!canGoNext}
-          className="rounded-lg border border-[#dce3ec] bg-white px-3 py-2 text-sm font-medium text-[#172033] transition hover:border-[#1769e0] hover:text-[#1769e0] disabled:cursor-not-allowed disabled:opacity-50"
+          className="rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium text-ink transition hover:border-brand-600 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Next
         </button>

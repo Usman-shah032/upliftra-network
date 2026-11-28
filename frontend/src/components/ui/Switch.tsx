@@ -31,13 +31,13 @@ function Switch({
     >
       <span className="min-w-0">
         {label && (
-          <span className="block text-sm font-medium text-[#172033]">
+          <span className="block text-sm font-medium text-ink">
             {label}
           </span>
         )}
 
         {description && (
-          <span className="mt-1 block text-sm leading-5 text-[#5e6b7d]">
+          <span className="mt-1 block text-sm leading-5 text-muted">
             {description}
           </span>
         )}
@@ -57,10 +57,10 @@ function Switch({
           aria-hidden="true"
           className={[
             'block h-6 w-11 rounded-full',
-            'bg-[#c8d2df]',
+            'bg-line-strong',
             'transition-colors duration-200',
-            'peer-checked:bg-[#1769e0]',
-            'peer-focus-visible:ring-4 peer-focus-visible:ring-[#1769e0]/20',
+            'peer-checked:bg-brand-600',
+            'peer-focus-visible:ring-4 peer-focus-visible:ring-brand-600/20',
             'peer-disabled:cursor-not-allowed',
             'after:absolute after:left-1 after:top-1',
             'after:h-4 after:w-4 after:rounded-full after:bg-white',

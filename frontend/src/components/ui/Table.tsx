@@ -31,7 +31,7 @@ function Table({
   className = '',
 }: TableProps) {
   return (
-    <div className="w-full overflow-x-auto rounded-2xl border border-[#dce3ec] bg-white">
+    <div className="w-full overflow-x-auto rounded-2xl border border-line bg-white">
       <table
         className={[
           'w-full min-w-[640px] border-collapse text-left',
@@ -53,7 +53,7 @@ function TableHeader({
   return (
     <thead
       className={[
-        'border-b border-[#dce3ec] bg-[#f8fafc]',
+        'border-b border-line bg-canvas',
         className,
       ]
         .filter(Boolean)
@@ -71,7 +71,7 @@ function TableBody({
   return (
     <tbody
       className={[
-        'divide-y divide-[#dce3ec]',
+        'divide-y divide-line',
         className,
       ]
         .filter(Boolean)
@@ -89,7 +89,7 @@ function TableRow({
   return (
     <tr
       className={[
-        'transition-colors hover:bg-[#f8fafc]',
+        'transition-colors hover:bg-canvas',
         className,
       ]
         .filter(Boolean)
@@ -109,7 +109,7 @@ function TableCell({
     <td
       colSpan={colSpan}
       className={[
-        'px-5 py-4 text-sm text-[#172033]',
+        'px-5 py-4 text-sm text-ink',
         className,
       ]
         .filter(Boolean)

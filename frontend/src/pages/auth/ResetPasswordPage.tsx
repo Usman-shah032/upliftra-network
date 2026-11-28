@@ -1,12 +1,17 @@
 import { useState } from 'react'
+import { Info } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
 import InfoNotice from '../../components/feedback/InfoNotice'
+import Button from '../../components/ui/Button'
+import ButtonLink from '../../components/ui/ButtonLink'
+import PasswordField from '../../components/ui/PasswordField'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
+const linkClass =
+  'rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
+
 function ResetPasswordPage() {
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [updated, setUpdated] = useState(false)
 
   usePageMeta('Reset password', 'Set a new password for your Upliftra Network account.')
@@ -21,153 +26,87 @@ function ResetPasswordPage() {
   return (
     <div className="w-full">
       <div className="mb-8 text-center lg:hidden">
-        <img
-          src={logo}
-          alt="Upliftra Network"
-          className="mx-auto h-12 w-auto object-contain"
-        />
+        <img src={logo} alt="Upliftra Network" className="mx-auto h-12 w-auto object-contain" />
       </div>
 
       {!updated ? (
         <>
           <div className="mb-8">
-            <p className="text-sm font-semibold text-[#1769e0]">
-              Account security
-            </p>
-
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#172033]">
-              Set a new password
-            </h1>
-
-            <p className="mt-3 text-sm leading-6 text-[#5e6b7d]">
+            <p className="text-eyebrow text-brand-600">Account security</p>
+            <h1 className="mt-3 text-title text-navy-900">Set a new password</h1>
+            <p className="mt-3 text-body text-muted">
               Create a strong new password for your Upliftra Network account.
             </p>
           </div>
 
           <InfoNotice title="Password reset is under development." className="mb-6">
-            Accounts are not available yet. This form is a preview and does
-            not change, store or send anything you type.
+            Accounts are not available yet. This form is a preview: use
+            placeholder values only, because nothing you type is changed, stored or sent.
           </InfoNotice>
 
           <form className="space-y-5" onSubmit={handleSubmit}>
-            <div>
-              <label
-                htmlFor="password"
-                className="mb-2 block text-sm font-semibold text-[#172033]"
-              >
-                New password
-              </label>
+            <PasswordField
+              id="password"
+              name="password"
+              label="New password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              placeholder="Enter your new password"
+              hint="Use at least 8 characters with a combination of letters, numbers, and symbols."
+            />
 
-              <div className="relative">
-                <input
-                  id="password"
-                  name="password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  placeholder="Enter your new password"
-                  className="h-12 w-full rounded-xl border border-[#dce3ec] bg-white px-4 pr-20 text-sm text-[#172033] shadow-sm transition placeholder:text-[#8b96a7] focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10"
-                />
+            <PasswordField
+              id="confirmPassword"
+              name="confirmPassword"
+              label="Confirm new password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              placeholder="Re-enter your new password"
+            />
 
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((value) => !value)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-semibold text-[#5e6b7d] transition hover:bg-[#f4f7fb] hover:text-[#1769e0]"
-                >
-                  {showPassword ? 'Hide' : 'Show'}
-                </button>
-              </div>
-
-              <p className="mt-2 text-xs text-[#8b96a7]">
-                Use at least 8 characters with a combination of letters,
-                numbers, and symbols.
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="confirmPassword"
-                className="mb-2 block text-sm font-semibold text-[#172033]"
-              >
-                Confirm new password
-              </label>
-
-              <div className="relative">
-                <input
-                  id="confirmPassword"
-                  name="confirmPassword"
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  required
-                  minLength={8}
-                  placeholder="Re-enter your new password"
-                  className="h-12 w-full rounded-xl border border-[#dce3ec] bg-white px-4 pr-20 text-sm text-[#172033] shadow-sm transition placeholder:text-[#8b96a7] focus:border-[#1769e0] focus:ring-4 focus:ring-[#1769e0]/10"
-                />
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setShowConfirmPassword((value) => !value)
-                  }
-                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg px-2 py-1 text-xs font-semibold text-[#5e6b7d] transition hover:bg-[#f4f7fb] hover:text-[#1769e0]"
-                >
-                  {showConfirmPassword ? 'Hide' : 'Show'}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              className="h-12 w-full rounded-xl bg-[#1769e0] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b1f3a] focus:outline-none focus:ring-4 focus:ring-[#1769e0]/20"
-            >
+            <Button type="submit" size="lg" className="w-full">
               Update password
-            </button>
+            </Button>
           </form>
 
-          <p className="mt-8 text-center text-sm text-[#5e6b7d]">
+          <p className="mt-8 text-center text-supporting text-muted">
             Remember your password?{' '}
-            <Link
-              to="/login"
-              className="font-semibold text-[#1769e0] transition hover:text-[#0b1f3a]"
-            >
+            <Link to="/login" className={linkClass}>
               Sign in
             </Link>
           </p>
         </>
       ) : (
         <div className="text-center" role="status">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#eff6ff]">
-            <span className="text-2xl text-[#1769e0]">i</span>
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+            <Info className="h-6 w-6" aria-hidden="true" />
           </div>
 
-          <p className="mt-6 text-sm font-semibold text-[#1769e0]">
-            Under development
-          </p>
-
-          <h1 className="mt-2 text-3xl font-bold tracking-tight text-[#172033]">
+          <p className="mt-6 text-eyebrow text-brand-600">Under development</p>
+          <h1 className="mt-3 text-title text-navy-900">
             Password reset is not available yet
           </h1>
-
-          <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-[#5e6b7d]">
+          <p className="mx-auto mt-3 max-w-sm text-body text-muted">
             No password was changed and nothing was stored. Password reset
             will work once accounts and authentication launch.
           </p>
 
-          <Link
-            to="/login"
-            className="mt-7 inline-flex h-12 w-full items-center justify-center rounded-xl bg-[#1769e0] px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0b1f3a]"
-          >
-            Back to sign in
-          </Link>
+          <div className="mt-7">
+            <ButtonLink to="/login" size="lg" className="w-full">
+              Back to sign in
+            </ButtonLink>
+          </div>
 
-          <button
+          <Button
             type="button"
+            variant="ghost"
             onClick={() => setUpdated(false)}
-            className="mt-4 text-sm font-semibold text-[#1769e0] transition hover:text-[#0b1f3a]"
+            className="mt-3"
           >
             Back to the form
-          </button>
+          </Button>
         </div>
       )}
     </div>

@@ -2,6 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react'
 
 type CardProps = HTMLAttributes<HTMLDivElement> & {
   children: ReactNode
+  /** Interactive card: border and shadow respond to hover. Informational cards stay still. */
   hover?: boolean
   padding?: 'none' | 'sm' | 'md' | 'lg'
 }
@@ -9,24 +10,18 @@ type CardProps = HTMLAttributes<HTMLDivElement> & {
 const paddingClasses = {
   none: 'p-0',
   sm: 'p-4',
-  md: 'p-6',
-  lg: 'p-8',
+  md: 'card-pad',
+  lg: 'p-6 sm:p-8',
 }
 
-function Card({
-  children,
-  hover = false,
-  padding = 'md',
-  className = '',
-  ...props
-}: CardProps) {
+function Card({ children, hover = false, padding = 'md', className = '', ...props }: CardProps) {
   return (
     <div
       className={[
-        'rounded-2xl border border-[#dce3ec] bg-white shadow-[0_1px_3px_rgba(23,32,51,0.06)]',
+        'rounded-card border border-line bg-surface shadow-card',
         paddingClasses[padding],
         hover
-          ? 'transition-all duration-200 hover:-translate-y-0.5 hover:border-[#c8d2df] hover:shadow-[0_8px_24px_rgba(23,32,51,0.08)]'
+          ? 'transition-[border-color,box-shadow] duration-200 hover:border-brand-200 hover:shadow-float'
           : '',
         className,
       ]

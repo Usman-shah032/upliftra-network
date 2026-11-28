@@ -34,10 +34,10 @@ function LoadingOverlay({
           <div className="flex flex-col items-center gap-3">
             <span
               aria-hidden="true"
-              className="h-8 w-8 animate-spin rounded-full border-[3px] border-[#dce3ec] border-t-[#1769e0]"
+              className="h-8 w-8 animate-spin rounded-full border-[3px] border-line border-t-brand-600"
             />
 
-            <span className="text-sm font-medium text-[#5e6b7d]">
+            <span className="text-sm font-medium text-muted">
               {message}
             </span>
           </div>

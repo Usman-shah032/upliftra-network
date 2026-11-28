@@ -16,7 +16,7 @@ function FormSection({
   return (
     <section
       className={[
-        'rounded-2xl border border-[#dce3ec] bg-white p-6',
+        'rounded-2xl border border-line bg-white p-6',
         'md:p-8',
         className,
       ]
@@ -24,12 +24,12 @@ function FormSection({
         .join(' ')}
     >
       <div className="mb-6">
-        <h2 className="text-lg font-semibold text-[#172033]">
+        <h2 className="text-lg font-semibold text-ink">
           {title}
         </h2>
 
         {description && (
-          <p className="mt-1 text-sm leading-6 text-[#5e6b7d]">
+          <p className="mt-1 text-sm leading-6 text-muted">
             {description}
           </p>
         )}

@@ -30,7 +30,7 @@ function RadioGroup({
   return (
     <fieldset className={['w-full', className].filter(Boolean).join(' ')}>
       {label && (
-        <legend className="mb-3 text-sm font-semibold text-[#172033]">
+        <legend className="mb-3 text-sm font-semibold text-ink">
           {label}
         </legend>
       )}
@@ -51,10 +51,10 @@ function RadioGroup({
               key={option.value}
               className={[
                 'flex items-start gap-3 rounded-xl border p-4',
-                'cursor-pointer transition-all duration-200',
+                'cursor-pointer transition-[border-color,background-color,box-shadow] duration-150',
                 checked
-                  ? 'border-[#1769e0] bg-[#1769e0]/5'
-                  : 'border-[#dce3ec] bg-white hover:border-[#c8d2df]',
+                  ? 'border-brand-600 bg-brand-600/5'
+                  : 'border-control-border bg-white hover:border-brand-600',
                 option.disabled
                   ? 'cursor-not-allowed opacity-60'
                   : '',
@@ -67,16 +67,16 @@ function RadioGroup({
                 checked={checked}
                 disabled={option.disabled}
                 onChange={(event) => onChange?.(event.target.value)}
-                className="mt-0.5 h-4 w-4 shrink-0 accent-[#1769e0]"
+                className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600"
               />
 
               <span className="min-w-0">
-                <span className="block text-sm font-medium text-[#172033]">
+                <span className="block text-sm font-medium text-ink">
                   {option.label}
                 </span>
 
                 {option.description && (
-                  <span className="mt-1 block text-sm leading-5 text-[#5e6b7d]">
+                  <span className="mt-1 block text-sm leading-5 text-muted">
                     {option.description}
                   </span>
                 )}
@@ -87,7 +87,7 @@ function RadioGroup({
       </div>
 
       {error && (
-        <p className="mt-2 text-sm text-[#dc2626]">
+        <p className="mt-2 text-sm text-danger-700">
           {error}
         </p>
       )}

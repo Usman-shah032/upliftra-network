@@ -1,6 +1,7 @@
+import { ArrowRight } from 'lucide-react'
 
-import { Link } from 'react-router-dom'
-
+import ButtonLink from '../../components/ui/ButtonLink'
+import SectionHeading from '../../components/landing/SectionHeading'
 import { usePageMeta } from '../../hooks/usePageMeta'
 
 const values = [
@@ -26,28 +27,28 @@ const values = [
 
 const audiences = [
   {
+    number: '01',
     title: 'Students & Graduates',
     description:
       'Explore internships, jobs, scholarships, workshops and career guidance.',
-    icon: '01',
   },
   {
+    number: '02',
     title: 'Professionals & Mentors',
     description:
       'Share experience, guide emerging talent and build meaningful connections.',
-    icon: '02',
   },
   {
+    number: '03',
     title: 'Companies & Recruiters',
     description:
       'Connect with emerging talent and discover potential candidates.',
-    icon: '03',
   },
   {
+    number: '04',
     title: 'Universities & Organizations',
     description:
       'Explore opportunities to collaborate on learning and career development.',
-    icon: '04',
   },
 ]
 
@@ -58,193 +59,135 @@ function AboutPage() {
   )
 
   return (
-    <div className="min-h-screen bg-[#f4f7fb] text-[#172033]">
-      <section className="relative overflow-hidden border-b border-[#dce3ec] bg-white">
-        <div className="pointer-events-none absolute -right-20 -top-24 h-80 w-80 rounded-full bg-blue-100/80 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-32 left-1/4 h-72 w-72 rounded-full bg-sky-100/60 blur-3xl" />
-
-        <div className="relative mx-auto grid max-w-7xl gap-12 px-6 py-16 sm:py-20 lg:grid-cols-[1.15fr_0.85fr] lg:items-center lg:px-8 lg:py-24">
+    <>
+      {/* Introduction */}
+      <section className="border-b border-line bg-surface" aria-labelledby="about-heading">
+        <div className="container-page section-y grid gap-10 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)] lg:items-center lg:gap-16">
           <div>
-            <span className="inline-flex items-center rounded-full border border-blue-100 bg-blue-50 px-4 py-2 text-sm font-semibold text-[#1769e0]">
-              About Upliftra Network
-            </span>
-
-            <h1 className="mt-6 max-w-3xl text-4xl font-extrabold leading-tight tracking-tight text-[#0b1f3a] sm:text-5xl lg:text-6xl">
-              Helping people take the next step in their
-              <span className="text-[#1769e0]"> careers.</span>
+            <p className="text-eyebrow text-brand-600">About Upliftra Network</p>
+            <h1 id="about-heading" className="mt-3 text-title text-navy-900">
+              Helping people take the next step in their{' '}
+              <span className="text-brand-600">careers.</span>
             </h1>
-
-            <p className="mt-6 max-w-2xl text-base leading-8 text-[#5e6b7d] sm:text-lg">
-              Upliftra Network is being developed as a professional and
-              career ecosystem designed to bring learners, professionals,
-              mentors and organizations closer to opportunities for growth.
+            <p className="mt-5 container-reading text-body-lg text-muted">
+              Upliftra Network is being developed as a professional and career
+              ecosystem designed to bring learners, professionals, mentors and
+              organizations closer to opportunities for growth.
             </p>
-
-            <p className="mt-4 max-w-2xl leading-7 text-[#5e6b7d]">
+            <p className="mt-4 container-reading text-body text-muted">
               Our focus is practical learning, meaningful connections and
               helping people discover pathways to their personal and
               professional goals.
             </p>
 
-            <div className="mt-8 flex flex-wrap gap-3">
-              <Link
-                to="/opportunities"
-                className="inline-flex items-center justify-center rounded-xl bg-[#1769e0] px-6 py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-900/15 transition hover:-translate-y-0.5 hover:bg-[#0b1f3a]"
-              >
-                Explore opportunities →
-              </Link>
-
-              <Link
-                to="/register"
-                className="inline-flex items-center justify-center rounded-xl border border-[#dce3ec] bg-white px-6 py-3.5 text-sm font-bold text-[#172033] transition hover:border-blue-200 hover:bg-blue-50"
-              >
+            <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+              <ButtonLink to="/opportunities" size="lg">
+                Explore opportunities
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </ButtonLink>
+              <ButtonLink to="/register" variant="outline" size="lg">
                 Join Upliftra
-              </Link>
+              </ButtonLink>
             </div>
           </div>
 
-          <div className="relative">
-            <div className="absolute -inset-3 rounded-[2rem] bg-gradient-to-br from-blue-100 to-slate-100 blur-xl" />
-
-            <div className="relative overflow-hidden rounded-3xl bg-[#0b1f3a] p-7 text-white shadow-2xl sm:p-9">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10 text-xl font-extrabold tracking-tight text-white ring-1 ring-white/15">
-                UN
-              </div>
-
-              <p className="mt-8 text-sm font-semibold uppercase tracking-[0.18em] text-blue-200">
-                Our direction
+          {/* The one dark accent on the page */}
+          <div className="rounded-card bg-navy-900 p-7 text-white sm:p-9">
+            <p className="text-eyebrow text-brand-200">Our direction</p>
+            <p className="mt-3 text-heading text-white">
+              More access.
+              <span className="block text-brand-500">More connections.</span>
+              More growth.
+            </p>
+            <p className="mt-5 text-body text-white/75">
+              We aim to make career development more accessible by connecting
+              people with useful resources, learning experiences and
+              professional communities.
+            </p>
+            <div className="mt-8 border-t border-white/15 pt-6">
+              <p className="text-label text-white">Learn. Connect. Grow.</p>
+              <p className="mt-2 text-supporting text-white/60">
+                A simple direction guiding the community we are building.
               </p>
-
-              <h2 className="mt-3 text-3xl font-bold leading-snug sm:text-4xl">
-                More access.
-                <span className="block text-blue-300">
-                  More connections.
-                </span>
-                More growth.
-              </h2>
-
-              <p className="mt-5 leading-7 text-white/70">
-                We aim to make career development more accessible by
-                connecting people with useful resources, learning
-                experiences and professional communities.
-              </p>
-
-              <div className="mt-8 border-t border-white/15 pt-6">
-                <p className="text-sm font-semibold text-white">
-                  Learn. Connect. Grow.
-                </p>
-                <p className="mt-2 text-sm leading-6 text-white/60">
-                  A simple direction guiding the community we are building.
-                </p>
-              </div>
             </div>
           </div>
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-6 py-14 lg:px-8 lg:py-20">
-        <div className="max-w-3xl">
-          <p className="text-sm font-bold uppercase tracking-[0.18em] text-[#1769e0]">
-            What guides us
-          </p>
-          <h2 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0b1f3a] sm:text-4xl">
-            Learning should lead to progress.
-          </h2>
-          <p className="mt-4 leading-8 text-[#5e6b7d]">
-            We want people to do more than collect information. Our goal
-            is to help them learn useful skills, meet the right people and
-            take practical steps toward their goals.
-          </p>
-        </div>
+      {/* What guides us */}
+      <section className="bg-canvas" aria-labelledby="values-heading">
+        <div className="container-page section-y">
+          <SectionHeading
+            id="values-heading"
+            eyebrow="What guides us"
+            title="Learning should lead to progress."
+            description="We want people to do more than collect information. Our goal is to help them learn useful skills, meet the right people and take practical steps toward their goals."
+          />
 
-        <div className="mt-9 grid gap-5 md:grid-cols-3">
-          {values.map((value) => (
-            <article
-              key={value.number}
-              className="rounded-2xl border border-[#dce3ec] bg-white p-7 transition hover:-translate-y-1 hover:shadow-lg hover:shadow-slate-900/5"
-            >
-              <span className="text-sm font-extrabold tracking-widest text-[#1769e0]">
-                {value.number}
-              </span>
-              <h3 className="mt-5 text-2xl font-bold text-[#0b1f3a]">
-                {value.title}
-              </h3>
-              <p className="mt-3 text-sm leading-7 text-[#5e6b7d]">
-                {value.description}
-              </p>
-            </article>
-          ))}
-        </div>
-      </section>
-
-      <section className="border-y border-[#dce3ec] bg-white">
-        <div className="mx-auto max-w-7xl px-6 py-14 lg:px-8 lg:py-20">
-          <div className="max-w-3xl">
-            <p className="text-sm font-bold uppercase tracking-[0.18em] text-[#1769e0]">
-              Who we serve
-            </p>
-            <h2 className="mt-3 text-3xl font-extrabold tracking-tight text-[#0b1f3a] sm:text-4xl">
-              One ecosystem, different journeys.
-            </h2>
-            <p className="mt-4 leading-7 text-[#5e6b7d]">
-              Upliftra Network is designed to support people and
-              organizations at different stages of learning, hiring
-              and professional development.
-            </p>
-          </div>
-
-          <div className="mt-9 grid gap-5 sm:grid-cols-2">
-            {audiences.map((audience) => (
-              <article
-                key={audience.icon}
-                className="flex gap-5 rounded-2xl border border-[#dce3ec] bg-[#f8fafc] p-6 transition hover:border-blue-200 hover:bg-white hover:shadow-md"
-              >
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-sm font-extrabold text-[#1769e0]">
-                  {audience.icon}
-                </span>
-
-                <div>
-                  <h3 className="text-lg font-bold text-[#0b1f3a]">
-                    {audience.title}
-                  </h3>
-                  <p className="mt-2 text-sm leading-7 text-[#5e6b7d]">
-                    {audience.description}
-                  </p>
-                </div>
-              </article>
+          <ol className="mt-10 grid divide-y divide-line border-y border-line md:grid-cols-3 md:divide-x md:divide-y-0">
+            {values.map((value) => (
+              <li key={value.number} className="py-6 md:px-6 md:py-8 md:first:pl-0 md:last:pr-0">
+                <span className="text-meta text-brand-700">{value.number}</span>
+                <h3 className="mt-4 text-subheading text-navy-900">{value.title}</h3>
+                <p className="mt-2 container-reading text-supporting text-muted">
+                  {value.description}
+                </p>
+              </li>
             ))}
-          </div>
+          </ol>
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-6 py-14 lg:px-8 lg:py-20">
-        <div className="relative overflow-hidden rounded-3xl bg-[#0b1f3a] px-7 py-10 text-white sm:px-10 sm:py-14">
-          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-[#1769e0]/40 blur-3xl" />
+      {/* Who we serve */}
+      <section className="border-y border-line bg-surface" aria-labelledby="audiences-heading">
+        <div className="container-page section-y grid gap-10 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-16">
+          <SectionHeading
+            id="audiences-heading"
+            eyebrow="Who we serve"
+            title="One ecosystem, different journeys."
+            description="Upliftra Network is designed to support people and organizations at different stages of learning, hiring and professional development."
+          />
 
-          <div className="relative flex flex-col gap-7 md:flex-row md:items-center md:justify-between">
-            <div className="max-w-2xl">
-              <p className="text-sm font-bold uppercase tracking-[0.16em] text-blue-200">
-                Take your next step
-              </p>
-              <h2 className="mt-3 text-3xl font-extrabold leading-tight sm:text-4xl">
-                Your growth journey starts here.
-              </h2>
-              <p className="mt-4 leading-7 text-white/70">
-                Explore learning resources, discover opportunities and
-                connect with the Upliftra Network community.
-              </p>
+          <ul className="divide-y divide-line border-y border-line">
+            {audiences.map((audience) => (
+              <li key={audience.number} className="flex gap-5 py-5">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-control bg-brand-50 text-sm font-bold text-brand-700">
+                  {audience.number}
+                </span>
+                <div>
+                  <h3 className="text-subheading text-navy-900">{audience.title}</h3>
+                  <p className="mt-1 text-supporting text-muted">{audience.description}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      {/* Closing */}
+      <section className="bg-canvas" aria-labelledby="about-cta-heading">
+        <div className="container-page section-y">
+          <div className="rounded-card bg-navy-900 px-6 py-10 text-white sm:px-10 sm:py-12 lg:px-14">
+            <div className="flex flex-col gap-8 lg:flex-row lg:items-center lg:justify-between">
+              <div className="max-w-2xl">
+                <p className="text-eyebrow text-brand-200">Take your next step</p>
+                <h2 id="about-cta-heading" className="mt-3 text-heading text-white">
+                  Your growth journey starts here.
+                </h2>
+                <p className="mt-4 text-body text-white/75">
+                  Explore learning resources, discover opportunities and connect
+                  with the Upliftra Network community.
+                </p>
+              </div>
+              <ButtonLink to="/register" variant="inverse" size="lg" className="shrink-0">
+                Join the community
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </ButtonLink>
             </div>
-
-            <Link
-              to="/register"
-              className="inline-flex shrink-0 items-center justify-center rounded-xl bg-white px-6 py-3.5 text-sm font-bold text-[#0b1f3a] transition hover:-translate-y-0.5 hover:bg-blue-50"
-            >
-              Join the community →
-            </Link>
           </div>
         </div>
       </section>
-    </div>
+    </>
   )
 }
 

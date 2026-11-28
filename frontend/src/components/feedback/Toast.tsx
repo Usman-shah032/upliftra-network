@@ -10,17 +10,17 @@ type ToastProps = {
 }
 
 const variantClasses: Record<ToastVariant, string> = {
-  info: 'border-[#2563eb]/20 bg-white text-[#2563eb]',
-  success: 'border-[#16a34a]/20 bg-white text-[#16a34a]',
-  warning: 'border-[#d97706]/20 bg-white text-[#d97706]',
-  danger: 'border-[#dc2626]/20 bg-white text-[#dc2626]',
+  info: 'border-brand-600/20 bg-white text-brand-600',
+  success: 'border-success-600/20 bg-white text-success-700',
+  warning: 'border-warning-600/20 bg-white text-warning-700',
+  danger: 'border-danger-600/20 bg-white text-danger-700',
 }
 
 const iconClasses: Record<ToastVariant, string> = {
-  info: 'bg-[#eff6ff] text-[#2563eb]',
-  success: 'bg-[#f0fdf4] text-[#16a34a]',
-  warning: 'bg-[#fffbeb] text-[#d97706]',
-  danger: 'bg-[#fef2f2] text-[#dc2626]',
+  info: 'bg-brand-50 text-brand-600',
+  success: 'bg-success-50 text-success-700',
+  warning: 'bg-warning-50 text-warning-700',
+  danger: 'bg-danger-50 text-danger-700',
 }
 
 const icons: Record<ToastVariant, string> = {
@@ -58,12 +58,12 @@ function Toast({
 
       <div className="min-w-0 flex-1">
         {title && (
-          <p className="text-sm font-semibold text-[#172033]">
+          <p className="text-sm font-semibold text-ink">
             {title}
           </p>
         )}
 
-        <div className="mt-1 text-sm leading-5 text-[#5e6b7d]">
+        <div className="mt-1 text-sm leading-5 text-muted">
           {message}
         </div>
       </div>
@@ -73,7 +73,7 @@ function Toast({
           type="button"
           onClick={onClose}
           aria-label="Close notification"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-lg leading-none text-[#8b96a7] transition hover:bg-[#f4f7fb] hover:text-[#172033]"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-lg leading-none text-subtle transition hover:bg-canvas hover:text-ink"
         >
           ×
         </button>

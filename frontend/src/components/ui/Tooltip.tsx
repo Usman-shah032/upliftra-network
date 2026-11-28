@@ -42,7 +42,7 @@ function Tooltip({
           role="tooltip"
           className={[
             'pointer-events-none absolute z-50 whitespace-nowrap',
-            'rounded-lg bg-[#0b1f3a] px-3 py-2',
+            'rounded-lg bg-navy-900 px-3 py-2',
             'text-xs font-medium text-white',
             'shadow-[0_8px_24px_rgba(23,32,51,0.18)]',
             positionClasses[position],
