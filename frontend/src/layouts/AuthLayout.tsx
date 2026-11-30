@@ -3,6 +3,8 @@ import { Link, Outlet } from 'react-router-dom'
 
 import logo from '../assets/upliftra-logo.png'
 import { site } from '../config/site'
+import RouteLoading, { RoutePending } from '../components/feedback/RouteLoading'
+import { useRoutePending } from '../hooks/useRoutePending'
 
 const pillars = [
   { title: 'Learn', text: 'Practical skills, courses and sessions' },
@@ -18,9 +20,17 @@ const footerLinkClass =
  * large screens and the form column everywhere. The form pages carry their
  * own logo on small screens, so this layout shows none there.
  */
-function AuthLayout() {
+type AuthLayoutProps = {
+  /** Render the loading state instead of the page (initial lazy load). */
+  pending?: boolean
+}
+
+function AuthLayout({ pending = false }: AuthLayoutProps) {
+  const navigating = useRoutePending()
+
   return (
     <div className="min-h-screen bg-canvas text-ink">
+      <RoutePending active={navigating && !pending} belowHeader={false} />
       <div className="grid min-h-screen lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         {/* Brand panel */}
         <section
@@ -33,7 +43,13 @@ function AuthLayout() {
               aria-label={`${site.name} home`}
               className="inline-flex rounded-control focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-white/40"
             >
-              <img src={logo} alt={site.name} className="h-12 w-auto object-contain" />
+              <img
+                src={logo}
+                alt={site.name}
+                width={263}
+                height={144}
+                className="h-12 w-auto object-contain"
+              />
             </Link>
           </div>
 
@@ -80,7 +96,7 @@ function AuthLayout() {
 
           <main className="flex flex-1 items-center justify-center px-5 py-8 sm:px-8 sm:py-12">
             <div className="w-full max-w-md">
-              <Outlet />
+              {pending ? <RouteLoading compact /> : <Outlet />}
             </div>
           </main>
 
@@ -99,6 +115,11 @@ function AuthLayout() {
       </div>
     </div>
   )
+}
+
+/** Hydrate fallback: the same shell while the first route module loads. */
+export function AuthLayoutFallback() {
+  return <AuthLayout pending />
 }
 
 export default AuthLayout

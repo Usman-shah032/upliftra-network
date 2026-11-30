@@ -67,8 +67,8 @@ function Navbar() {
           <img
             src={logo}
             alt={site.name}
-            width={438}
-            height={240}
+            width={263}
+            height={144}
             className="h-10 w-auto object-contain sm:h-11"
           />
         </Link>

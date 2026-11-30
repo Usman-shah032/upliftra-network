@@ -1,30 +1,37 @@
+import type { ComponentType } from 'react'
 import { createBrowserRouter } from 'react-router-dom'
 
 import RootLayout from '../layouts/RootLayout'
-import PublicLayout from '../layouts/PublicLayout'
-import AuthLayout from '../layouts/AuthLayout'
-import PortalLayout from '../layouts/PortalLayout'
+import PublicLayout, { PublicLayoutFallback } from '../layouts/PublicLayout'
+import AuthLayout, { AuthLayoutFallback } from '../layouts/AuthLayout'
+import PortalLayout, { PortalLayoutFallback } from '../layouts/PortalLayout'
 import ErrorLayout from '../layouts/ErrorLayout'
-
-import HomePage from '../pages/public/HomePage'
-import OpportunitiesPage from '../pages/public/OpportunitiesPage'
-import MentorsPage from '../pages/public/MentorsPage'
-import LearningPage from '../pages/public/LearningPage'
-import EventsPage from '../pages/public/EventsPage'
-import AboutPage from '../pages/public/AboutPage'
-import ContactPage from '../pages/public/ContactPage'
-import FaqPage from '../pages/public/FaqPage'
-import PrivacyPage from '../pages/public/PrivacyPage'
-import TermsPage from '../pages/public/TermsPage'
 import NotFoundPage from '../pages/public/NotFoundPage'
 
-import LoginPage from '../pages/auth/LoginPage'
-import RegisterPage from '../pages/auth/RegisterPage'
-import ForgotPasswordPage from '../pages/auth/ForgotPasswordPage'
-import ResetPasswordPage from '../pages/auth/ResetPasswordPage'
-import VerifyEmailPage from '../pages/auth/VerifyEmailPage'
+/*
+ * Route modules are loaded on demand through React Router's `lazy` so the
+ * entry chunk holds only the shell: layouts, navigation, footer and the
+ * 404 page. Each page (or small group of pages) becomes its own chunk, and
+ * the bundler shares anything two chunks both need, such as the content
+ * datasets and the search index used by the homepage and the listing
+ * pages. Routes that do not need those modules never download them.
+ */
 
-import PortalHomePage from '../pages/portal/PortalHomePage'
+/** Lazy route from a module with a default-exported page component. */
+function lazyPage(load: () => Promise<{ default: ComponentType }>) {
+  return async () => ({ Component: (await load()).default })
+}
+
+/** Lazy route from a grouped module, picking one named page component. */
+function lazyFrom<M extends Record<K, ComponentType>, K extends string>(
+  load: () => Promise<M>,
+  key: K,
+) {
+  return async () => ({ Component: (await load())[key] })
+}
+
+const authPages = () => import('./routes/auth')
+const infoPages = () => import('./routes/info')
 
 export const router = createBrowserRouter([
   {
@@ -32,39 +39,52 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <PublicLayout />,
+        HydrateFallback: PublicLayoutFallback,
         errorElement: <ErrorLayout />,
         children: [
-          { path: '/', element: <HomePage /> },
-          { path: '/opportunities', element: <OpportunitiesPage /> },
-          { path: '/mentors', element: <MentorsPage /> },
-          { path: '/learning', element: <LearningPage /> },
-          { path: '/events', element: <EventsPage /> },
-          { path: '/about', element: <AboutPage /> },
-          { path: '/contact', element: <ContactPage /> },
-          { path: '/faq', element: <FaqPage /> },
-          { path: '/privacy', element: <PrivacyPage /> },
-          { path: '/terms', element: <TermsPage /> },
+          { path: '/', lazy: lazyPage(() => import('../pages/public/HomePage')) },
+          {
+            path: '/opportunities',
+            lazy: lazyPage(() => import('../pages/public/OpportunitiesPage')),
+          },
+          { path: '/mentors', lazy: lazyPage(() => import('../pages/public/MentorsPage')) },
+          { path: '/learning', lazy: lazyPage(() => import('../pages/public/LearningPage')) },
+          { path: '/events', lazy: lazyPage(() => import('../pages/public/EventsPage')) },
+          { path: '/about', lazy: lazyFrom(infoPages, 'AboutPage') },
+          { path: '/contact', lazy: lazyFrom(infoPages, 'ContactPage') },
+          { path: '/faq', lazy: lazyFrom(infoPages, 'FaqPage') },
+          { path: '/privacy', lazy: lazyPage(() => import('../pages/public/PrivacyPage')) },
+          { path: '/terms', lazy: lazyPage(() => import('../pages/public/TermsPage')) },
           // Catch-all stays last so every unknown path renders the 404 page.
+          // It is part of the entry chunk so recovery never depends on a
+          // further download.
           { path: '*', element: <NotFoundPage /> },
         ],
       },
       {
         element: <AuthLayout />,
+        HydrateFallback: AuthLayoutFallback,
         // Without this, an error inside an auth page would fall through to
         // React Router's developer error screen. ErrorLayout shows the
         // "Something went wrong" page with links back to the site.
         errorElement: <ErrorLayout />,
         children: [
-          { path: '/login', element: <LoginPage /> },
-          { path: '/register', element: <RegisterPage /> },
-          { path: '/forgot-password', element: <ForgotPasswordPage /> },
-          { path: '/reset-password', element: <ResetPasswordPage /> },
-          { path: '/verify-email', element: <VerifyEmailPage /> },
+          { path: '/login', lazy: lazyFrom(authPages, 'LoginPage') },
+          { path: '/register', lazy: lazyFrom(authPages, 'RegisterPage') },
+          { path: '/forgot-password', lazy: lazyFrom(authPages, 'ForgotPasswordPage') },
+          { path: '/reset-password', lazy: lazyFrom(authPages, 'ResetPasswordPage') },
+          { path: '/verify-email', lazy: lazyFrom(authPages, 'VerifyEmailPage') },
         ],
       },
       {
         element: <PortalLayout />,
-        children: [{ path: '/portal', element: <PortalHomePage /> }],
+        HydrateFallback: PortalLayoutFallback,
+        // The portal page is now loaded on demand, so a failed download
+        // needs the same branded recovery page as the other groups.
+        errorElement: <ErrorLayout />,
+        children: [
+          { path: '/portal', lazy: lazyPage(() => import('../pages/portal/PortalHomePage')) },
+        ],
       },
     ],
   },

@@ -2,24 +2,39 @@ import { Outlet } from 'react-router-dom'
 
 import Navbar from '../components/layout/Navbar'
 import Footer from '../components/layout/Footer'
+import RouteLoading, { RoutePending } from '../components/feedback/RouteLoading'
+import { useRoutePending } from '../hooks/useRoutePending'
 
 /**
  * Wraps the portal placeholder in the public site chrome so visitors who
  * land here can navigate back. Replaced by the authenticated shell once
  * accounts exist.
  */
-function PortalLayout() {
+type PortalLayoutProps = {
+  /** Render the loading state instead of the page (initial lazy load). */
+  pending?: boolean
+}
+
+function PortalLayout({ pending = false }: PortalLayoutProps) {
+  const navigating = useRoutePending()
+
   return (
     <div className="flex min-h-screen flex-col bg-canvas text-ink">
       <Navbar />
+      <RoutePending active={navigating && !pending} />
 
       <main id="main-content" className="flex-1">
-        <Outlet />
+        {pending ? <RouteLoading /> : <Outlet />}
       </main>
 
       <Footer />
     </div>
   )
+}
+
+/** Hydrate fallback: the same shell while the first route module loads. */
+export function PortalLayoutFallback() {
+  return <PortalLayout pending />
 }
 
 export default PortalLayout

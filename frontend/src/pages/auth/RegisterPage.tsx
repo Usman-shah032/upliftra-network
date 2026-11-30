@@ -67,7 +67,13 @@ function RegisterPage() {
   return (
     <div className="w-full">
       <div className="mb-8 text-center lg:hidden">
-        <img src={logo} alt="Upliftra Network" className="mx-auto h-12 w-auto object-contain" />
+        <img
+          src={logo}
+          alt="Upliftra Network"
+          width={263}
+          height={144}
+          className="mx-auto h-12 w-auto object-contain"
+        />
       </div>
 
       <div className="mb-7">
