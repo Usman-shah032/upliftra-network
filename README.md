@@ -12,7 +12,7 @@ This repository contains the public website and a minimal API skeleton.
 |---|---|
 | Public pages (Home, Opportunities, Mentors, Learning, Events, About, 404) | Implemented with static content |
 | Authentication pages (login, register, forgot/reset password, verify email) | **Visual only** – forms do not submit anywhere yet |
-| Backend API | `GET /health` only |
+| Backend API | Foundation only: `GET /health`, validated configuration, CORS policy, JSON error contract, automated tests. No data or account endpoints (see `backend/README.md`) |
 | Database, sessions, role-based portals, AI features | **Not implemented** |
 
 Do not treat authentication, database or AI functionality as operational. See `docs/PHASE-0-ANALYSIS-2026-11-24.md` for the full audit and roadmap.
@@ -29,8 +29,8 @@ Do not treat authentication, database or AI functionality as operational. See `d
 
 **Backend** (`backend/`)
 - Node.js, Express 5, TypeScript 7
-- helmet, cors, dotenv, zod (installed; validation not wired yet)
-- `tsx` for development, `tsc` for builds
+- helmet, cors, dotenv, zod (configuration validation), pino (structured logging)
+- `tsx` for development, `tsc` for builds, `node:test` + supertest for tests
 
 **Root**
 - `concurrently` to run both apps with one command
@@ -51,7 +51,8 @@ Do not treat authentication, database or AI functionality as operational. See `d
 │       ├── pages/            public/, auth/, portal/
 │       └── styles/index.css  Tailwind import, @theme tokens, base styles
 ├── backend/
-│   └── src/index.ts          Express app (health endpoint)
+│   ├── src/                  Express app factory, server lifecycle, middleware (see backend/README.md)
+│   └── tests/                Backend test suites (node:test)
 ├── docs/                     Audits, change logs, brand source files
 ├── .claude/launch.json       Dev-server launch config for the Claude desktop app (optional)
 └── package.json              Root scripts
@@ -93,7 +94,7 @@ Example files are provided. Copy them and edit as needed; real `.env` files are 
 
 | File | Copy to | Notes |
 |---|---|---|
-| `backend/.env.example` | `backend/.env` | Server-only values. Currently only `PORT` is read by the code. |
+| `backend/.env.example` | `backend/.env` | Server-only values, validated at startup. Every variable is optional in development; see `backend/README.md`. |
 | `frontend/.env.example` | `frontend/.env.local` | Every `VITE_` variable is public and inlined into the browser bundle. Never put secrets here. No variable is read by the frontend yet. |
 
 ## Frontend development
@@ -127,9 +128,12 @@ Other backend commands (run inside `backend/`):
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Development server with reload |
-| `npm run typecheck` | TypeScript check |
+| `npm run typecheck` | TypeScript check (source and tests) |
 | `npm run build` | Compile to `backend/dist/` |
 | `npm start` | Run the compiled server |
+| `npm test` | Automated tests (`node:test` + supertest, no database needed) |
+
+Endpoints, configuration, CORS, logging and error conventions are documented in `backend/README.md`.
 
 ## Run both apps together
 

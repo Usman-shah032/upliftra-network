@@ -1,0 +1,77 @@
+import express, { type Express } from 'express'
+import helmet from 'helmet'
+import { API_V1_PREFIX, createApiV1Router } from './api/v1/router.js'
+import type { AppConfig } from './config/env.js'
+import type { Logger } from './lib/logger.js'
+import { corsPolicy } from './middleware/corsPolicy.js'
+import { errorHandler } from './middleware/errorHandler.js'
+import { httpLogger } from './middleware/httpLogger.js'
+import { notFound } from './middleware/notFound.js'
+import { requestId } from './middleware/requestId.js'
+import { createHealthRouter } from './modules/health/router.js'
+
+/**
+ * Maximum accepted JSON body. 32 KiB comfortably covers the account and
+ * profile payloads planned for the next phases (a few short strings) while
+ * keeping a single request from tying up parser memory. Endpoints that
+ * genuinely need more will declare their own limit when they are added.
+ */
+export const JSON_BODY_LIMIT = '32kb'
+
+export interface CreateAppOptions {
+  readonly config: AppConfig
+  readonly logger: Logger
+  /**
+   * Test hook: mounts extra routes after the real ones and before the 404 and
+   * error handlers, so tests can exercise parsing and error paths without
+   * adding fake endpoints to the API.
+   */
+  readonly configureTestRoutes?: (app: Express) => void
+}
+
+/**
+ * Builds the Express application without listening on a port. Importing this
+ * module has no side effects; `server.ts` and `index.ts` own the lifecycle.
+ *
+ * Middleware order matters and is explicit:
+ *  1. request id      - so every later line and error carries it
+ *  2. HTTP logger     - one line per request, bound to the id
+ *  3. helmet          - security headers on every response, errors included
+ *  4. CORS policy     - before parsing so preflights never read a body
+ *  5. JSON parser     - bounded, strict, JSON only
+ *  6. routes          - health, versioned API, optional test routes
+ *  7. JSON 404
+ *  8. JSON error handler
+ */
+export function createApp({ config, logger, configureTestRoutes }: CreateAppOptions): Express {
+  const app = express()
+
+  app.disable('x-powered-by')
+  app.set('env', config.nodeEnv)
+  app.set('trust proxy', config.trustProxy)
+
+  app.use(requestId())
+  app.use(httpLogger(logger))
+  app.use(
+    helmet({
+      // The API only ever returns JSON. This policy forbids a browser from
+      // running or embedding anything from these responses. It is unrelated
+      // to the React application's own CSP, which its host must set.
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: { 'default-src': ["'none'"], 'frame-ancestors': ["'none'"] },
+      },
+    }),
+  )
+  app.use(corsPolicy({ allowedOrigins: [config.appOrigin] }))
+  app.use(express.json({ limit: JSON_BODY_LIMIT, strict: true, type: 'application/json' }))
+
+  app.use(createHealthRouter())
+  app.use(API_V1_PREFIX, createApiV1Router())
+  configureTestRoutes?.(app)
+
+  app.use(notFound())
+  app.use(errorHandler({ logger }))
+
+  return app
+}

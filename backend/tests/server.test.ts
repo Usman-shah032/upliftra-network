@@ -1,0 +1,239 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
+import { fileURLToPath } from 'node:url'
+import { describe, it } from 'node:test'
+import { startServer } from '../src/server.js'
+import { captureLogs, createTestApp } from './helpers.js'
+
+const BACKEND_DIR = fileURLToPath(new URL('..', import.meta.url))
+
+function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as { port: number }
+      probe.close(() => resolve(port))
+    })
+  })
+}
+
+describe('application factory', () => {
+  it('creates an app without listening or registering process handlers', () => {
+    const before = process.getActiveResourcesInfo().filter((r) => r === 'TCPServerWrap').length
+    const signalListeners = process.listenerCount('SIGINT') + process.listenerCount('SIGTERM')
+    const { app } = createTestApp()
+    assert.equal(typeof app, 'function')
+    const after = process.getActiveResourcesInfo().filter((r) => r === 'TCPServerWrap').length
+    assert.equal(after, before)
+    assert.equal(process.listenerCount('SIGINT') + process.listenerCount('SIGTERM'), signalListeners)
+  })
+})
+
+describe('startServer', () => {
+  it('listens on an ephemeral port, serves health and shuts down cleanly', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const running = await startServer({ app, logger: logs.logger, host: '127.0.0.1', port: 0, shutdownTimeoutMs: 2000 })
+    assert.ok(running.port > 0)
+
+    const res = await fetch(`http://127.0.0.1:${running.port}/health`)
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { success: true, message: 'Upliftra Network API is running.' })
+
+    const result = await running.shutdown('test')
+    assert.deepEqual(result, { forced: false })
+    assert.equal(running.server.listening, false)
+    await assert.rejects(fetch(`http://127.0.0.1:${running.port}/health`))
+
+    const messages = logs.lines().map((l) => l['msg'])
+    assert.ok(messages.includes('server listening'))
+    assert.ok(messages.includes('shutdown started'))
+    assert.ok(messages.includes('shutdown complete'))
+  })
+
+  it('lets an in-flight request finish, refuses new connections, and deduplicates shutdown', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const running = await startServer({ app, logger: logs.logger, host: '127.0.0.1', port: 0, shutdownTimeoutMs: 2000 })
+
+    const slow = fetch(`http://127.0.0.1:${running.port}/__test/slow`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const first = running.shutdown('test')
+    const second = running.shutdown('again')
+    assert.equal(first, second)
+
+    const slowRes = await slow
+    assert.equal(slowRes.status, 200)
+    assert.deepEqual(await slowRes.json(), { ok: true })
+    assert.deepEqual(await first, { forced: false })
+    assert.equal(logs.lines().filter((l) => l['msg'] === 'shutdown started').length, 1)
+  })
+
+  it('forces remaining connections closed once the timeout elapses', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const running = await startServer({ app, logger: logs.logger, host: '127.0.0.1', port: 0, shutdownTimeoutMs: 200 })
+
+    const hanging = fetch(`http://127.0.0.1:${running.port}/__test/hang`).then(
+      () => 'resolved',
+      () => 'rejected',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const result = await running.shutdown('test')
+    assert.deepEqual(result, { forced: true })
+    assert.equal(await hanging, 'rejected')
+    assert.ok(logs.lines().some((l) => l['msg'] === 'shutdown forced after timeout'))
+  })
+
+  it('rejects when the port is already in use', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const first = await startServer({ app, logger: logs.logger, host: '127.0.0.1', port: 0, shutdownTimeoutMs: 1000 })
+    await assert.rejects(
+      startServer({ app, logger: logs.logger, host: '127.0.0.1', port: first.port, shutdownTimeoutMs: 1000 }),
+      (error: NodeJS.ErrnoException) => error.code === 'EADDRINUSE',
+    )
+    await first.shutdown('test')
+  })
+
+  it('serialises system errors as allowlisted codes without their message', () => {
+    const logs = captureLogs()
+    const error = Object.assign(new Error('listen EADDRINUSE: dummy-address-secret 127.0.0.1:1'), { code: 'EADDRINUSE' })
+    logs.logger.error({ err: error, operation: 'startup' }, 'startup failed')
+    const line = logs.lines()[0]!
+    const { location, ...rest } = line['err'] as Record<string, unknown>
+    assert.deepEqual(rest, { kind: 'unexpected', errorClass: 'Error', code: 'EADDRINUSE' })
+    assert.match(String(location), /^tests\/server\.test\.ts:\d+:\d+$/)
+    assert.equal(line['operation'], 'startup')
+    assert.ok(!logs.raw().includes('dummy-address-secret'))
+  })
+})
+
+interface ChildRun {
+  readonly code: number | null
+  readonly output: string
+}
+
+function runEntry(
+  env: Record<string, string>,
+  onReady?: (port: number) => Promise<void>,
+  args: readonly string[] = ['src/index.ts'],
+): Promise<ChildRun> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', ...args], {
+      cwd: BACKEND_DIR,
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let output = ''
+    let readyHandled = false
+    const timer = setTimeout(() => {
+      child.kill()
+      reject(new Error(`entry process timed out; output so far:\n${output}`))
+    }, 20_000)
+
+    const onData = (chunk: Buffer) => {
+      output += chunk.toString()
+      if (!readyHandled && onReady && output.includes('"startup complete"')) {
+        readyHandled = true
+        const port = Number(env['PORT'])
+        onReady(port)
+          .then(() => {
+            // Windows has no signal delivery to a child; kill() terminates it
+            // outright, so graceful exit is asserted only on POSIX platforms.
+            child.kill(process.platform === 'win32' ? undefined : 'SIGTERM')
+          })
+          .catch((error) => {
+            child.kill()
+            reject(error)
+          })
+      }
+    }
+    child.stdout.on('data', onData)
+    child.stderr.on('data', onData)
+    child.on('error', reject)
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code, output })
+    })
+  })
+}
+
+describe('entry point (child process)', () => {
+  it('starts, answers health with request id and security headers, and stops', async () => {
+    const port = await getFreePort()
+    const run = await runEntry(
+      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', APP_ORIGIN: 'http://localhost:5173' },
+      async (p) => {
+        const res = await fetch(`http://127.0.0.1:${p}/health`)
+        assert.equal(res.status, 200)
+        assert.ok(res.headers.get('x-request-id'))
+        assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+        assert.deepEqual(await res.json(), { success: true, message: 'Upliftra Network API is running.' })
+        const missing = await fetch(`http://127.0.0.1:${p}/api/v1/nothing`)
+        assert.equal(missing.status, 404)
+        const testOnly = await fetch(`http://127.0.0.1:${p}/__test/echo`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: '{}',
+        })
+        assert.equal(testOnly.status, 404, 'test-only route exposed by the real entry')
+      },
+    )
+    assert.ok(run.output.includes('"server listening"'), run.output)
+    assert.ok(run.output.includes('"request completed"'), run.output)
+    if (process.platform !== 'win32') {
+      assert.equal(run.code, 0)
+      assert.ok(run.output.includes('"shutdown complete"'), run.output)
+    }
+  })
+
+  for (const [name, trigger, logMessage, operation, dummy] of [
+    [
+      'unhandled promise rejection',
+      'Promise.reject(new TypeError("dummy-fatal-rejection-token-111", { cause: new Error("postgres://dummy:dummy-fatal-pass@db/x") }))',
+      'unhandled promise rejection',
+      'unhandledRejection',
+      'dummy-fatal-rejection-token-111',
+    ],
+    [
+      'uncaught exception',
+      'throw new Error("dummy-fatal-exception-password-222")',
+      'uncaught exception',
+      'uncaughtException',
+      'dummy-fatal-exception-password-222',
+    ],
+  ] as const) {
+    it(`shuts down and exits with code 1 after an ${name}, logging safe diagnostics only`, async () => {
+      const port = await getFreePort()
+      // The entry module is imported unchanged; the fault is injected by the
+      // test harness after startup, so no test hook exists in production code.
+      const script = `import('./src/index.ts'); setTimeout(() => { ${trigger} }, 1200)`
+      const run = await runEntry(
+        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info' },
+        undefined,
+        ['--input-type=module', '-e', script],
+      )
+      assert.equal(run.code, 1, run.output)
+      assert.ok(run.output.includes('"startup complete"'), run.output)
+      assert.ok(run.output.includes(`"${logMessage}"`), run.output)
+      assert.ok(run.output.includes(`"operation":"${operation}"`), run.output)
+      assert.ok(run.output.includes('"kind":"unexpected"'), run.output)
+      for (const value of [dummy, 'postgres://', 'dummy-fatal-pass', 'dummy-fatal']) {
+        assert.ok(!run.output.includes(value), `fatal log leaked ${value}`)
+      }
+      assert.ok(run.output.includes('"shutdown started"'), run.output)
+      assert.ok(run.output.includes('"shutdown complete"'), run.output)
+    })
+  }
+
+  it('exits with code 1 on invalid configuration and names the variable without its value', async () => {
+    const run = await runEntry({ NODE_ENV: 'test', PORT: '99999-secret-port-value' })
+    assert.equal(run.code, 1)
+    assert.ok(run.output.includes('invalid environment configuration'), run.output)
+    assert.ok(run.output.includes('"PORT"'), run.output)
+    assert.ok(!run.output.includes('secret-port-value'), 'env value leaked into output')
+  })
+})
