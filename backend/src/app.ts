@@ -9,6 +9,7 @@ import { httpLogger } from './middleware/httpLogger.js'
 import { notFound } from './middleware/notFound.js'
 import { requestId } from './middleware/requestId.js'
 import { createHealthRouter } from './modules/health/router.js'
+import { createReadinessRouter, type ReadinessDependency } from './modules/readiness/router.js'
 
 /**
  * Maximum accepted JSON body. 32 KiB comfortably covers the account and
@@ -21,6 +22,11 @@ export const JSON_BODY_LIMIT = '32kb'
 export interface CreateAppOptions {
   readonly config: AppConfig
   readonly logger: Logger
+  /**
+   * Database probe used by `GET /ready`. Injected so the factory never
+   * builds or contacts a database itself; when absent, `/ready` answers 503.
+   */
+  readonly database?: ReadinessDependency
   /**
    * Test hook: mounts extra routes after the real ones and before the 404 and
    * error handlers, so tests can exercise parsing and error paths without
@@ -39,11 +45,11 @@ export interface CreateAppOptions {
  *  3. helmet          - security headers on every response, errors included
  *  4. CORS policy     - before parsing so preflights never read a body
  *  5. JSON parser     - bounded, strict, JSON only
- *  6. routes          - health, versioned API, optional test routes
+ *  6. routes          - health, readiness, versioned API, optional test routes
  *  7. JSON 404
  *  8. JSON error handler
  */
-export function createApp({ config, logger, configureTestRoutes }: CreateAppOptions): Express {
+export function createApp({ config, logger, database, configureTestRoutes }: CreateAppOptions): Express {
   const app = express()
 
   app.disable('x-powered-by')
@@ -67,6 +73,7 @@ export function createApp({ config, logger, configureTestRoutes }: CreateAppOpti
   app.use(express.json({ limit: JSON_BODY_LIMIT, strict: true, type: 'application/json' }))
 
   app.use(createHealthRouter())
+  app.use(createReadinessRouter(database))
   app.use(API_V1_PREFIX, createApiV1Router())
   configureTestRoutes?.(app)
 

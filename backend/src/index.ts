@@ -1,15 +1,20 @@
 import 'dotenv/config'
 import { createApp } from './app.js'
 import { EnvValidationError, parseEnv, type AppConfig } from './config/env.js'
+import { parseDatabaseEnv, type DatabaseConfig } from './db/config.js'
+import { createDatabase, DATABASE_TIMEOUTS, type DatabaseHandle } from './db/pool.js'
 import { createLogger } from './lib/logger.js'
 import { startServer } from './server.js'
 
 /**
  * Process entry point: load `.env` (if present), validate configuration,
- * build the app, listen, and wire process-level lifecycle handling.
+ * build the database handle and the app, listen, and wire process-level
+ * lifecycle handling.
  *
- * Signals: SIGINT and SIGTERM trigger a graceful shutdown (SIGBREAK too on
- * Windows, where Ctrl+Break is delivered instead of SIGTERM). Unhandled
+ * Startup requires complete database configuration but performs no database
+ * query: the pool connects lazily, so an unreachable database shows up as
+ * `503` on `GET /ready`, not as a failed start. Signals: SIGINT and SIGTERM
+ * trigger a graceful shutdown (SIGBREAK too on Windows). Unhandled
  * rejections and uncaught exceptions are logged as fatal and also shut the
  * server down, exiting with code 1. The compiled entry (`dist/index.js`) and
  * the development watcher (`tsx watch src/index.ts`) both run this file.
@@ -24,9 +29,11 @@ const SIGNALS: readonly NodeJS.Signals[] =
 /** Extra time allowed for the event loop to drain after shutdown before forcing exit. */
 const EXIT_GRACE_MS = 1_000
 
-function loadConfig(): AppConfig | undefined {
+function loadConfig(): { app: AppConfig; database: DatabaseConfig } | undefined {
   try {
-    return parseEnv(process.env)
+    const app = parseEnv(process.env)
+    const database = parseDatabaseEnv(process.env, app.nodeEnv)
+    return { app, database }
   } catch (error) {
     if (error instanceof EnvValidationError) {
       createLogger({ level: 'fatal' }).fatal({ issues: error.issues }, 'invalid environment configuration')
@@ -43,18 +50,47 @@ async function main(): Promise<void> {
     return
   }
 
-  const logger = createLogger({ level: config.logLevel })
-  const app = createApp({ config, logger })
+  const logger = createLogger({ level: config.app.logLevel })
 
-  const running = await startServer({
-    app,
-    logger,
-    host: config.host,
-    port: config.port,
-    shutdownTimeoutMs: config.shutdownTimeoutMs,
-  })
+  let database: DatabaseHandle
+  try {
+    database = createDatabase({ config: config.database, logger })
+  } catch (error) {
+    if (error instanceof EnvValidationError) {
+      logger.fatal({ issues: error.issues }, 'invalid database configuration')
+      process.exitCode = 1
+      return
+    }
+    throw error
+  }
 
-  logger.info({ nodeEnv: config.nodeEnv, appOrigin: config.appOrigin, logLevel: config.logLevel }, 'startup complete')
+  const app = createApp({ config: config.app, logger, database })
+
+  let running
+  try {
+    running = await startServer({
+      app,
+      logger,
+      host: config.app.host,
+      port: config.app.port,
+      shutdownTimeoutMs: config.app.shutdownTimeoutMs,
+      closeResources: (budgetMs) => database.close(budgetMs),
+    })
+  } catch (error) {
+    await database.close(DATABASE_TIMEOUTS.closeMs)
+    throw error
+  }
+
+  logger.info(
+    {
+      nodeEnv: config.app.nodeEnv,
+      appOrigin: config.app.appOrigin,
+      logLevel: config.app.logLevel,
+      databaseProfile: config.database.profile,
+      databaseSsl: config.database.ssl.mode,
+    },
+    'startup complete',
+  )
 
   const stop = (reason: string, exitCode: number): void => {
     void running.shutdown(reason).then((result) => {

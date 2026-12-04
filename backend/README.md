@@ -5,7 +5,13 @@ foundation only: a hardened HTTP layer with configuration validation,
 structured logging, request identifiers, an explicit CORS policy, bounded
 JSON parsing, a JSON error contract and graceful shutdown.
 
-**Not available yet:** database connectivity, accounts, sessions,
+Phase 7B2 added the PostgreSQL connection layer: validated database
+configuration, verified TLS, a managed node-postgres pool with Drizzle ORM
+on top, a readiness probe and database-aware shutdown. There are still no
+tables, migrations or data access: Drizzle is initialised but unused until
+Phase 7B3.
+
+**Not available yet:** application schema, accounts, sessions,
 authentication, authorization, email, dashboards. The `/api/v1` prefix is
 mounted but has no endpoints. Nothing here should be described as
 production-ready until those pieces exist with their own protections
@@ -21,10 +27,13 @@ Run inside `backend/`:
 | `npm run typecheck` | Type-check `src/` and `tests/` without emitting |
 | `npm run build` | Compile `src/` to `dist/` |
 | `npm start` | Run the compiled server (`node dist/index.js`) |
-| `npm test` | Run the automated tests with Node's built-in `node:test` runner |
+| `npm test` | Offline tests (`tests/*.test.ts`) with Node's built-in `node:test` runner |
+| `npm run test:db` | Owner-run integration test against the local test database (see Database) |
 
-The tests need no database, network access, credentials or running server;
-they build their own application instances and bind ephemeral loopback ports.
+`npm test` needs no database, network access, credentials or running
+server; it builds its own application instances with injected fake
+database probes and binds ephemeral loopback ports. Its file pattern is a
+single directory level, so `tests/integration/` can never run by accident.
 
 ## Configuration
 
@@ -46,12 +55,67 @@ Validation happens once at startup (`src/config/env.ts`). Empty values count
 as unset. An invalid value aborts startup with exit code 1 and a log line
 listing the offending variable names and rules, never the values.
 
+### Database variables
+
+Read by `src/db/config.ts`. All of the first six are required for
+`npm run dev` and `npm start`; the server refuses to start without them.
+
+| Variable | Rule |
+|---|---|
+| `DATABASE_HOST` | hostname or IP |
+| `DATABASE_PORT` | 1-65535 |
+| `DATABASE_NAME` | lowercase PostgreSQL identifier |
+| `DATABASE_USER` | role name |
+| `DATABASE_PASSWORD` | required; kept exactly as written, never trimmed, never logged |
+| `DATABASE_SSL_MODE` | `verify-full` (default expectation) or `disable` (local test identity only) |
+| `DATABASE_SSL_CA_PATH` | absolute path to a PEM CA certificate or bundle; required with `verify-full` |
+| `DATABASE_POOL_MAX` | 1-10; default 3 (cloud) or 2 (test) |
+
+The five values together must form one of two **approved runtime
+identities**; anything else is rejected by variable name:
+
+| Identity | `NODE_ENV` | Host, port, database, user | TLS |
+|---|---|---|---|
+| cloud (development) | development | the Supabase Session Pooler host, 5432, `postgres`, `upliftra_app.<project-ref>` | `verify-full` with CA |
+| local-test | test | `127.0.0.1`, 5432, `upliftra_test`, `upliftra_test_user` | `disable` or `verify-full` |
+
+The provisioned Supabase project is the **development** environment. No
+production database identity has been approved, so `NODE_ENV=production`
+refuses to start regardless of the values supplied; a production identity
+will be added to the allowlist when one is provisioned. Administrator,
+migration and service roles can never be used by the running API. Passing
+validation proves the configuration names an approved identity; what the
+server actually grants is checked separately by the integration test
+against server-reported identity.
+
+**Ambient configuration is rejected.** node-postgres reads `PG*` variables
+for any option left unset and accepts connection strings that override
+explicit parameters, so startup fails if any `PG*` variable,
+`DATABASE_URL`, `POSTGRES_URL`, `NODE_PG_FORCE_NATIVE` or
+`NODE_TLS_REJECT_UNAUTHORIZED` is present. The pool receives every
+parameter explicitly and never a connection string.
+
+**Password quoting in `.env` files.** Values are parsed by dotenv: wrap a
+password in double quotes if it contains spaces, `#` or quotes; inside
+double quotes `\n` becomes a newline, so use single quotes to keep
+backslashes literal. The parsed value is used byte for byte.
+
+**Credential files.** `backend/.env` (development, Supabase) and
+`backend/.env.test` (local test database) are git-ignored; copy the
+`.example` files and fill in the password locally. Migration and
+administrator credentials never go in either file: the API cannot use them.
+
 ## Endpoints
 
 | Method and path | Purpose |
 |---|---|
-| `GET /health` | Liveness: `200 { "success": true, "message": "Upliftra Network API is running." }`. It proves the process serves HTTP and nothing more; it does not check a database. |
+| `GET /health` | Liveness: `200 { "success": true, "message": "Upliftra Network API is running." }`. It proves the process serves HTTP and nothing more; it never touches the database. |
+| `GET /ready` | Readiness: one bounded `SELECT 1` through the managed pool. `200 {"status":"ready","checks":{"database":"ok"}}` on success; `503` with the standard error body and code `NOT_READY` when the check fails, times out (2 s), the server is shutting down, or no database is attached. Both responses carry `Cache-Control: no-store` and never include host, user, version, SQL or exception text. |
 | `/api/v1/*` | Reserved for versioned endpoints. Currently every path returns the JSON 404 below. |
+
+Startup does not query the database. An unreachable database therefore
+shows as `503` on `/ready` rather than a failed start, so the process can
+be observed and the database fixed without a restart.
 
 ## Response conventions
 
@@ -124,8 +188,8 @@ allowlisted fields and nothing else:
 
 | Field | Source |
 |---|---|
-| `kind` | classification by application logic: `app`, `parser`, `client`, `unexpected`, `nonError` |
-| `code` | `AppError.code`, a body-parser type from a closed list, or a Node system code from a closed list (for example `EADDRINUSE`) |
+| `kind` | classification by application logic: `app`, `parser`, `client`, `database`, `unexpected`, `nonError` |
+| `code` | `AppError.code`, a body-parser type from a closed list, a PostgreSQL SQLSTATE from a closed list, or a Node system code from a closed list (for example `EADDRINUSE`) |
 | `status` | HTTP status decided by the error handler |
 | `errorClass` | a built-in class name (`Error`, `TypeError`, ...) or `Error` |
 | `causeDepth` | how many chained `cause` values existed (their contents are not logged) |
@@ -147,15 +211,51 @@ reduces exposure; it cannot guarantee that every future change keeps secrets
 out of logs, so new code must keep logging through `{ err }` and never log
 exception text directly.
 
+## Database layer
+
+| Topic | Implementation |
+|---|---|
+| Driver and ORM | node-postgres `Pool` created by `src/db/pool.ts` from the validated config; Drizzle (`drizzle-orm/node-postgres`) initialised over the same pool. One pool per process; nothing connects on import or construction. |
+| TLS (`src/db/tls.ts`) | The CA file is read once at startup, every PEM block must parse as an X.509 certificate (bundles allowed), and the pool gets `{ ca, rejectUnauthorized: true, servername: host }`. No connection string is ever built, so no `sslmode` parameter can override this. Unencrypted TCP exists only for the local-test identity. Live handshake behaviour is verified by the owner-run integration steps, not offline. |
+| Pool defaults | `max` 3 (cloud, Supabase Free quota) or 2 (test); connect timeout 5 s; server `statement_timeout` 5 s and client `query_timeout` 5 s; idle timeout 30 s; `application_name` `upliftra-api`; no retries; no query logging. |
+| Readiness probe | Exactly one underlying operation (acquire, `SELECT 1`, release) exists at a time. Every `/ready` request attaches to it and races it against its own 2 s deadline, so a request that times out returns 503 while the operation finishes on its own and the next request attaches to that same operation rather than acquiring another client. Pool acquisitions therefore never accumulate, results are never cached, and once the operation settles the next request starts a fresh one. The operation itself is bounded by pg's connect timeout, the server `statement_timeout` and the client `query_timeout`; a failed or timed-out query releases the client with an error so the pool destroys it. node-postgres has no cancellation API; whether the server actually stops an abandoned statement depends on `statement_timeout` and is not verified offline. |
+| Shutdown | `SHUTDOWN_TIMEOUT_MS` is the single overall deadline. HTTP drain gets the deadline minus a reserve (2 s at most, a quarter of the deadline at most); the pool then gets only what the HTTP phase left, with a hard stop at that remainder, and reports `forced` honestly if it could not drain. Total duration never exceeds the deadline by more than timer scheduling jitter (tested at 150 ms tolerance). Shutdown is deduplicated, and a startup failure after pool creation closes the pool before exit. |
+| Diagnostics | Database errors go through the same safe serializer: `kind: "database"` plus a SQLSTATE from a closed allowlist (authentication, privilege, connection, timeout and shutdown codes). `message`, `detail`, `hint`, `where`, `query`, parameters, pool options and credentials are never logged. |
+| Versions | Supabase runs PostgreSQL 17; the local test server is PostgreSQL 18. Keep SQL and features within PostgreSQL 17. |
+| Schema | None. No tables, migrations or Drizzle schema files exist yet (Phase 7B3). No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migration tooling selection is deferred to Phase 7B3. |
+
+### Owner-run integration test
+
+`npm run test:db` runs `tests/integration/local-db.integration.test.ts`
+against the local test database only. It parses `backend/.env.test` into an
+isolated object (the process environment is not a source and must not
+contain `PG*` or `DATABASE_*` variables), requires
+`UPLIFTRA_DB_INTEGRATION=1` and `NODE_ENV=test` in that file, validates the
+local-test identity, then connects and verifies server-reported identity
+(`current_database()` = `upliftra_test`, `current_user` and `session_user`
+= `upliftra_test_user`, `current_schema()` exactly `upliftra`,
+`inet_server_addr()` = `127.0.0.1`, `inet_server_port()` = 5432, schema
+`USAGE` granted and `CREATE` not granted) before running `SELECT 1` through
+Drizzle and through the readiness probe, and finally closes the pool. It is
+read-only and never contacts Supabase. Any failure is reported as the step
+name plus safe diagnostic fields; driver messages, connection details and
+stacks are never printed.
+
 ## Lifecycle
 
 `src/app.ts` exports `createApp()`, which builds the application without
-listening; importing it has no side effects. `src/server.ts` binds a port and
-returns a `shutdown()` that stops accepting connections, lets in-flight
-requests finish within `SHUTDOWN_TIMEOUT_MS`, then closes what remains.
-`src/index.ts` is the process entry: it loads `.env`, validates configuration,
+listening; importing it has no side effects, and the database probe is
+injected rather than created. `src/server.ts` binds a port and returns a
+`shutdown()` that stops accepting connections, lets in-flight requests
+finish, closes resources and reports whether any phase was forced.
+`src/index.ts` is the process entry: it loads `.env`, validates the
+application and database configuration, builds the pool (no connection),
 starts the server and shuts down on `SIGINT`/`SIGTERM` (and `SIGBREAK` on
 Windows) or on an uncaught error, exiting 1 in the latter case.
+
+Disk-space note for this machine: the database layer added about 16 MB to
+the backend `node_modules` (about 78 MB in total). Installs were run with an
+npm cache and temp directory on the D: drive.
 
 ## Layout
 
@@ -165,11 +265,17 @@ src/
   app.ts                createApp(): middleware order and routes
   server.ts             startServer(): listen and graceful shutdown
   config/env.ts         validated configuration (parseEnv)
+  db/config.ts          database configuration and approved identities
+  db/tls.ts             verified-TLS options from a CA file
+  db/pool.ts            pool, Drizzle, readiness probe, close
+  db/testGuard.ts       fail-closed identity checks for the integration test
+  modules/readiness/    GET /ready
   lib/logger.ts         pino logger factory and redaction paths
   lib/errors.ts         AppError and the error response type
   middleware/           requestId, httpLogger, corsPolicy, requireJson,
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point (no endpoints yet)
-tests/                  node:test + supertest suites
+tests/                  offline node:test + supertest suites
+tests/integration/      owner-run local database test (npm run test:db)
 ```

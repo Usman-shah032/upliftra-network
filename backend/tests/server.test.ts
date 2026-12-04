@@ -4,7 +4,7 @@ import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import { startServer } from '../src/server.js'
-import { captureLogs, createTestApp } from './helpers.js'
+import { captureLogs, CHILD_DATABASE_ENV, createTestApp } from './helpers.js'
 
 const BACKEND_DIR = fileURLToPath(new URL('..', import.meta.url))
 
@@ -164,8 +164,10 @@ function runEntry(
 describe('entry point (child process)', () => {
   it('starts, answers health with request id and security headers, and stops', async () => {
     const port = await getFreePort()
+    // The child builds a pg pool from the dummy local-test variables but is
+    // never asked for /ready, so it opens no database connection.
     const run = await runEntry(
-      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', APP_ORIGIN: 'http://localhost:5173' },
+      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', APP_ORIGIN: 'http://localhost:5173', ...CHILD_DATABASE_ENV },
       async (p) => {
         const res = await fetch(`http://127.0.0.1:${p}/health`)
         assert.equal(res.status, 200)
@@ -183,7 +185,9 @@ describe('entry point (child process)', () => {
       },
     )
     assert.ok(run.output.includes('"server listening"'), run.output)
+    assert.ok(run.output.includes('"databaseProfile":"local-test"'), run.output)
     assert.ok(run.output.includes('"request completed"'), run.output)
+    assert.ok(!run.output.includes('dummy-child-password'), 'database password reached the logs')
     if (process.platform !== 'win32') {
       assert.equal(run.code, 0)
       assert.ok(run.output.includes('"shutdown complete"'), run.output)
@@ -212,7 +216,7 @@ describe('entry point (child process)', () => {
       // test harness after startup, so no test hook exists in production code.
       const script = `import('./src/index.ts'); setTimeout(() => { ${trigger} }, 1200)`
       const run = await runEntry(
-        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info' },
+        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
         undefined,
         ['--input-type=module', '-e', script],
       )
@@ -225,9 +229,28 @@ describe('entry point (child process)', () => {
         assert.ok(!run.output.includes(value), `fatal log leaked ${value}`)
       }
       assert.ok(run.output.includes('"shutdown started"'), run.output)
+      assert.ok(run.output.includes('"resources closed"'), run.output)
       assert.ok(run.output.includes('"shutdown complete"'), run.output)
     })
   }
+
+  it('refuses to start without database configuration, naming the variables', async () => {
+    const run = await runEntry({ NODE_ENV: 'test', PORT: '5999', HOST: '127.0.0.1' })
+    assert.equal(run.code, 1)
+    assert.ok(run.output.includes('invalid environment configuration'), run.output)
+    for (const name of ['DATABASE_HOST', 'DATABASE_USER', 'DATABASE_PASSWORD', 'DATABASE_SSL_MODE']) {
+      assert.ok(run.output.includes(`"${name}"`), `${name} missing from output`)
+    }
+    assert.ok(!run.output.includes('"server listening"'))
+  })
+
+  it('refuses to start with ambient PostgreSQL variables present', async () => {
+    const run = await runEntry({ NODE_ENV: 'test', PORT: '5999', HOST: '127.0.0.1', ...CHILD_DATABASE_ENV, PGPASSWORD: 'dummy-ambient-pg-secret' })
+    assert.equal(run.code, 1)
+    assert.ok(run.output.includes('"PGPASSWORD"'), run.output)
+    assert.ok(!run.output.includes('dummy-ambient-pg-secret'))
+    assert.ok(!run.output.includes('"server listening"'))
+  })
 
   it('exits with code 1 on invalid configuration and names the variable without its value', async () => {
     const run = await runEntry({ NODE_ENV: 'test', PORT: '99999-secret-port-value' })

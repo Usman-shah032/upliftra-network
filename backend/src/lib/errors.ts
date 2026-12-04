@@ -60,10 +60,10 @@ export interface ErrorResponseBody {
  */
 export interface SafeErrorDiagnostic {
   /** Classification decided by this module, never by the thrown value. */
-  readonly kind: 'app' | 'parser' | 'client' | 'unexpected' | 'nonError'
+  readonly kind: 'app' | 'parser' | 'client' | 'database' | 'unexpected' | 'nonError'
   /** Built-in error class name from `KNOWN_ERROR_CLASSES`, else `Error`. */
   readonly errorClass?: string
-  /** `AppError.code`, a body-parser type from `PARSER_ERROR_TYPES`, or a Node system code from `KNOWN_SYSTEM_CODES`. */
+  /** `AppError.code`, a body-parser type, a PostgreSQL SQLSTATE from `KNOWN_DATABASE_CODES`, or a Node system code from `KNOWN_SYSTEM_CODES`. */
   readonly code?: string
   readonly status?: number
   /** Number of chained `cause` values (bounded); their contents are never logged. */
@@ -100,6 +100,25 @@ export const KNOWN_SYSTEM_CODES: ReadonlySet<string> = new Set([
   'EMFILE',
   'ENFILE',
   'ENOENT',
+])
+
+/**
+ * PostgreSQL SQLSTATE codes worth distinguishing in a log line. Any other
+ * code, and every `message`, `detail`, `hint`, `where`, `query` or parameter
+ * value carried by a database error, is dropped.
+ */
+export const KNOWN_DATABASE_CODES: ReadonlySet<string> = new Set([
+  '08001', // sqlclient_unable_to_establish_sqlconnection
+  '08003', // connection_does_not_exist
+  '08006', // connection_failure
+  '28000', // invalid_authorization_specification
+  '28P01', // invalid_password
+  '3D000', // invalid_catalog_name (database does not exist)
+  '42501', // insufficient_privilege
+  '53300', // too_many_connections
+  '57014', // query_canceled (statement_timeout)
+  '57P01', // admin_shutdown
+  '57P03', // cannot_connect_now
 ])
 
 /** body-parser error types this API maps; used both for responses and for logging. */
@@ -162,6 +181,10 @@ export function describeError(value: unknown): SafeErrorDiagnostic {
   const status = clientStatus(value)
   if (status !== undefined) {
     return { kind: 'client', status, ...withLocation(value.stack) }
+  }
+
+  if (typeof tagged.code === 'string' && KNOWN_DATABASE_CODES.has(tagged.code)) {
+    return { kind: 'database', code: tagged.code, ...withCauseDepth(value), ...withLocation(value.stack) }
   }
 
   return {
