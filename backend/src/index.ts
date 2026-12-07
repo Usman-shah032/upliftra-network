@@ -1,4 +1,3 @@
-import 'dotenv/config'
 import { createApp } from './app.js'
 import { EnvValidationError, parseEnv, type AppConfig } from './config/env.js'
 import { parseDatabaseEnv, type DatabaseConfig } from './db/config.js'
@@ -7,9 +6,15 @@ import { createLogger } from './lib/logger.js'
 import { startServer } from './server.js'
 
 /**
- * Process entry point: load `.env` (if present), validate configuration,
+ * Process entry point: validate configuration from the process environment,
  * build the database handle and the app, listen, and wire process-level
  * lifecycle handling.
+ *
+ * This file never reads an environment file. The owner-invoked scripts load
+ * `backend/.env` explicitly (`npm run dev` and `npm start` pass Node's
+ * `--env-file-if-exists=.env`); running the entry any other way sees only
+ * the variables already present in the process environment, so tests and
+ * tooling cannot pick up real credentials by importing or executing it.
  *
  * Startup requires complete database configuration but performs no database
  * query: the pool connects lazily, so an unreachable database shows up as

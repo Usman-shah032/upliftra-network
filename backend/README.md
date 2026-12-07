@@ -23,17 +23,63 @@ Run inside `backend/`:
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Start with `tsx watch src/index.ts`; restarts on source changes |
+| `npm run dev` | Start with `tsx watch`, loading `backend/.env` if present, restarting on source changes |
 | `npm run typecheck` | Type-check `src/` and `tests/` without emitting |
 | `npm run build` | Compile `src/` to `dist/` |
-| `npm start` | Run the compiled server (`node dist/index.js`) |
-| `npm test` | Offline tests (`tests/*.test.ts`) with Node's built-in `node:test` runner |
+| `npm start` | Run the compiled server, loading `backend/.env` if present |
+| `npm test` | Offline tests (`tests/*.test.ts`) under the offline network guard |
 | `npm run test:db` | Owner-run integration test against the local test database (see Database) |
 
+**Environment files are loaded only by the scripts.** `npm run dev` and
+`npm start` pass Node's `--env-file-if-exists=.env`, resolved against the
+current working directory, so run them from `backend/`. The application
+itself never reads a file: `src/index.ts` validates whatever is already in
+the process environment, and no module imports dotenv. Running
+`node dist/index.js` or `tsx src/index.ts` directly therefore starts with
+the shell's variables only and fails closed if they are incomplete.
+Variables already present in the shell take precedence over the file.
+
+**Password quoting.** Node's env-file parser and dotenv (used by
+`npm run test:db`) agreed on every representative case tested: a value in
+double quotes may contain spaces, `#` and single quotes; `\n` inside
+double quotes becomes a newline; single quotes keep backslashes literal;
+an unquoted `#` starts a comment, so `has#hash` becomes `has`; quoted
+leading and trailing spaces are preserved. These are representative
+fixtures, not a proof of equivalence for every possible value, so keep
+passwords in double quotes and avoid backslashes.
+
 `npm test` needs no database, network access, credentials or running
-server; it builds its own application instances with injected fake
-database probes and binds ephemeral loopback ports. Its file pattern is a
-single directory level, so `tests/integration/` can never run by accident.
+server: it builds its own application instances with injected fake
+database probes and binds ephemeral loopback ports. It is safe to run
+with the real `.env` and `.env.test` present: nothing in the offline path
+reads them, child processes run in fresh temporary directories with a
+minimal explicit environment, and the offline network guard (next section)
+makes any outbound connection fail. Its file pattern is a single directory
+level, so `tests/integration/` and `tests/support/` can never run by
+accident. Temporary fixtures go under `os.tmpdir()`, so set `TEMP` and
+`TMP` to point the suite at a drive with space.
+
+### Offline network guard
+
+`tests/support/offline-network-guard.mjs` is preloaded by `npm test` and
+injected into every child process through `NODE_OPTIONS`, so it is in place
+before any application module runs. It wraps `net.Socket.prototype.connect`
+with a default-deny policy: in the test process a connection is allowed
+only to a loopback IP address on a port that a server bound by that same
+process is currently listening on (registered automatically on `listening`,
+removed on `close`) or that a test registered explicitly for a child it
+spawned; child processes run in deny-all mode and cannot connect anywhere.
+Hostnames (including `localhost`), non-loopback addresses, IPv4-mapped
+forms of them, Unix-domain sockets, Windows named pipes and all database
+ports are refused. A refused socket is destroyed on the next tick with
+error code `EOFFLINEGUARD`, so pg, undici (`fetch`), supertest and http all
+see an ordinary connection failure.
+
+This is an in-process JavaScript hook, not a firewall or sandbox. It covers
+every public Node TCP path (net, http, https, tls, undici, pg) but not UDP,
+DNS, worker threads, processes started without `NODE_OPTIONS`, native
+addons, or code that restores the original method. Its job is to make
+accidental database or network access from the offline suite fail loudly.
 
 ## Configuration
 
@@ -248,10 +294,11 @@ listening; importing it has no side effects, and the database probe is
 injected rather than created. `src/server.ts` binds a port and returns a
 `shutdown()` that stops accepting connections, lets in-flight requests
 finish, closes resources and reports whether any phase was forced.
-`src/index.ts` is the process entry: it loads `.env`, validates the
-application and database configuration, builds the pool (no connection),
-starts the server and shuts down on `SIGINT`/`SIGTERM` (and `SIGBREAK` on
-Windows) or on an uncaught error, exiting 1 in the latter case.
+`src/index.ts` is the process entry: it validates the application and
+database configuration from the process environment (never from a file),
+builds the pool (no connection), starts the server and shuts down on
+`SIGINT`/`SIGTERM` (and `SIGBREAK` on Windows) or on an uncaught error,
+exiting 1 in the latter case.
 
 Disk-space note for this machine: the database layer added about 16 MB to
 the backend `node_modules` (about 78 MB in total). Installs were run with an
@@ -277,5 +324,6 @@ src/
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point (no endpoints yet)
 tests/                  offline node:test + supertest suites
+tests/support/          offline network guard preloaded by npm test
 tests/integration/      owner-run local database test (npm run test:db)
 ```

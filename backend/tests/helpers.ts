@@ -1,5 +1,10 @@
 import type { Express } from 'express'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Writable } from 'node:stream'
+import { pathToFileURL } from 'node:url'
 import { createApp } from '../src/app.js'
 import type { AppConfig } from '../src/config/env.js'
 import type { DatabaseConfig } from '../src/db/config.js'
@@ -138,6 +143,79 @@ export function testDatabaseConfig(overrides: Partial<DatabaseConfig> = {}): Dat
     poolMax: 2,
     ...overrides,
   }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Offline network guard and isolated child processes                        */
+/* ------------------------------------------------------------------------ */
+
+export interface GuardTarget {
+  readonly port?: number | string
+  readonly host?: string
+  readonly path?: string
+}
+
+export interface GuardVerdict {
+  readonly allowed: boolean
+  readonly reason: string
+}
+
+export interface OfflineGuard {
+  readonly installed: true
+  readonly mode: 'registry' | 'deny-all'
+  evaluate(target: GuardTarget): GuardVerdict
+  parseConnectArguments(args: unknown[]): GuardTarget
+  allowPort(port: number): void
+  revokePort(port: number): void
+  allowedPorts(): number[]
+  blockedAttempts(): ReadonlyArray<GuardTarget & { readonly reason: string }>
+}
+
+/**
+ * The guard installed by `tests/support/offline-network-guard.mjs`. Throws
+ * when absent so a suite started without the guard fails closed instead of
+ * running with outbound networking available.
+ */
+export function offlineGuard(): OfflineGuard {
+  const guard = (globalThis as { __upliftraOfflineGuard?: OfflineGuard }).__upliftraOfflineGuard
+  if (!guard?.installed) {
+    throw new Error('offline network guard is not installed; run the suite through "npm test"')
+  }
+  return guard
+}
+
+export const BACKEND_DIR = new URL('..', import.meta.url)
+export const ENTRY_PATH = new URL('./src/index.ts', BACKEND_DIR)
+export const GUARD_URL = new URL('./tests/support/offline-network-guard.mjs', BACKEND_DIR).href
+export const TSX_LOADER_URL = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href
+
+/** Fresh empty working directory for a child process, under the (TEMP/TMP-controlled) temp root. */
+export function createIsolatedWorkdir(prefix: string, files: Record<string, string> = {}): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(dir, name), content)
+  return dir
+}
+
+/** Operating-system variables a Node child needs to start; nothing else is inherited. */
+const PASSTHROUGH_OS_VARIABLES = ['PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC'] as const
+
+/**
+ * Minimal, explicitly constructed child environment. The parent's
+ * environment is never spread in: only the OS variables above, the isolated
+ * temp directory, the network guard in deny-all mode, and the synthetic
+ * values the test supplies.
+ */
+export function createIsolatedChildEnv(workdir: string, extra: Record<string, string>): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const name of PASSTHROUGH_OS_VARIABLES) {
+    const value = process.env[name] ?? process.env[name.toLowerCase()] ?? process.env[name[0] + name.slice(1).toLowerCase()]
+    if (value !== undefined) env[name] = value
+  }
+  env['TEMP'] = workdir
+  env['TMP'] = workdir
+  env['NODE_OPTIONS'] = `--import ${GUARD_URL}`
+  env['UPLIFTRA_OFFLINE_GUARD_MODE'] = 'deny-all'
+  return { ...env, ...extra }
 }
 
 /** Environment variables for a child process that must build a pool without ever connecting. */

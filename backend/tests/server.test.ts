@@ -1,12 +1,20 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
 import { startServer } from '../src/server.js'
-import { captureLogs, CHILD_DATABASE_ENV, createTestApp } from './helpers.js'
-
-const BACKEND_DIR = fileURLToPath(new URL('..', import.meta.url))
+import {
+  captureLogs,
+  CHILD_DATABASE_ENV,
+  createIsolatedChildEnv,
+  createIsolatedWorkdir,
+  createTestApp,
+  ENTRY_PATH,
+  offlineGuard,
+  TSX_LOADER_URL,
+} from './helpers.js'
 
 function getFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -116,15 +124,39 @@ interface ChildRun {
   readonly output: string
 }
 
+interface RunEntryOptions {
+  /** Synthetic files to place in the child's isolated working directory. */
+  readonly workdirFiles?: Record<string, string>
+}
+
+/**
+ * Runs the application entry in an isolated child: fresh temp working
+ * directory on the TEMP/TMP root, absolute entry and loader paths, a minimal
+ * explicit environment (never the parent's), and the network guard in
+ * deny-all mode installed through NODE_OPTIONS before any module loads. The
+ * parent registers the child's port with its own guard only for the
+ * duration of the run.
+ */
 function runEntry(
   env: Record<string, string>,
   onReady?: (port: number) => Promise<void>,
-  args: readonly string[] = ['src/index.ts'],
+  args: readonly string[] = [fileURLToPath(ENTRY_PATH)],
+  options: RunEntryOptions = {},
 ): Promise<ChildRun> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', ...args], {
-      cwd: BACKEND_DIR,
-      env: { ...process.env, ...env },
+    const guard = offlineGuard()
+    const port = Number(env['PORT'])
+    const registered = Number.isInteger(port) && port > 0
+    if (registered) guard.allowPort(port)
+    const workdir = createIsolatedWorkdir('upliftra-entry-', options.workdirFiles)
+    const cleanup = () => {
+      if (registered) guard.revokePort(port)
+      rmSync(workdir, { recursive: true, force: true })
+    }
+
+    const child = spawn(process.execPath, ['--import', TSX_LOADER_URL, ...args], {
+      cwd: workdir,
+      env: createIsolatedChildEnv(workdir, env),
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let output = ''
@@ -153,9 +185,14 @@ function runEntry(
     }
     child.stdout.on('data', onData)
     child.stderr.on('data', onData)
-    child.on('error', reject)
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      cleanup()
+      reject(error)
+    })
     child.on('close', (code) => {
       clearTimeout(timer)
+      cleanup()
       resolve({ code, output })
     })
   })
@@ -214,7 +251,7 @@ describe('entry point (child process)', () => {
       const port = await getFreePort()
       // The entry module is imported unchanged; the fault is injected by the
       // test harness after startup, so no test hook exists in production code.
-      const script = `import('./src/index.ts'); setTimeout(() => { ${trigger} }, 1200)`
+      const script = `import(${JSON.stringify(ENTRY_PATH.href)}); setTimeout(() => { ${trigger} }, 1200)`
       const run = await runEntry(
         { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
         undefined,
@@ -233,6 +270,50 @@ describe('entry point (child process)', () => {
       assert.ok(run.output.includes('"shutdown complete"'), run.output)
     })
   }
+
+  it('ignores a synthetic .env placed in its working directory', async () => {
+    const port = await getFreePort()
+    const run = await runEntry(
+      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
+      async (p) => {
+        assert.equal((await fetch(`http://127.0.0.1:${p}/health`)).status, 200)
+      },
+      undefined,
+      {
+        workdirFiles: {
+          '.env': 'APP_ORIGIN=http://sentinel-file.test\nDATABASE_PASSWORD=sentinel-file-password-000\nLOG_LEVEL=trace\n',
+        },
+      },
+    )
+    assert.ok(run.output.includes('"appOrigin":"http://localhost:5173"'), run.output)
+    assert.ok(!run.output.includes('sentinel-file'), 'a .env in the working directory influenced the child')
+    assert.ok(!run.output.includes('"level":10'), 'LOG_LEVEL from the sentinel file took effect')
+  })
+
+  it('does not inherit the parent environment', async () => {
+    const port = await getFreePort()
+    const saved = { APP_ORIGIN: process.env['APP_ORIGIN'], PGPASSWORD: process.env['PGPASSWORD'], DATABASE_URL: process.env['DATABASE_URL'] }
+    process.env['APP_ORIGIN'] = 'http://sentinel-parent.test'
+    process.env['PGPASSWORD'] = 'sentinel-parent-pg-password'
+    process.env['DATABASE_URL'] = 'postgres://sentinel:sentinel-parent-url@127.0.0.1:5432/x'
+    try {
+      const run = await runEntry(
+        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
+        async (p) => {
+          assert.equal((await fetch(`http://127.0.0.1:${p}/health`)).status, 200)
+        },
+      )
+      // With inheritance, PGPASSWORD/DATABASE_URL would have made startup fail closed.
+      assert.ok(run.output.includes('"startup complete"'), run.output)
+      assert.ok(run.output.includes('"appOrigin":"http://localhost:5173"'), run.output)
+      assert.ok(!run.output.includes('sentinel-parent'), 'parent environment reached the child')
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  })
 
   it('refuses to start without database configuration, naming the variables', async () => {
     const run = await runEntry({ NODE_ENV: 'test', PORT: '5999', HOST: '127.0.0.1' })

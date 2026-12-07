@@ -5,11 +5,11 @@
   "description": "Backend API for Upliftra Network",
   "main": "dist/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.tests.json",
-    "test": "node --import tsx --test \"tests/*.test.ts\"",
+    "test": "node --import ./tests/support/offline-network-guard.mjs --import tsx --test \"tests/*.test.ts\"",
     "test:db": "node --import tsx --test tests/integration/local-db.integration.test.ts"
   },
   "keywords": [],

@@ -151,10 +151,11 @@ describe('server lifecycle with database resources', () => {
 describe('offline test runner isolation', () => {
   it('excludes the integration directory from the default test command', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { scripts: Record<string, string> }
-    assert.equal(pkg.scripts['test'], 'node --import tsx --test "tests/*.test.ts"')
+    assert.equal(pkg.scripts['test'], 'node --import ./tests/support/offline-network-guard.mjs --import tsx --test "tests/*.test.ts"')
     assert.equal(pkg.scripts['test:db'], 'node --import tsx --test tests/integration/local-db.integration.test.ts')
-    // A single-segment glob cannot descend into tests/integration/.
+    // A single-segment glob cannot descend into tests/integration/ or tests/support/.
     assert.ok(!/\*\*/.test(pkg.scripts['test']!))
+    assert.ok(pkg.scripts['test']!.indexOf('offline-network-guard') < pkg.scripts['test']!.indexOf('--import tsx'), 'guard must load before the TypeScript loader')
   })
 
   it('does not reference the integration module from any offline test', () => {
@@ -163,7 +164,7 @@ describe('offline test runner isolation', () => {
       const source = readFileSync(`${BACKEND_DIR}tests/${file}`, 'utf8')
       assert.ok(!/from\s+['"][^'"]*integration\//.test(source), `${file} must not import integration tests`)
       assert.ok(!/from\s+['"]dotenv['"]/.test(source), `${file} must not parse credential files`)
-      assert.ok(!/readFileSync\([^)]*\.env/.test(source), `${file} must not read environment files`)
+      assert.ok(!/readFileSync\([^)]*['"]\.env/.test(source), `${file} must not read environment files`)
     }
   })
 })
