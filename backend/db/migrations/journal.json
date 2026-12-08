@@ -1,0 +1,46 @@
+{
+  "migrations": [
+    {
+      "version": "0001",
+      "name": "schema_migrations",
+      "file": "0001_schema_migrations.sql",
+      "sha256": "b2bd2877920380e5041da23ca98e9088abc572789e88794b774fa7f3c4414428"
+    },
+    {
+      "version": "0002",
+      "name": "accounts",
+      "file": "0002_accounts.sql",
+      "sha256": "85c286632801f83c6ae090a3949414bca8abc5b0dcb6d8ee4d4610c6995db4e2"
+    },
+    {
+      "version": "0003",
+      "name": "roles",
+      "file": "0003_roles.sql",
+      "sha256": "0db75e8b52e958c89c1f267c921773c5f02bfc60d6d9d607ed1bf6ca82fa1a36"
+    },
+    {
+      "version": "0004",
+      "name": "sessions",
+      "file": "0004_sessions.sql",
+      "sha256": "96a20cc682796c447936106df01845ac4a47b8386e9d0a587f1de3039558463c"
+    },
+    {
+      "version": "0005",
+      "name": "account_tokens",
+      "file": "0005_account_tokens.sql",
+      "sha256": "7673a9dee7b0118c25e903c1caa10fbbb4457d15d4de11c8db61f59b728f48c3"
+    },
+    {
+      "version": "0006",
+      "name": "account_events",
+      "file": "0006_account_events.sql",
+      "sha256": "4e8d4bfbc34b6e7eabdcca6dfdadd985b7dbd1e443ca580103df273219b65d59"
+    },
+    {
+      "version": "0007",
+      "name": "registration_intents",
+      "file": "0007_registration_intents.sql",
+      "sha256": "d3b94f732efcf79568e3fb9f82f0022a7c7bcad1d149477fe0e19bbaac405273"
+    }
+  ]
+}

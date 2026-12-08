@@ -1,0 +1,1016 @@
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { describe, it } from 'node:test'
+import { is, SQL } from 'drizzle-orm'
+import { getTableConfig, PgDialect, type PgTable } from 'drizzle-orm/pg-core'
+import {
+  ACCOUNT_TABLE_NAMES,
+  DEFERRED_INDEXES,
+  FORBIDDEN_RUNTIME_TABLE_PRIVILEGES,
+  KNOWN_CONSTRAINTS,
+  MIGRATION_ENVIRONMENTS,
+  MIGRATION_FILES,
+  MIGRATION_LOCK_KEY,
+  RUNTIME_TABLE_GRANTS,
+  type AccountTableName,
+} from '../src/db/constants.js'
+import { schema } from '../src/db/schema/index.js'
+import { BACKEND_DIR, offlineGuard } from './helpers.js'
+
+/**
+ * OFFLINE: the migration files and journal are read as bytes and text and
+ * compared with the constants and the Drizzle mirror. Nothing is executed
+ * and nothing connects. Textual agreement between the SQL and the mirror is
+ * evidence of consistency, not proof that PostgreSQL would create the same
+ * catalog; that proof is the owner-run verification described in README.
+ */
+
+const MIGRATIONS_DIR = fileURLToPath(new URL('./db/migrations/', BACKEND_DIR))
+const JOURNAL_PATH = fileURLToPath(new URL('./db/migrations/journal.json', BACKEND_DIR))
+const GITATTRIBUTES_PATH = fileURLToPath(new URL('../.gitattributes', BACKEND_DIR))
+const PACKAGE_JSON_PATH = fileURLToPath(new URL('./package.json', BACKEND_DIR))
+const SCHEMA_INTEGRATION_TEST = 'tests/integration/local-db.schema.integration.test.ts'
+
+interface JournalEntry {
+  readonly version: string
+  readonly name: string
+  readonly file: string
+  readonly sha256: string
+}
+
+interface Journal {
+  readonly migrations: readonly JournalEntry[]
+}
+
+const SHA256_PATTERN = /^[0-9a-f]{64}$/
+const VERSION_PATTERN = /^[0-9]{4}$/
+const NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/
+
+/* ------------------------------------------------------------------------ */
+/* Integrity helpers (pure functions over bytes, exercised on tampered copies) */
+/* ------------------------------------------------------------------------ */
+
+function sha256(bytes: Buffer): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+/** Problems with one migration file against its journal entry. Empty means intact. */
+export function validateJournalEntry(entry: JournalEntry, bytes: Buffer | undefined): string[] {
+  const problems: string[] = []
+  if (!VERSION_PATTERN.test(entry.version)) problems.push('version is not four digits')
+  if (!NAME_PATTERN.test(entry.name)) problems.push('name is not a lower-case identifier')
+  if (entry.file !== `${entry.version}_${entry.name}.sql`) problems.push('file name does not follow <version>_<name>.sql')
+  if (!SHA256_PATTERN.test(entry.sha256)) problems.push('sha256 is not 64 lower-case hex characters')
+  if (bytes === undefined) {
+    problems.push('file is missing')
+    return problems
+  }
+  if (bytes.length === 0) problems.push('file is empty')
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) problems.push('file starts with a UTF-8 BOM')
+  if (bytes.includes(0x0d)) problems.push('file contains a carriage return (CRLF or CR line endings)')
+  if (bytes.length > 0 && bytes[bytes.length - 1] !== 0x0a) problems.push('file does not end with a newline')
+  if (bytes.length > 1 && bytes[bytes.length - 2] === 0x0a && bytes[bytes.length - 1] === 0x0a) problems.push('file ends with a blank line')
+  if (!Buffer.from(bytes.toString('utf8'), 'utf8').equals(bytes)) problems.push('file is not valid UTF-8')
+  for (const byte of bytes) {
+    if (byte >= 0x80 || (byte < 0x20 && byte !== 0x0a)) {
+      problems.push('file contains a non-ASCII or control byte')
+      break
+    }
+  }
+  if (SHA256_PATTERN.test(entry.sha256) && sha256(bytes) !== entry.sha256) problems.push('sha256 does not match the file bytes')
+  if (bytes.toString('utf8').includes(entry.sha256)) problems.push('file embeds its own checksum')
+  return problems
+}
+
+/** Problems with the journal as a whole plus the directory listing. Empty means intact. */
+export function validateMigrationSet(journal: Journal, files: ReadonlyMap<string, Buffer>): string[] {
+  const problems: string[] = []
+  const entries = journal.migrations
+  if (entries.length === 0) problems.push('journal is empty')
+  const versions = entries.map((e) => e.version)
+  if (new Set(versions).size !== versions.length) problems.push('duplicate version in journal')
+  if (new Set(entries.map((e) => e.name)).size !== entries.length) problems.push('duplicate name in journal')
+  if (new Set(entries.map((e) => e.file)).size !== entries.length) problems.push('duplicate file in journal')
+  if (new Set(entries.map((e) => e.sha256)).size !== entries.length) problems.push('duplicate checksum in journal')
+  entries.forEach((entry, index) => {
+    const expected = String(index + 1).padStart(4, '0')
+    if (entry.version !== expected) problems.push(`entry ${index} has version ${entry.version}; expected ${expected} (contiguous, ascending from 0001)`)
+    for (const problem of validateJournalEntry(entry, files.get(entry.file))) problems.push(`${entry.file}: ${problem}`)
+  })
+  const listed = new Set(entries.map((e) => e.file))
+  for (const name of files.keys()) {
+    if (name.endsWith('.sql') && !listed.has(name)) problems.push(`${name}: present in the directory but missing from the journal`)
+    if (!name.endsWith('.sql') && name !== 'journal.json') problems.push(`${name}: unexpected file in the migrations directory`)
+  }
+  return problems
+}
+
+/* ------------------------------------------------------------------------ */
+/* SQL text helpers                                                           */
+/* ------------------------------------------------------------------------ */
+
+const DOLLAR_BLOCK = /DO \$(\w+)\$[\s\S]*?END \$\1\$;/g
+
+function stripComments(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('--'))
+    .join('\n')
+}
+
+/** Comment lines removed and every `DO $tag$ ... END $tag$;` body replaced by a marker. */
+function statementsOutsideBlocks(text: string): string[] {
+  return stripComments(text)
+    .replace(DOLLAR_BLOCK, 'DO_BLOCK')
+    .split(';')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0)
+}
+
+const TRANSACTION_CONTROL = /^(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|START\s+TRANSACTION|END|RELEASE|PREPARE\s+TRANSACTION|ABORT)\b/i
+
+/** Transaction-control lint: top-level statements only; PL/pgSQL BEGIN/END inside DO blocks is block syntax. */
+export function findTransactionControl(text: string): string[] {
+  const findings: string[] = []
+  for (const statement of statementsOutsideBlocks(text)) {
+    if (TRANSACTION_CONTROL.test(statement)) findings.push(statement.split('\n')[0]!)
+  }
+  // COMMIT/ROLLBACK are never legitimate anywhere, block bodies included (PL/pgSQL would reject them in a DO block under --single-transaction anyway).
+  for (const word of ['COMMIT', 'ROLLBACK']) {
+    if (new RegExp(`\\b${word}\\b`, 'i').test(stripComments(text))) findings.push(`${word} appears in the file`)
+  }
+  return findings
+}
+
+const FORBIDDEN_SQL: ReadonlyArray<readonly [string, RegExp]> = [
+  ['CREATE EXTENSION', /\bCREATE\s+EXTENSION\b/i],
+  ['CREATE SCHEMA', /\bCREATE\s+SCHEMA\b/i],
+  ['CREATE FUNCTION', /\bCREATE\s+(OR\s+REPLACE\s+)?FUNCTION\b/i],
+  ['CREATE PROCEDURE', /\bCREATE\s+(OR\s+REPLACE\s+)?PROCEDURE\b/i],
+  ['CREATE TRIGGER', /\bCREATE\s+(OR\s+REPLACE\s+)?TRIGGER\b/i],
+  ['CREATE POLICY', /\bCREATE\s+POLICY\b/i],
+  ['CREATE DATABASE', /\bCREATE\s+DATABASE\b/i],
+  ['CREATE ROLE/USER', /\bCREATE\s+(ROLE|USER|GROUP)\b/i],
+  ['CREATE VIEW', /\bCREATE\s+(OR\s+REPLACE\s+)?(MATERIALIZED\s+)?VIEW\b/i],
+  ['OR REPLACE', /\bOR\s+REPLACE\b/i],
+  ['SECURITY DEFINER', /\bSECURITY\s+DEFINER\b/i],
+  ['CONCURRENTLY', /\bCONCURRENTLY\b/i],
+  ['VACUUM', /\bVACUUM\b/i],
+  ['ALTER DEFAULT PRIVILEGES', /\bALTER\s+DEFAULT\s+PRIVILEGES\b/i],
+  ['ALTER SYSTEM', /\bALTER\s+SYSTEM\b/i],
+  ['ALTER ROLE/USER/DATABASE/SCHEMA', /\bALTER\s+(ROLE|USER|DATABASE|SCHEMA)\b/i],
+  ['TABLESPACE', /\bTABLESPACE\b/i],
+  ['DROP', /\bDROP\s/i],
+  ['TRUNCATE statement', /^\s*TRUNCATE\b/im],
+  ['ROW LEVEL SECURITY', /\bROW\s+LEVEL\s+SECURITY\b/i],
+  ['uuidv7()', /\buuidv7\s*\(/i],
+  ['uuidv4()', /\buuidv4\s*\(/i],
+  ['uuid-ossp', /uuid_generate_v/i],
+  ['psql meta-command', /^\s*\\/m],
+  ['SET ROLE', /\bSET\s+(LOCAL\s+|SESSION\s+)?ROLE\b/i],
+  ['SET SESSION AUTHORIZATION', /\bSESSION\s+AUTHORIZATION\b/i],
+  ['GRANT TO PUBLIC', /\bTO\s+PUBLIC\b/i],
+  ['WITH GRANT OPTION', /\bWITH\s+GRANT\s+OPTION\b/i],
+  ['GRANT ALL', /\bGRANT\s+ALL\b/i],
+  ['ALL TABLES/SEQUENCES IN SCHEMA', /\bALL\s+(TABLES|SEQUENCES|FUNCTIONS|ROUTINES)\s+IN\s+SCHEMA\b/i],
+  ['sequence grant', /\bON\s+SEQUENCE\b/i],
+  ['schema grant', /\bON\s+SCHEMA\b/i],
+  ['REVOKE (handled by preconditions, not silently)', /^\s*REVOKE\b/im],
+  ['COPY', /^\s*COPY\b/im],
+  ['dblink/postgres_fdw', /\b(dblink|postgres_fdw)\b/i],
+  ['pg_sleep', /\bpg_sleep\b/i],
+  ['pg_read/write file', /\bpg_(read|write)_(binary_)?file\b/i],
+  ['LISTEN/NOTIFY', /^\s*(LISTEN|NOTIFY)\b/im],
+  ['connection string', /\bpostgres(ql)?:\/\//i],
+  ['Supabase host', /supabase\.(co|com|in)\b/i],
+  ['pooler host', /\bpooler\b/i],
+  ['certificate path', /\.(crt|pem)\b/i],
+  ['password', /\bpassword\s*=/i],
+  ['project-ref role suffix', /upliftra_app\.[a-z]{20}/],
+]
+
+/** The only psql meta-commands a migration may contain, exactly as written (every other backslash line is forbidden). */
+export const ALLOWED_PSQL_SETTINGS = ['\\set ON_ERROR_STOP on', '\\set ON_ERROR_ROLLBACK off'] as const
+
+/** Forbidden operations and leaked environment details, searched in the whole file including block bodies (comment lines, string literals and the two allowed psql settings excluded). */
+export function findForbiddenSql(text: string): string[] {
+  const body = stripComments(text)
+    .split('\n')
+    .filter((line) => !(ALLOWED_PSQL_SETTINGS as readonly string[]).includes(line))
+    .join('\n')
+    .replace(/'(?:[^'\n]|'')*'/g, "''")
+  return FORBIDDEN_SQL.filter(([, pattern]) => pattern.test(body)).map(([label]) => label)
+}
+
+/* ------------------------------------------------------------------------ */
+/* Parsed structure of a migration                                           */
+/* ------------------------------------------------------------------------ */
+
+interface ParsedColumn {
+  readonly name: string
+  readonly type: string
+  readonly collation?: string
+  readonly identity?: 'always'
+  readonly notNull: boolean
+  readonly default?: string
+}
+
+interface ParsedTable {
+  readonly name: string
+  readonly columns: ParsedColumn[]
+  readonly primaryKey?: { name: string; columns: string[] }
+  readonly uniques: { name: string; columns: string[] }[]
+  readonly foreignKeys: { name: string; columns: string[]; references: string; foreignColumns: string[]; onDelete: string }[]
+  readonly checks: { name: string; expression: string }[]
+}
+
+interface ParsedIndex {
+  readonly name: string
+  readonly table: string
+  readonly unique: boolean
+  readonly columns: string[]
+  readonly where?: string
+}
+
+interface ParsedGrant {
+  readonly table: string
+  readonly privileges: { name: string; columns?: string[] }[]
+  readonly grantee: string
+}
+
+interface ParsedMigration {
+  readonly entry: JournalEntry
+  readonly bytes: Buffer
+  readonly text: string
+  readonly lines: string[]
+  readonly preamble: string
+  readonly precheck: string
+  readonly history: string
+  readonly postcheck: string
+  readonly tables: ParsedTable[]
+  readonly indexes: ParsedIndex[]
+  readonly grants: ParsedGrant[]
+}
+
+const COLUMN_LINE = /^(\w+) (uuid|text|timestamptz|boolean|bytea|inet|bigint|smallint)( COLLATE "C")?( GENERATED ALWAYS AS IDENTITY)?( NOT NULL)?( DEFAULT (.+))?$/
+const PK_LINE = /^CONSTRAINT (\w+) PRIMARY KEY \(([\w, ]+)\)$/
+const UNIQUE_LINE = /^CONSTRAINT (\w+) UNIQUE \(([\w, ]+)\)$/
+const FK_LINE = /^CONSTRAINT (\w+) FOREIGN KEY \(([\w, ]+)\) REFERENCES upliftra\.(\w+) \(([\w, ]+)\) ON DELETE (CASCADE|SET NULL)$/
+const CHECK_LINE = /^CONSTRAINT (\w+) CHECK \((.+)\)$/
+const CREATE_TABLE = /^CREATE TABLE upliftra\.(\w+) \(\n([\s\S]*?)\n\);$/gm
+const CREATE_INDEX = /^CREATE (UNIQUE )?INDEX (\w+) ON upliftra\.(\w+) \(([^)]+)\)(?: WHERE (.+))?;$/gm
+const GRANT_LINE = /^GRANT (.+) ON upliftra\.(\w+) TO (.+);$/gm
+
+function splitList(list: string): string[] {
+  return list.split(',').map((s) => s.trim())
+}
+
+function parseTable(name: string, body: string): ParsedTable {
+  const table: ParsedTable = { name, columns: [], uniques: [], foreignKeys: [], checks: [] }
+  let primaryKey: ParsedTable['primaryKey']
+  for (const raw of body.split('\n')) {
+    const line = raw.trim().replace(/,$/, '')
+    let m: RegExpMatchArray | null
+    if ((m = COLUMN_LINE.exec(line))) {
+      table.columns.push({
+        name: m[1]!,
+        type: m[2]!,
+        ...(m[3] ? { collation: 'C' } : {}),
+        ...(m[4] ? { identity: 'always' as const } : {}),
+        notNull: m[5] !== undefined,
+        ...(m[7] !== undefined ? { default: m[7] } : {}),
+      })
+    } else if ((m = PK_LINE.exec(line))) {
+      assert.equal(primaryKey, undefined, `${name}: two primary keys`)
+      primaryKey = { name: m[1]!, columns: splitList(m[2]!) }
+    } else if ((m = UNIQUE_LINE.exec(line))) {
+      table.uniques.push({ name: m[1]!, columns: splitList(m[2]!) })
+    } else if ((m = FK_LINE.exec(line))) {
+      table.foreignKeys.push({ name: m[1]!, columns: splitList(m[2]!), references: m[3]!, foreignColumns: splitList(m[4]!), onDelete: m[5]! })
+    } else if ((m = CHECK_LINE.exec(line))) {
+      table.checks.push({ name: m[1]!, expression: m[2]! })
+    } else {
+      assert.fail(`${name}: unrecognised line in CREATE TABLE: ${line}`)
+    }
+  }
+  return { ...table, ...(primaryKey ? { primaryKey } : {}) }
+}
+
+function section(lines: string[], startMarker: string, endMarker: string, label: string): string {
+  const start = lines.findIndex((l) => l.startsWith(startMarker))
+  const end = lines.findIndex((l, i) => i > start && l.startsWith(endMarker))
+  assert.ok(start >= 0 && end > start, `${label}: markers ${startMarker} / ${endMarker} not found in order`)
+  return lines.slice(start, end).join('\n')
+}
+
+function block(text: string, tag: string, label: string): string {
+  const m = new RegExp(`^DO \\$${tag}\\$\\n[\\s\\S]*?^END \\$${tag}\\$;$`, 'm').exec(text)
+  assert.ok(m, `${label}: DO $${tag}$ block not found`)
+  return m[0]
+}
+
+function parseMigration(entry: JournalEntry, bytes: Buffer): ParsedMigration {
+  const text = bytes.toString('utf8')
+  const lines = text.split('\n')
+  const label = entry.file
+  const tables: ParsedTable[] = []
+  for (const m of text.matchAll(CREATE_TABLE)) tables.push(parseTable(m[1]!, m[2]!))
+  const indexes: ParsedIndex[] = []
+  for (const m of text.matchAll(CREATE_INDEX)) {
+    indexes.push({ name: m[2]!, table: m[3]!, unique: m[1] !== undefined, columns: splitList(m[4]!), ...(m[5] ? { where: m[5] } : {}) })
+  }
+  const grants: ParsedGrant[] = []
+  for (const m of text.matchAll(GRANT_LINE)) {
+    const privileges = m[1]!.split(/,(?![^(]*\))/).map((p) => {
+      const pm = /^(\w+)(?: \(([\w, ]+)\))?$/.exec(p.trim())
+      assert.ok(pm, `${label}: unrecognised privilege ${p}`)
+      return { name: pm[1]!, ...(pm[2] ? { columns: splitList(pm[2]) } : {}) }
+    })
+    grants.push({ table: m[2]!, privileges, grantee: m[3]! })
+  }
+  return {
+    entry,
+    bytes,
+    text,
+    lines,
+    preamble: section(lines, '-- ===== Preamble', '-- ===== This migration', label),
+    precheck: block(text, 'precheck', label),
+    history: block(text, 'history', label),
+    postcheck: block(text, 'postcheck', label),
+    tables,
+    indexes,
+    grants,
+  }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Load once                                                                  */
+/* ------------------------------------------------------------------------ */
+
+const journal = JSON.parse(readFileSync(JOURNAL_PATH, 'utf8')) as Journal
+const directory = new Map<string, Buffer>()
+for (const name of readdirSync(MIGRATIONS_DIR)) directory.set(name, readFileSync(`${MIGRATIONS_DIR}${name}`))
+const migrations: ParsedMigration[] = journal.migrations.map((entry) => parseMigration(entry, directory.get(entry.file) ?? Buffer.alloc(0)))
+const byVersion = new Map(migrations.map((m) => [m.entry.version, m]))
+
+const dialect = new PgDialect()
+const MIRROR: Readonly<Record<AccountTableName, PgTable>> = {
+  schema_migrations: schema.schemaMigrations,
+  accounts: schema.accounts,
+  account_passwords: schema.accountPasswords,
+  account_roles: schema.accountRoles,
+  admin_roles: schema.adminRoles,
+  sessions: schema.sessions,
+  account_tokens: schema.accountTokens,
+  account_events: schema.accountEvents,
+  registration_intents: schema.registrationIntents,
+}
+
+function renderDefault(value: unknown): string {
+  if (is(value, SQL)) return dialect.sqlToQuery(value).sql
+  if (typeof value === 'string') return `'${value}'`
+  return String(value)
+}
+
+function normaliseSqlType(type: string): string {
+  return type === 'timestamptz' ? 'timestamp with time zone' : type
+}
+
+/* ------------------------------------------------------------------------ */
+/* Tests                                                                      */
+/* ------------------------------------------------------------------------ */
+
+describe('migration files and journal (offline)', () => {
+  it('runs under the offline network guard', () => {
+    assert.equal(offlineGuard().installed, true)
+  })
+
+  it('journal lists exactly the seven approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
+    assert.deepEqual(
+      journal.migrations.map(({ version, name }) => ({ version, name })),
+      MIGRATION_FILES.map(({ version, name }) => ({ version, name })),
+    )
+    assert.equal(journal.migrations.length, 7)
+    assert.deepEqual(Object.keys(journal), ['migrations'])
+    for (const entry of journal.migrations) assert.deepEqual(Object.keys(entry), ['version', 'name', 'file', 'sha256'])
+    // Digests are not frozen here: the shared preamble and precondition block legitimately change every file.
+    // Integrity is established by validateMigrationSet (journal digest = file digest, in order) below.
+    for (const entry of journal.migrations) assert.match(entry.sha256, /^[0-9a-f]{64}$/, entry.file)
+  })
+
+  it('journal, files and directory listing are mutually consistent (no problems reported)', () => {
+    assert.deepEqual(validateMigrationSet(journal, directory), [])
+    assert.deepEqual(
+      [...directory.keys()].sort(),
+      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', 'journal.json'],
+    )
+  })
+
+  it('every SHA-256 in the journal equals the digest of the exact file bytes', () => {
+    for (const m of migrations) assert.equal(sha256(m.bytes), m.entry.sha256, m.entry.file)
+  })
+
+  it('every file is UTF-8 without BOM, LF-only, printable ASCII, with exactly one final newline', () => {
+    for (const m of migrations) {
+      assert.equal(m.bytes.includes(0x0d), false, `${m.entry.file} contains CR`)
+      assert.notDeepEqual([...m.bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], `${m.entry.file} has a BOM`)
+      assert.equal(m.bytes[m.bytes.length - 1], 0x0a, `${m.entry.file} lacks a final newline`)
+      assert.notEqual(m.bytes[m.bytes.length - 2], 0x0a, `${m.entry.file} ends with a blank line`)
+      assert.ok(m.bytes.every((b) => b === 0x0a || (b >= 0x20 && b < 0x7f)), `${m.entry.file} contains non-printable or non-ASCII bytes`)
+    }
+    const journalBytes = directory.get('journal.json')!
+    assert.equal(journalBytes.includes(0x0d), false, 'journal.json contains CR')
+    assert.equal(journalBytes[journalBytes.length - 1], 0x0a, 'journal.json lacks a final newline')
+    assert.equal(journalBytes.toString('utf8'), `${JSON.stringify(journal, null, 2)}\n`, 'journal.json is not canonical two-space JSON')
+  })
+
+  describe('tamper detection (synthetic copies, the real files are untouched)', () => {
+    const intact = migrations[1]!
+    it('reports an altered byte', () => {
+      const altered = Buffer.from(intact.bytes)
+      altered[altered.indexOf(0x61)] = 0x62
+      assert.deepEqual(validateJournalEntry(intact.entry, altered), ['sha256 does not match the file bytes'])
+    })
+    it('reports CRLF line endings and a trailing blank line, and the changed digest', () => {
+      const crlf = Buffer.from(intact.text.replace(/\n/g, '\r\n'), 'utf8')
+      assert.deepEqual(validateJournalEntry(intact.entry, crlf), ['file contains a carriage return (CRLF or CR line endings)', 'file contains a non-ASCII or control byte', 'sha256 does not match the file bytes'])
+      const blank = Buffer.concat([intact.bytes, Buffer.from('\n')])
+      assert.deepEqual(validateJournalEntry(intact.entry, blank), ['file ends with a blank line', 'sha256 does not match the file bytes'])
+    })
+    it('reports a BOM, a missing final newline and non-UTF-8 bytes', () => {
+      const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), intact.bytes])
+      assert.ok(validateJournalEntry(intact.entry, bom).includes('file starts with a UTF-8 BOM'))
+      const chopped = intact.bytes.subarray(0, intact.bytes.length - 1)
+      assert.ok(validateJournalEntry(intact.entry, chopped).includes('file does not end with a newline'))
+      const invalid = Buffer.concat([intact.bytes.subarray(0, 10), Buffer.from([0xff, 0xfe]), intact.bytes.subarray(10)])
+      const problems = validateJournalEntry(intact.entry, invalid)
+      assert.ok(problems.includes('file is not valid UTF-8'))
+      assert.ok(problems.includes('file contains a non-ASCII or control byte'))
+    })
+    it('reports a missing file, a malformed checksum and a file embedding its own checksum', () => {
+      assert.deepEqual(validateJournalEntry(intact.entry, undefined), ['file is missing'])
+      assert.ok(validateJournalEntry({ ...intact.entry, sha256: 'ABC' }, intact.bytes).includes('sha256 is not 64 lower-case hex characters'))
+      const embedding = Buffer.from(`${intact.text}-- ${intact.entry.sha256}\n`, 'utf8')
+      const problems = validateJournalEntry(intact.entry, embedding)
+      assert.ok(problems.includes('file embeds its own checksum'))
+      assert.ok(problems.includes('sha256 does not match the file bytes'))
+    })
+    it('reports a missing journal entry, an unlisted file, a duplicate version and wrong ordering', () => {
+      const entries = journal.migrations
+      const withoutLast = { migrations: entries.slice(0, -1) }
+      assert.ok(validateMigrationSet(withoutLast, directory).includes('0007_registration_intents.sql: present in the directory but missing from the journal'))
+      const filesWithoutOne = new Map(directory)
+      filesWithoutOne.delete('0003_roles.sql')
+      assert.ok(validateMigrationSet(journal, filesWithoutOne).includes('0003_roles.sql: file is missing'))
+      const duplicated = { migrations: [...entries, { ...entries[2]!, name: 'roles_again', file: '0003_roles_again.sql' }] }
+      const dupProblems = validateMigrationSet(duplicated, directory)
+      assert.ok(dupProblems.includes('duplicate version in journal'))
+      assert.ok(dupProblems.includes('duplicate checksum in journal'))
+      const reordered = { migrations: [entries[1]!, entries[0]!, ...entries.slice(2)] }
+      assert.ok(validateMigrationSet(reordered, directory).some((p) => p.startsWith('entry 0 has version 0002')))
+      const renamed = { migrations: entries.map((e, i) => (i === 0 ? { ...e, file: 'bootstrap.sql' } : e)) }
+      assert.ok(validateMigrationSet(renamed, directory).includes('0001_schema_migrations.sql: present in the directory but missing from the journal'))
+      const stray = new Map(directory)
+      stray.set('notes.txt', Buffer.from('x'))
+      assert.ok(validateMigrationSet(journal, stray).includes('notes.txt: unexpected file in the migrations directory'))
+    })
+  })
+
+  describe('structure shared by every migration', () => {
+    const first = migrations[0]!
+
+    it('has the same preamble bytes in every file: in-file psql settings, pg_catalog search_path, bounded timeouts, psql literal variables, transaction guard', () => {
+      assert.equal(
+        first.preamble,
+        [
+          '-- ===== Preamble (byte-identical in every migration) =====================',
+          '-- psql settings repeated in the file: a forgotten -v ON_ERROR_STOP=1, or ON_ERROR_ROLLBACK from a',
+          '-- psqlrc read because -X was forgotten, must not turn a failed check into a skipped statement.',
+          "-- Both lines are psql meta-commands; any other client rejects them (and the :'variable' syntax",
+          '-- below) as a syntax error before executing anything, which is the intended fail-closed outcome.',
+          '\\set ON_ERROR_STOP on',
+          '\\set ON_ERROR_ROLLBACK off',
+          'SET LOCAL search_path = pg_catalog;',
+          "SET LOCAL lock_timeout = '15s';",
+          "SET LOCAL statement_timeout = '120s';",
+          "SET LOCAL upliftra.runtime_role = :'runtime_role';",
+          "SET LOCAL upliftra.checksum = :'checksum';",
+          '-- Transaction guard. SET LOCAL has no effect outside a transaction block, so the setting above is',
+          '-- absent (or reset to empty) exactly when psql runs without --single-transaction. With ON_ERROR_STOP',
+          '-- on, this raise ends the script before any DDL. It cannot distinguish --single-transaction from an',
+          '-- explicit BEGIN typed by the owner; both are transaction blocks and both are acceptable.',
+          'DO $txguard$',
+          'BEGIN',
+          "  IF coalesce(current_setting('upliftra.checksum', true), '') = '' THEN",
+          "    RAISE EXCEPTION 'migration refused: not inside a transaction block (SET LOCAL had no effect); run psql -X -v ON_ERROR_STOP=1 --single-transaction -v runtime_role=<role> -v checksum=<sha256> -f <file>';",
+          '  END IF;',
+          'END $txguard$;',
+          '',
+        ].join('\n'),
+      )
+      for (const m of migrations) assert.equal(m.preamble, first.preamble, m.entry.file)
+    })
+
+    it('fails closed when psql is invoked incorrectly: in-file ON_ERROR_STOP/ON_ERROR_ROLLBACK precede every statement and the transaction guard precedes every DDL, grant and insert', () => {
+      for (const m of migrations) {
+        const firstSql = m.lines.findIndex((l) => l.trim() !== '' && !l.startsWith('--') && !l.startsWith('\\'))
+        const stop = m.lines.indexOf('\\set ON_ERROR_STOP on')
+        const rollback = m.lines.indexOf('\\set ON_ERROR_ROLLBACK off')
+        assert.ok(stop >= 0 && rollback >= 0 && stop < firstSql && rollback < firstSql, `${m.entry.file}: psql settings precede the first SQL statement`)
+        assert.equal(m.lines.filter((l) => l.startsWith('\\')).length, 2, `${m.entry.file}: exactly two meta-command lines`)
+        const guardStart = m.lines.indexOf('DO $txguard$')
+        const guardEnd = m.lines.indexOf('END $txguard$;')
+        assert.ok(guardStart > stop && guardEnd > guardStart, `${m.entry.file}: transaction guard block present once`)
+        assert.equal(m.lines.filter((l) => l === 'DO $txguard$').length, 1, m.entry.file)
+        const firstAction = m.lines.findIndex((l) => /^(CREATE|GRANT|INSERT|DO \$precheck\$|DO \$history\$)/.test(l))
+        assert.ok(firstAction > guardEnd, `${m.entry.file}: nothing acts before the guard`)
+        // The guard depends on the variable psql substitutes into the preamble; both psql variables are referenced.
+        assert.ok(m.text.includes(":'checksum'") && m.text.includes(":'runtime_role'"), m.entry.file)
+        assert.ok(block(m.text, 'txguard', m.entry.file).includes("coalesce(current_setting('upliftra.checksum', true), '') = ''"), m.entry.file)
+      }
+    })
+
+    it('has a byte-identical precondition block in every file', () => {
+      for (const m of migrations) assert.equal(m.precheck, first.precheck, m.entry.file)
+    })
+
+    it('precondition block takes the transaction advisory lock without waiting and checks the exact approved identity', () => {
+      const p = first.precheck
+      assert.ok(p.includes(`IF NOT pg_try_advisory_xact_lock(${MIGRATION_LOCK_KEY}) THEN`))
+      assert.ok(!/pg_advisory_lock\(/.test(p), 'blocking advisory lock is not allowed')
+      const rows = MIGRATION_ENVIRONMENTS.map((e) => `('${e.database}', '${e.migratorRole}', '${e.runtimeRole}')`)
+      assert.ok(p.includes(`IF (v_database, v_migrator, v_runtime) NOT IN (\n       ${rows.join(',\n       ')}) THEN`), 'approved (database, migrator, runtime) rows')
+      assert.ok(p.includes("v_migrator     text := current_user::text;"))
+      assert.ok(p.includes("v_database     text := current_database()::text;"))
+      assert.ok(p.includes('IF session_user::text <> v_migrator THEN'), 'session_user must equal current_user')
+      assert.ok(p.includes("RAISE EXCEPTION 'migration % refused: runtime role % does not exist'"))
+    })
+
+    it('precondition block requires LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS for both roles', () => {
+      const p = first.precheck
+      const flags = 'rolcanlogin AND NOT rolsuper AND NOT rolcreatedb\n                   AND NOT rolcreaterole AND NOT rolreplication AND NOT rolbypassrls'
+      assert.equal(p.split(flags).length - 1, 2, 'role flag predicate for migrator and runtime')
+    })
+
+    it('precondition block refuses any membership held BY the approved roles, directly or transitively, and bounds membership IN them to SUPERUSER or CREATEROLE administrators', () => {
+      const p = first.precheck
+      // Direct: the approved roles hold no membership at all (an empty member set has no indirect path either).
+      assert.ok(p.includes('IF EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member IN (v_migrator_oid, v_runtime_oid)) THEN'))
+      // Transitive, server-resolved: pg_has_role(..., 'MEMBER') follows every chain regardless of INHERIT/SET.
+      assert.ok(p.includes("AND (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolreplication OR r.rolbypassrls OR r.rolname LIKE 'pg\\_%')"))
+      assert.ok(p.includes("AND (pg_has_role(v_migrator_oid, r.oid, 'MEMBER') OR pg_has_role(v_runtime_oid, r.oid, 'MEMBER'))"))
+      assert.ok(p.includes("IF pg_has_role(v_migrator_oid, v_runtime_oid, 'MEMBER') OR pg_has_role(v_runtime_oid, v_migrator_oid, 'MEMBER') THEN"))
+      assert.ok(!/pg_has_role\([^)]*'(USAGE|SET)'\)/.test(p), "only the 'MEMBER' mode, which ignores INHERIT and SET, is used")
+      // Direction: members OF the approved roles (m.roleid) are checked for administrator attributes, not forbidden.
+      assert.ok(p.includes('FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member'))
+      assert.ok(p.includes('WHERE m.roleid IN (v_migrator_oid, v_runtime_oid) AND NOT (r.rolsuper OR r.rolcreaterole)'))
+      assert.ok(p.includes('a role that is neither SUPERUSER nor CREATEROLE is a member of % or %'))
+      // The superseded, direct-only predicate is gone.
+      assert.ok(!p.includes('AND (r.rolsuper OR r.oid IN (v_migrator_oid, v_runtime_oid))'))
+      const code = stripComments(p).replace(/'(?:[^'\n]|'')*'/g, "''")
+      assert.ok(
+        !/\bSET\s+ROLE\b/i.test(code) && !/\bGRANT\b/i.test(code) && !/\bREVOKE\b/i.test(code) && !/\b(CREATE|ALTER|DROP)\s+ROLE\b/i.test(code),
+        'the precheck inspects memberships and never changes them (comments and messages excluded)',
+      )
+    })
+
+    it('precondition block requires schema upliftra to exist, be owned by the migrator exactly, and grant nothing beyond the two roles', () => {
+      const p = first.precheck
+      assert.ok(p.includes("SELECT oid, nspowner INTO v_schema_oid, v_schema_owner FROM pg_namespace WHERE nspname = 'upliftra';"))
+      assert.ok(p.includes("RAISE EXCEPTION 'migration % refused: schema upliftra does not exist'"))
+      assert.ok(p.includes('IF v_schema_owner <> v_migrator_oid THEN'), 'ownership is exact, never weakened')
+      assert.ok(p.includes("IF NOT has_schema_privilege(v_migrator_oid, v_schema_oid, 'CREATE') OR NOT has_schema_privilege(v_migrator_oid, v_schema_oid, 'USAGE') THEN"))
+      assert.ok(p.includes("IF NOT has_schema_privilege(v_runtime_oid, v_schema_oid, 'USAGE') THEN"))
+      assert.ok(p.includes("IF has_schema_privilege(v_runtime_oid, v_schema_oid, 'CREATE') THEN"))
+      assert.ok(p.includes('CROSS JOIN LATERAL aclexplode(n.nspacl) a'))
+      assert.ok(p.includes('AND a.grantee NOT IN (v_migrator_oid, v_runtime_oid)'))
+    })
+
+    it('precondition block fails when any default ACL exists for the migrator (any schema) or for schema upliftra (any role)', () => {
+      assert.ok(first.precheck.includes('SELECT 1 FROM pg_default_acl d WHERE d.defaclrole = v_migrator_oid OR d.defaclnamespace = v_schema_oid'))
+      assert.ok(!/ALTER DEFAULT PRIVILEGES/i.test(first.text), 'default privileges are never changed by a migration')
+    })
+
+    it('precondition block validates the checksum variable format and the effective search_path', () => {
+      assert.ok(first.precheck.includes("IF v_checksum !~ '^[0-9a-f]{64}$' THEN"))
+      assert.ok(first.precheck.includes("IF current_setting('search_path') <> 'pg_catalog' THEN"))
+    })
+
+    it('sets its own version and name with SET LOCAL and uses only SET LOCAL (never session-wide SET)', () => {
+      for (const m of migrations) {
+        assert.ok(m.lines.includes(`SET LOCAL upliftra.migration_version = '${m.entry.version}';`), m.entry.file)
+        assert.ok(m.lines.includes(`SET LOCAL upliftra.migration_name = '${m.entry.name}';`), m.entry.file)
+        for (const statement of statementsOutsideBlocks(m.text)) {
+          if (/^SET\b/i.test(statement)) assert.match(statement, /^SET LOCAL /, `${m.entry.file}: ${statement}`)
+        }
+      }
+    })
+
+    it('contains no transaction control (BEGIN/COMMIT/ROLLBACK/SAVEPOINT/END/RELEASE) outside PL/pgSQL block syntax', () => {
+      for (const m of migrations) {
+        assert.deepEqual(findTransactionControl(m.text), [], m.entry.file)
+        assert.ok(m.precheck.includes('\nBEGIN\n') && m.precheck.includes('\nEND $precheck$;'), 'PL/pgSQL BEGIN/END is present and tolerated by the lint')
+      }
+    })
+
+    it('transaction-control lint itself distinguishes top-level statements from PL/pgSQL blocks', () => {
+      assert.deepEqual(findTransactionControl('DO $x$\nBEGIN\n  RAISE NOTICE \'ok\';\nEND $x$;\nCREATE TABLE upliftra.t (id int);\n'), [])
+      assert.deepEqual(findTransactionControl('BEGIN;\nCREATE TABLE upliftra.t (id int);\nCOMMIT;\n'), ['BEGIN', 'COMMIT', 'COMMIT appears in the file'])
+      assert.deepEqual(findTransactionControl('SAVEPOINT a;\nROLLBACK TO a;\n'), ['SAVEPOINT a', 'ROLLBACK TO a', 'ROLLBACK appears in the file'])
+      assert.deepEqual(findTransactionControl('START TRANSACTION;\nEND;\n'), ['START TRANSACTION', 'END'])
+      assert.deepEqual(findTransactionControl('DO $x$\nBEGIN\n  COMMIT;\nEND $x$;\n'), ['COMMIT appears in the file'])
+      assert.deepEqual(findTransactionControl('-- BEGIN; in a comment is fine\nSELECT 1;\n'), [])
+    })
+
+    it('contains no forbidden operations, extensions, non-transactional DDL, role changes, hosts, credentials or project references', () => {
+      for (const m of migrations) assert.deepEqual(findForbiddenSql(m.text), [], m.entry.file)
+      assert.deepEqual(findForbiddenSql('CREATE EXTENSION IF NOT EXISTS pgcrypto;'), ['CREATE EXTENSION'])
+      assert.deepEqual(findForbiddenSql('CREATE INDEX CONCURRENTLY i ON t (c);'), ['CONCURRENTLY'])
+      assert.deepEqual(findForbiddenSql('GRANT SELECT ON upliftra.accounts TO PUBLIC;'), ['GRANT TO PUBLIC'])
+      assert.deepEqual(findForbiddenSql('DROP TABLE upliftra.accounts;'), ['DROP'])
+      assert.deepEqual(findForbiddenSql("SELECT uuidv7();"), ['uuidv7()'])
+      assert.deepEqual(findForbiddenSql('\\connect postgres'), ['psql meta-command'])
+      assert.deepEqual(findForbiddenSql('\\set ON_ERROR_STOP on\n\\set ON_ERROR_ROLLBACK off\nSELECT 1;'), [])
+      assert.deepEqual(findForbiddenSql('\\set ON_ERROR_STOP off'), ['psql meta-command'])
+      assert.deepEqual(findForbiddenSql('\\set ON_ERROR_ROLLBACK on'), ['psql meta-command'])
+      assert.deepEqual(findForbiddenSql('  \\set ON_ERROR_STOP on'), ['psql meta-command'])
+      assert.deepEqual(findForbiddenSql('\\i other.sql'), ['psql meta-command'])
+      assert.deepEqual(findForbiddenSql('\\! rm -rf /'), ['psql meta-command'])
+      assert.deepEqual(findForbiddenSql('-- DROP TABLE in a comment is documentation'), [])
+    })
+
+    it('grants only to the psql identifier variable :"runtime_role", never to a literal role, PUBLIC or with grant option', () => {
+      for (const m of migrations) {
+        for (const g of m.grants) assert.equal(g.grantee, ':"runtime_role"', `${m.entry.file}: ${g.table}`)
+        assert.ok(!/\bGRANT\b(?![^\n]*TO :"runtime_role";)/.test(stripComments(m.text).replace(DOLLAR_BLOCK, '')), `${m.entry.file}: every GRANT targets :"runtime_role"`)
+      }
+    })
+
+    it('records history exactly once, after the grants and post-conditions, with the external checksum variable, and never embeds its own hash', () => {
+      for (const m of migrations) {
+        const insert = `INSERT INTO upliftra.schema_migrations (version, name, checksum) VALUES ('${m.entry.version}', '${m.entry.name}', :'checksum');`
+        const occurrences = m.lines.filter((l) => l.startsWith('INSERT INTO upliftra.schema_migrations'))
+        assert.deepEqual(occurrences, [insert], m.entry.file)
+        const insertAt = m.lines.indexOf(insert)
+        const postcheckEnd = m.lines.indexOf('END $postcheck$;')
+        const lastGrant = m.lines.reduce((last, l, i) => (l.startsWith('GRANT ') ? i : last), -1)
+        const lastDdl = m.lines.reduce((last, l, i) => (l.startsWith('CREATE ') ? i : last), -1)
+        assert.ok(postcheckEnd < insertAt, `${m.entry.file}: history is recorded after the post-conditions`)
+        assert.ok(lastGrant < postcheckEnd, `${m.entry.file}: grants precede the post-conditions`)
+        assert.ok(lastDdl < Math.max(lastGrant, 0) || lastGrant === -1, `${m.entry.file}: DDL precedes grants`)
+        assert.ok(lastDdl < postcheckEnd, `${m.entry.file}: DDL precedes the post-conditions`)
+        assert.equal(m.text.includes(m.entry.sha256), false, `${m.entry.file} embeds its own checksum`)
+        const afterInsert = m.lines.slice(insertAt + 1).filter((l) => l.trim() !== '')
+        assert.ok(afterInsert.every((l) => l.startsWith('--')), `${m.entry.file}: only the DOWN comment follows the history insert`)
+      }
+    })
+
+    it('0001 bootstraps the history table only into an empty schema; later files require the complete prior history with journal checksums and no extra rows', () => {
+      const bootstrap = byVersion.get('0001')!
+      assert.ok(bootstrap.history.includes("IF to_regclass('upliftra.schema_migrations') IS NOT NULL THEN"))
+      assert.ok(bootstrap.history.includes("WHERE relnamespace = 'upliftra'::regnamespace AND relkind IN ('r', 'p', 'v', 'm', 'S', 'f')"))
+      for (const m of migrations.slice(1)) {
+        const prior = journal.migrations.filter((e) => e.version < m.entry.version)
+        const rows = prior.map((e) => `      ('${e.version}', '${e.name}', '${e.sha256}')`).join(',\n')
+        assert.ok(m.history.includes(`    FROM (VALUES\n${rows}\n    ) AS expected(version, name, checksum)`), `${m.entry.file}: expected history rows`)
+        assert.ok(m.history.includes('WHERE m.version = expected.version AND m.name = expected.name AND m.checksum = expected.checksum'), m.entry.file)
+        const list = prior.map((e) => `'${e.version}'`).join(', ')
+        assert.ok(m.history.includes(`WHERE m.version NOT IN (${list});`), `${m.entry.file}: no unexpected history rows`)
+        assert.ok(m.history.includes('IF v_missing <> 0 OR v_extra <> 0 THEN'), m.entry.file)
+        assert.ok(m.history.includes("IF to_regclass('upliftra.schema_migrations') IS NULL THEN"), m.entry.file)
+        for (const table of m.tables) assert.ok(m.history.includes(`to_regclass('upliftra.${table.name}') IS NOT NULL`), `${m.entry.file}: refuses if ${table.name} exists`)
+      }
+    })
+
+    it('post-condition block verifies ownership, ACL grantees (table and column), forbidden privileges and the created relation count', () => {
+      for (const m of migrations) {
+        const p = m.postcheck
+        const names = m.tables.map((t) => `'${t.name}'`).join(', ')
+        assert.ok(p.includes(`AND c.relname IN (${names}) LOOP`), m.entry.file)
+        assert.ok(p.includes('IF (SELECT relowner FROM pg_class WHERE oid = r.oid) <> v_owner_oid THEN'), m.entry.file)
+        assert.ok(p.includes('CROSS JOIN LATERAL aclexplode(c.relacl) a'), m.entry.file)
+        assert.ok(p.includes('CROSS JOIN LATERAL aclexplode(att.attacl) a'), m.entry.file)
+        assert.ok(p.includes('a.grantee NOT IN (v_owner_oid, v_runtime_oid)'), m.entry.file)
+        for (const priv of FORBIDDEN_RUNTIME_TABLE_PRIVILEGES) assert.ok(p.includes(`has_table_privilege(v_runtime, r.oid, '${priv}')`), `${m.entry.file}: ${priv}`)
+        assert.ok(p.includes(`AND c.relname IN (${names})) <> ${m.tables.length} THEN`), m.entry.file)
+      }
+    })
+  })
+
+  describe('privilege matrix', () => {
+    function parsedMatrix(): Record<string, { select: boolean; insert: 'all' | string[] | false; update: string[] | false; delete: boolean }> {
+      const matrix: Record<string, { select: boolean; insert: 'all' | string[] | false; update: string[] | false; delete: boolean }> = {}
+      for (const table of ACCOUNT_TABLE_NAMES) matrix[table] = { select: false, insert: false, update: false, delete: false }
+      for (const m of migrations) {
+        for (const g of m.grants) {
+          const row = matrix[g.table]
+          assert.ok(row, `${m.entry.file}: grant on unknown table ${g.table}`)
+          for (const p of g.privileges) {
+            switch (p.name) {
+              case 'SELECT':
+                assert.equal(p.columns, undefined)
+                row.select = true
+                break
+              case 'INSERT':
+                row.insert = p.columns ?? 'all'
+                break
+              case 'UPDATE':
+                assert.ok(p.columns, `${g.table}: UPDATE must be column-level`)
+                row.update = p.columns
+                break
+              case 'DELETE':
+                assert.equal(p.columns, undefined)
+                row.delete = true
+                break
+              default:
+                assert.fail(`${m.entry.file}: unexpected privilege ${p.name} on ${g.table}`)
+            }
+          }
+        }
+      }
+      return matrix
+    }
+
+    it('GRANT statements equal RUNTIME_TABLE_GRANTS exactly, per table and per column', () => {
+      const expected = Object.fromEntries(
+        Object.entries(RUNTIME_TABLE_GRANTS).map(([table, g]) => [
+          table,
+          { select: g.select, insert: Array.isArray(g.insert) ? [...g.insert] : g.insert, update: g.update ? [...g.update] : false, delete: g.delete },
+        ]),
+      )
+      assert.deepEqual(parsedMatrix(), expected)
+    })
+
+    it('grants nothing on schema_migrations, nothing on sequences or the schema, and no TRUNCATE/TRIGGER/REFERENCES', () => {
+      assert.deepEqual(byVersion.get('0001')!.grants, [])
+      for (const m of migrations) {
+        assert.ok(!m.grants.some((g) => g.table === 'schema_migrations'), m.entry.file)
+        assert.ok(!/\b(USAGE|TRUNCATE|TRIGGER|REFERENCES|MAINTAIN)\b/.test(m.grants.map((g) => g.privileges.map((p) => p.name).join(' ')).join(' ')), m.entry.file)
+      }
+    })
+
+    it('each granted table has a matching grant in the same file that creates it', () => {
+      for (const m of migrations) {
+        const created = new Set(m.tables.map((t) => t.name))
+        for (const g of m.grants) assert.ok(created.has(g.table), `${m.entry.file}: grants on ${g.table} must live in the file that creates it`)
+      }
+    })
+
+    it('post-condition block asserts the positive and negative privilege matrix for every created table and column', () => {
+      for (const m of migrations) {
+        for (const table of m.tables) {
+          const grant = RUNTIME_TABLE_GRANTS[table.name as AccountTableName]
+          const p = m.postcheck
+          const tablePriv = (priv: string, granted: boolean) =>
+            granted
+              ? `IF NOT has_table_privilege(v_runtime, 'upliftra.${table.name}', '${priv}') THEN RAISE EXCEPTION 'postcheck: runtime ${priv} on ${table.name} is missing'; END IF;`
+              : `IF has_table_privilege(v_runtime, 'upliftra.${table.name}', '${priv}') THEN RAISE EXCEPTION 'postcheck: runtime ${priv} on ${table.name} must not be granted'; END IF;`
+          assert.ok(p.includes(tablePriv('SELECT', grant.select)), `${table.name} SELECT`)
+          assert.ok(p.includes(tablePriv('INSERT', grant.insert === 'all')), `${table.name} INSERT`)
+          assert.ok(p.includes(tablePriv('UPDATE', false)), `${table.name} UPDATE (table-level never granted)`)
+          assert.ok(p.includes(tablePriv('DELETE', grant.delete)), `${table.name} DELETE`)
+          const columnPriv = (column: string, priv: string, granted: boolean) =>
+            granted
+              ? `IF NOT has_column_privilege(v_runtime, 'upliftra.${table.name}', '${column}', '${priv}') THEN RAISE EXCEPTION 'postcheck: runtime ${priv} on ${table.name}.${column} is missing'; END IF;`
+              : `IF has_column_privilege(v_runtime, 'upliftra.${table.name}', '${column}', '${priv}') THEN RAISE EXCEPTION 'postcheck: runtime ${priv} on ${table.name}.${column} must not be granted'; END IF;`
+          for (const column of table.columns) {
+            assert.ok(p.includes(columnPriv(column.name, 'UPDATE', grant.update !== false && grant.update.includes(column.name))), `${table.name}.${column.name} UPDATE`)
+            if (grant.insert !== 'all') {
+              assert.ok(p.includes(columnPriv(column.name, 'INSERT', grant.insert !== false && grant.insert.includes(column.name))), `${table.name}.${column.name} INSERT`)
+            }
+            if (!grant.select) assert.ok(p.includes(columnPriv(column.name, 'SELECT', false)), `${table.name}.${column.name} SELECT`)
+          }
+        }
+      }
+      const events = byVersion.get('0006')!.postcheck
+      assert.ok(events.includes("IF to_regclass('upliftra.account_events_id_seq') IS NULL THEN"))
+      assert.ok(events.includes("has_sequence_privilege(v_runtime, 'upliftra.account_events_id_seq', 'USAGE') OR has_sequence_privilege(v_runtime, 'upliftra.account_events_id_seq', 'SELECT') OR has_sequence_privilege(v_runtime, 'upliftra.account_events_id_seq', 'UPDATE')"))
+    })
+  })
+
+  describe('SQL versus Drizzle mirror (textual comparison; catalog equivalence is proven only by the owner-run verification)', () => {
+    const sqlTables = new Map(migrations.flatMap((m) => m.tables).map((t) => [t.name, t]))
+    const sqlIndexes = migrations.flatMap((m) => m.indexes)
+
+    it('creates exactly the nine approved tables, each in exactly one file, in dependency order', () => {
+      assert.deepEqual([...sqlTables.keys()].sort(), [...ACCOUNT_TABLE_NAMES].sort())
+      assert.deepEqual(
+        migrations.map((m) => m.tables.map((t) => t.name)),
+        [['schema_migrations'], ['accounts', 'account_passwords'], ['account_roles', 'admin_roles'], ['sessions'], ['account_tokens'], ['account_events'], ['registration_intents']],
+      )
+      const seen = new Set<string>()
+      for (const m of migrations) {
+        for (const t of m.tables) {
+          for (const fk of t.foreignKeys) assert.ok(seen.has(fk.references) || t.name === fk.references, `${t.name} references ${fk.references} before it exists`)
+          seen.add(t.name)
+        }
+      }
+    })
+
+    for (const tableName of ACCOUNT_TABLE_NAMES) {
+      it(`${tableName}: columns, types, nullability, defaults and identity match`, () => {
+        const sqlTable = sqlTables.get(tableName)!
+        const config = getTableConfig(MIRROR[tableName])
+        assert.deepEqual(
+          sqlTable.columns.map((c) => c.name),
+          config.columns.map((c) => c.name),
+        )
+        for (const [i, sqlColumn] of sqlTable.columns.entries()) {
+          const column = config.columns[i]!
+          assert.equal(column.getSQLType(), normaliseSqlType(sqlColumn.type), `${tableName}.${sqlColumn.name} type`)
+          assert.equal(column.notNull, sqlColumn.notNull, `${tableName}.${sqlColumn.name} NOT NULL`)
+          assert.equal(column.hasDefault, sqlColumn.default !== undefined || sqlColumn.identity !== undefined, `${tableName}.${sqlColumn.name} default presence`)
+          if (sqlColumn.default !== undefined) assert.equal(renderDefault(column.default), sqlColumn.default, `${tableName}.${sqlColumn.name} default`)
+          assert.equal(column.generatedIdentity?.type, sqlColumn.identity, `${tableName}.${sqlColumn.name} identity`)
+        }
+      })
+
+      it(`${tableName}: primary key, unique constraints, foreign keys and named CHECKs match`, () => {
+        const sqlTable = sqlTables.get(tableName)!
+        const config = getTableConfig(MIRROR[tableName])
+        assert.deepEqual(
+          config.primaryKeys.map((pk) => ({ name: pk.getName(), columns: pk.columns.map((c) => c.name) })),
+          [sqlTable.primaryKey],
+        )
+        assert.deepEqual(
+          config.uniqueConstraints.map((u) => ({ name: u.getName(), columns: u.columns.map((c) => c.name) })),
+          sqlTable.uniques,
+        )
+        assert.deepEqual(
+          config.foreignKeys.map((fk) => {
+            const ref = fk.reference()
+            return {
+              name: fk.getName(),
+              columns: ref.columns.map((c) => c.name),
+              references: getTableConfig(ref.foreignTable).name,
+              foreignColumns: ref.foreignColumns.map((c) => c.name),
+              onDelete: fk.onDelete === 'set null' ? 'SET NULL' : fk.onDelete?.toUpperCase(),
+            }
+          }),
+          sqlTable.foreignKeys,
+        )
+        assert.deepEqual(
+          config.checks.map((c) => ({ name: c.name, expression: dialect.sqlToQuery(c.value).sql })),
+          sqlTable.checks,
+        )
+      })
+    }
+
+    it('indexes (names, uniqueness, columns, ordering, partial predicates) match, and each lives in the file creating its table', () => {
+      const mirrorIndexes = ACCOUNT_TABLE_NAMES.flatMap((tableName) =>
+        getTableConfig(MIRROR[tableName]).indexes.map((index) => ({
+          name: index.config.name,
+          table: tableName,
+          unique: index.config.unique,
+          columns: index.config.columns.map((c) => {
+            const indexed = c as { name?: string; indexConfig?: { order?: string } }
+            return `${indexed.name}${indexed.indexConfig?.order === 'desc' ? ' DESC' : ''}`
+          }),
+          ...(index.config.where ? { where: dialect.sqlToQuery(index.config.where).sql } : {}),
+        })),
+      )
+      assert.deepEqual(sqlIndexes, mirrorIndexes)
+      for (const m of migrations) {
+        const created = new Set(m.tables.map((t) => t.name))
+        for (const index of m.indexes) assert.ok(created.has(index.table), `${m.entry.file}: index ${index.name} on a table created elsewhere`)
+      }
+    })
+
+    it('every constraint and unique index name appears in KNOWN_CONSTRAINTS with the right table and kind, and vice versa', () => {
+      const fromSql: Record<string, { table: string; kind: string }> = {}
+      for (const t of sqlTables.values()) {
+        if (t.primaryKey) fromSql[t.primaryKey.name] = { table: t.name, kind: 'primary_key' }
+        for (const u of t.uniques) fromSql[u.name] = { table: t.name, kind: 'unique' }
+        for (const fk of t.foreignKeys) fromSql[fk.name] = { table: t.name, kind: 'foreign_key' }
+        for (const c of t.checks) fromSql[c.name] = { table: t.name, kind: 'check' }
+      }
+      for (const index of sqlIndexes) if (index.unique) fromSql[index.name] = { table: index.table, kind: 'unique' }
+      assert.deepEqual(fromSql, KNOWN_CONSTRAINTS)
+    })
+
+    it('canonical email columns carry COLLATE "C" in SQL (not representable in the Drizzle mirror, documented)', () => {
+      for (const [table, column] of [['accounts', 'email'], ['account_tokens', 'email'], ['registration_intents', 'email']] as const) {
+        const c = sqlTables.get(table)!.columns.find((x) => x.name === column)!
+        assert.equal(c.collation, 'C', `${table}.${column}`)
+        assert.equal(c.type, 'text')
+      }
+      const collated = migrations.flatMap((m) => m.tables.flatMap((t) => t.columns.filter((c) => c.collation).map((c) => `${t.name}.${c.name}`)))
+      assert.deepEqual(collated, ['accounts.email', 'account_tokens.email', 'registration_intents.email'])
+      // Identical canonical-form CHECKs on every address column.
+      const emailChecks = (table: string) =>
+        ['lowercase', 'ascii', 'length', 'shape'].map((rule) => sqlTables.get(table)!.checks.find((c) => c.name === `${table}_email_${rule}_check`)!.expression)
+      assert.deepEqual(emailChecks('account_tokens'), emailChecks('accounts'))
+      assert.deepEqual(emailChecks('registration_intents'), emailChecks('accounts'))
+    })
+
+    it('is email-first: accounts require a verified address, registration proof is pre-account and unlinked, tokens are reset-only', () => {
+      const accounts = sqlTables.get('accounts')!
+      const verified = accounts.columns.find((c) => c.name === 'email_verified_at')!
+      assert.equal(verified.notNull, true)
+      assert.equal(verified.default, undefined, 'the completion INSERT must set it explicitly')
+      assert.equal(accounts.checks.find((c) => c.name === 'accounts_email_verified_at_check')!.expression, 'email_verified_at <= created_at')
+      const accountsPostcheck = byVersion.get('0002')!.postcheck
+      assert.ok(accountsPostcheck.includes("'email_verified_at', 'UPDATE') THEN RAISE EXCEPTION 'postcheck: runtime UPDATE on accounts.email_verified_at must not be granted'"))
+      const intents = sqlTables.get('registration_intents')!
+      assert.deepEqual(intents.foreignKeys, [])
+      assert.deepEqual(intents.uniques.map((u) => u.name), ['registration_intents_email_key', 'registration_intents_token_hash_key'])
+      assert.deepEqual(intents.columns.map((c) => c.name), ['id', 'email', 'token_hash', 'created_at', 'issued_at', 'expires_at', 'issue_count'])
+      assert.equal(intents.columns.find((c) => c.name === 'issue_count')!.type, 'smallint')
+      assert.equal(sqlIndexes.some((i) => i.table === 'registration_intents'), false, 'the two unique constraints are the only indexes')
+      const tokens = sqlTables.get('account_tokens')!
+      assert.equal(tokens.checks.find((c) => c.name === 'account_tokens_purpose_check')!.expression, "purpose IN ('password_reset')")
+      const text = migrations.map((m) => stripComments(m.text)).join('\n')
+      assert.ok(!/email_verification/.test(text), 'no email-verification purpose or event survives in executable SQL')
+      assert.ok(!/email_verified'/.test(text))
+    })
+
+    it('the partial unique token index allows at most one unconsumed, non-superseded token per account and purpose', () => {
+      const index = sqlIndexes.find((i) => i.name === 'account_tokens_one_live_per_purpose')!
+      assert.deepEqual(index, {
+        name: 'account_tokens_one_live_per_purpose',
+        table: 'account_tokens',
+        unique: true,
+        columns: ['account_id', 'purpose'],
+        where: 'consumed_at IS NULL AND superseded_at IS NULL',
+      })
+    })
+
+    it('every foreign key column leads an index or the primary key, no index is duplicated, and deferred indexes are absent', () => {
+      const leading = new Set<string>()
+      for (const t of sqlTables.values()) if (t.primaryKey) leading.add(`${t.name}.${t.primaryKey.columns[0]}`)
+      for (const i of sqlIndexes) leading.add(`${i.table}.${i.columns[0]!.replace(' DESC', '')}`)
+      for (const t of sqlTables.values()) for (const fk of t.foreignKeys) assert.ok(leading.has(`${t.name}.${fk.columns[0]}`), `${t.name}.${fk.columns[0]} needs an index for FK maintenance`)
+      const signatures = sqlIndexes.map((i) => `${i.table}(${i.columns.join(',')})${i.where ?? ''}`)
+      for (const t of sqlTables.values()) {
+        if (t.primaryKey) signatures.push(`${t.name}(${t.primaryKey.columns.join(',')})`)
+        for (const u of t.uniques) signatures.push(`${t.name}(${u.columns.join(',')})`)
+      }
+      assert.equal(new Set(signatures).size, signatures.length, 'duplicate index definitions')
+      for (const deferred of DEFERRED_INDEXES) {
+        const present = sqlIndexes.some((i) => i.table === deferred.table && i.columns.join(',') === deferred.columns.join(','))
+        assert.equal(present, false, `${deferred.table}(${deferred.columns.join(',')}) is documented as deferred`)
+      }
+    })
+
+    it('uses only PostgreSQL 17 built-ins: gen_random_uuid(), now(), current_user, identity columns, no extensions', () => {
+      const text = migrations.map((m) => stripComments(m.text)).join('\n')
+      const defaults = new Set(migrations.flatMap((m) => m.tables.flatMap((t) => t.columns.map((c) => c.default).filter((d): d is string => d !== undefined))))
+      assert.deepEqual([...defaults].sort(), ["'active'", "'pending'", '1', 'current_user', 'false', 'gen_random_uuid()', 'now()'])
+      assert.ok(!/\bEXTENSION\b/i.test(text))
+      assert.ok(!/\bserial\b/i.test(text), 'identity columns instead of serial')
+    })
+
+    it('account_tokens: a consumed token must have been consumed before it expired (CHECK in 0005, mirrored in Drizzle, registered in KNOWN_CONSTRAINTS)', () => {
+      const tokens = migrations.find((m) => m.entry.name === 'account_tokens')!
+      assert.ok(tokens.text.includes('CONSTRAINT account_tokens_consumed_before_expiry_check CHECK (consumed_at IS NULL OR consumed_at <= expires_at),'))
+      assert.ok(tokens.text.includes('CONSTRAINT account_tokens_consumed_at_check CHECK (consumed_at IS NULL OR consumed_at >= created_at),'))
+      assert.ok(!/superseded_at\s*<=\s*expires_at/.test(tokens.text), 'issuance supersedes expired tokens too, so superseded_at is deliberately unbounded')
+      assert.deepEqual(KNOWN_CONSTRAINTS.account_tokens_consumed_before_expiry_check, { table: 'account_tokens', kind: 'check' })
+    })
+
+    it('0006 states the identity-sequence behaviour as expected and pending owner verification, never as confirmed', () => {
+      const events = migrations.find((m) => m.entry.name === 'account_events')!
+      assert.ok(events.text.includes('This is NOT yet verified'))
+      assert.ok(events.text.includes('owner-executed runtime INSERT test belongs to Phase 7B3-C under its own approval'))
+      assert.ok(!/confirmed by the owner-run/i.test(events.text))
+      for (const m of migrations) assert.ok(!/\bON SEQUENCE\b/.test(stripComments(m.text)), `${m.entry.file}: no sequence grant`)
+    })
+  })
+
+  describe('repository wiring', () => {
+    it('root .gitattributes forces LF for backend/db/migrations/** and touches nothing else', () => {
+      const lines = readFileSync(GITATTRIBUTES_PATH, 'utf8').split('\n').map((l) => l.trim()).filter((l) => l !== '' && !l.startsWith('#'))
+      assert.deepEqual(lines, ['backend/db/migrations/** text eol=lf'])
+    })
+
+    it('offline test discovery is a single directory level, so the integration tests can never run under npm test', () => {
+      const pkg = JSON.parse(readFileSync(PACKAGE_JSON_PATH, 'utf8')) as { scripts: Record<string, string> }
+      assert.equal(pkg.scripts['test'], 'node --import ./tests/support/offline-network-guard.mjs --import tsx --test "tests/*.test.ts"')
+      assert.ok(!pkg.scripts['test']!.includes('**'))
+      assert.equal(pkg.scripts['test:db:schema'], `node --import tsx --test ${SCHEMA_INTEGRATION_TEST}`)
+      assert.equal(pkg.scripts['test:db'], 'node --import tsx --test tests/integration/local-db.integration.test.ts')
+      const offlinePattern = /^tests\/[^/]+\.test\.ts$/
+      assert.equal(offlinePattern.test(SCHEMA_INTEGRATION_TEST), false)
+      assert.equal(offlinePattern.test('tests/integration/local-db.integration.test.ts'), false)
+      assert.equal(offlinePattern.test('tests/db-migrations.test.ts'), true)
+      for (const name of readdirSync(fileURLToPath(new URL('./tests/', BACKEND_DIR)))) {
+        if (!name.endsWith('.test.ts')) continue
+        const text = readFileSync(fileURLToPath(new URL(`./tests/${name}`, BACKEND_DIR)), 'utf8')
+        assert.ok(!/from\s+['"][^'"]*integration\//.test(text), `${name} must not import the integration tests`)
+      }
+    })
+
+    it('the owner-run schema verification script is opt-in, identity-guarded, read-only and runtime-role only', () => {
+      const text = readFileSync(fileURLToPath(new URL(`./${SCHEMA_INTEGRATION_TEST}`, BACKEND_DIR)), 'utf8')
+      assert.ok(text.includes("UPLIFTRA_DB_INTEGRATION'] !== '1'"), 'explicit opt-in flag')
+      assert.ok(text.includes('UPLIFTRA_SCHEMA_VERIFY'), 'second explicit opt-in flag for schema verification')
+      assert.ok(text.includes('findAmbientDatabaseVariables(process.env)'), 'ambient variables rejected')
+      assert.ok(text.includes('assertTestDatabaseConfig('), 'configuration guard')
+      assert.ok(text.includes('runGuarded('), 'server identity verified before any other statement')
+      assert.ok(!/\b(INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|GRANT|REVOKE|TRUNCATE)\s+(INTO|TABLE|ON|FROM|SCHEMA|ROLE)\b/.test(stripComments(text).replace(/'[^']*'/g, '')), 'no writes or DDL')
+      assert.ok(!text.includes('upliftra_test_migrator_password') && !text.includes('PGPASSWORD'), 'never authenticates as the migrator')
+    })
+  })
+})

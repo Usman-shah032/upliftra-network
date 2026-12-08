@@ -10,7 +10,8 @@
     "start": "node --env-file-if-exists=.env dist/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.tests.json",
     "test": "node --import ./tests/support/offline-network-guard.mjs --import tsx --test \"tests/*.test.ts\"",
-    "test:db": "node --import tsx --test tests/integration/local-db.integration.test.ts"
+    "test:db": "node --import tsx --test tests/integration/local-db.integration.test.ts",
+    "test:db:schema": "node --import tsx --test tests/integration/local-db.schema.integration.test.ts"
   },
   "keywords": [],
   "author": "Upliftra Network",

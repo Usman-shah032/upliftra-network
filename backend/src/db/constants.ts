@@ -1,0 +1,316 @@
+/**
+ * Shared vocabularies, limits and privilege declarations for the account
+ * schema (Phase 7B3-B).
+ *
+ * The SQL migrations under `backend/db/migrations/` are the authoritative
+ * database definitions; the Drizzle modules under `src/db/schema/` are their
+ * typed mirror, and the offline tests check that the three stay consistent.
+ * Nothing in this module runs SQL or opens a connection.
+ */
+
+export const DATABASE_SCHEMA = 'upliftra'
+
+export const ACCOUNT_CATEGORIES = ['student', 'professional', 'mentor', 'recruiter'] as const
+export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number]
+
+export const ACCOUNT_STATUSES = ['active', 'suspended', 'deactivated'] as const
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number]
+
+/** Roles a member may request at registration; capabilities exist only once `approved`. */
+export const ACCOUNT_ROLE_NAMES = ['mentor', 'recruiter'] as const
+export type AccountRoleName = (typeof ACCOUNT_ROLE_NAMES)[number]
+
+export const ACCOUNT_ROLE_STATUSES = ['pending', 'approved', 'suspended', 'revoked'] as const
+export type AccountRoleStatus = (typeof ACCOUNT_ROLE_STATUSES)[number]
+
+/** Administrative roles; rows are written only by owner-executed migrator SQL. */
+export const ADMIN_ROLE_NAMES = ['admin', 'moderator'] as const
+export type AdminRoleName = (typeof ADMIN_ROLE_NAMES)[number]
+
+/**
+ * Account-bound token purposes. Registration is email-first: proof of mailbox
+ * ownership lives in `registration_intents` before any account exists, so no
+ * `email_verification` purpose is issued and no unverified account can exist.
+ */
+export const TOKEN_PURPOSES = ['password_reset'] as const
+export type TokenPurpose = (typeof TOKEN_PURPOSES)[number]
+
+export const SESSION_REVOKED_REASONS = [
+  'logout',
+  'logout_all',
+  'password_change',
+  'password_reset',
+  'suspension',
+  'deactivation',
+  'admin',
+] as const
+export type SessionRevokedReason = (typeof SESSION_REVOKED_REASONS)[number]
+
+export const ACCOUNT_EVENT_TYPES = [
+  'registered',
+  'registration_duplicate',
+  'registration_started',
+  'registration_resent',
+  'registration_rejected',
+  'login_succeeded',
+  'login_failed',
+  'logout',
+  'logout_all',
+  'password_reset_requested',
+  'password_reset_completed',
+  'password_changed',
+  'role_requested',
+  'role_approved',
+  'role_suspended',
+  'role_revoked',
+  'admin_role_granted',
+  'admin_role_revoked',
+  'account_suspended',
+  'account_reinstated',
+  'account_deactivated',
+  'account_reactivated',
+  'deletion_requested',
+  'deletion_cancelled',
+  'account_deleted',
+] as const
+export type AccountEventType = (typeof ACCOUNT_EVENT_TYPES)[number]
+
+/* ------------------------------------------------------------------------ */
+/* Storage limits enforced by CHECK constraints (application validation is   */
+/* stricter and lives in later phases)                                       */
+/* ------------------------------------------------------------------------ */
+
+export const EMAIL_LIMITS = { minLength: 6, maxLength: 254 } as const
+export const DISPLAY_NAME_LIMITS = { minLength: 1, maxLength: 120 } as const
+export const LEGAL_VERSION_LIMITS = { minLength: 1, maxLength: 64 } as const
+export const USER_AGENT_MAX_LENGTH = 200
+export const PASSWORD_HASH_MAX_LENGTH = 512
+/** SHA-256 digest length; the raw token (32 random bytes) is never stored. */
+export const TOKEN_HASH_BYTES = 32
+
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
+
+/** Approved candidate session policy. Idle expiry is derived from `last_seen_at`; absolute expiry is stored. */
+export const SESSION_LIFETIMES = {
+  normal: { idleMs: 2 * HOUR_MS, absoluteMs: 24 * HOUR_MS },
+  remembered: { idleMs: 7 * DAY_MS, absoluteMs: 30 * DAY_MS },
+  lastSeenTouchIntervalMs: 5 * 60 * 1000,
+} as const
+
+/** Approved candidate token lifetimes; the SQL CHECK constraints enforce these as ceilings. */
+export const TOKEN_LIFETIMES = {
+  password_reset: 30 * 60 * 1000,
+} as const
+
+/**
+ * Email-first registration policy (approved 2026-12-08). The CHECK ceiling on
+ * `registration_intents` is 2 hours; the candidate lifetime is 60 minutes. A
+ * resend replaces the token in place after the cooldown and within the issue
+ * budget; abandoned intents are purged by an owner-approved job after
+ * `purgeAfterExpiryMs`.
+ */
+export const REGISTRATION_INTENT_POLICY = {
+  lifetimeMs: 60 * 60 * 1000,
+  lifetimeCeilingMs: 2 * HOUR_MS,
+  resendCooldownMs: 60 * 1000,
+  maxIssues: 5,
+  purgeAfterExpiryMs: DAY_MS,
+} as const
+
+/* ------------------------------------------------------------------------ */
+/* Migrations                                                                */
+/* ------------------------------------------------------------------------ */
+
+/** Transaction-scoped advisory lock key taken by every migration (`pg_try_advisory_xact_lock`). */
+export const MIGRATION_LOCK_KEY = 714300001
+
+/**
+ * Approved (database, migrator, runtime) PostgreSQL role mapping, embedded
+ * verbatim in every migration's precondition block. The Supabase pooler login
+ * `upliftra_app.<project ref>` is a login name, not a PostgreSQL role name;
+ * `current_user` inside the session is the bare role.
+ */
+export const MIGRATION_ENVIRONMENTS = [
+  { label: 'local-test', database: 'upliftra_test', migratorRole: 'upliftra_test_migrator', runtimeRole: 'upliftra_test_user' },
+  { label: 'cloud', database: 'postgres', migratorRole: 'upliftra_migrator', runtimeRole: 'upliftra_app' },
+] as const
+
+export const MIGRATION_FILES = [
+  { version: '0001', name: 'schema_migrations' },
+  { version: '0002', name: 'accounts' },
+  { version: '0003', name: 'roles' },
+  { version: '0004', name: 'sessions' },
+  { version: '0005', name: 'account_tokens' },
+  { version: '0006', name: 'account_events' },
+  { version: '0007', name: 'registration_intents' },
+] as const
+
+/* ------------------------------------------------------------------------ */
+/* Runtime privilege matrix (least privilege)                                */
+/* ------------------------------------------------------------------------ */
+
+export interface RuntimeTableGrant {
+  readonly select: boolean
+  /** `'all'` for table-level INSERT, a column list for column-level INSERT, `false` for none. */
+  readonly insert: 'all' | readonly string[] | false
+  /** Column list for column-level UPDATE, `false` for none. Table-level UPDATE is never granted. */
+  readonly update: readonly string[] | false
+  readonly delete: boolean
+}
+
+export const ACCOUNT_TABLE_NAMES = [
+  'schema_migrations',
+  'accounts',
+  'account_passwords',
+  'account_roles',
+  'admin_roles',
+  'sessions',
+  'account_tokens',
+  'account_events',
+  'registration_intents',
+] as const
+export type AccountTableName = (typeof ACCOUNT_TABLE_NAMES)[number]
+
+/**
+ * Exactly what each migration grants to the runtime role, and therefore what
+ * the owner-run verification expects. SQL privileges cannot restrict rows to
+ * business conditions: which rows may be updated or deleted, by whom and
+ * when, remains application authorization.
+ */
+export const RUNTIME_TABLE_GRANTS: Readonly<Record<AccountTableName, RuntimeTableGrant>> = {
+  schema_migrations: { select: false, insert: false, update: false, delete: false },
+  accounts: {
+    select: true,
+    insert: 'all',
+    update: ['display_name', 'status', 'status_changed_at', 'deletion_requested_at', 'updated_at'],
+    delete: false,
+  },
+  account_passwords: { select: true, insert: 'all', update: ['password_hash', 'updated_at'], delete: false },
+  account_roles: { select: true, insert: ['account_id', 'role'], update: false, delete: false },
+  admin_roles: { select: true, insert: false, update: false, delete: false },
+  sessions: { select: true, insert: 'all', update: ['last_seen_at', 'revoked_at', 'revoked_reason'], delete: true },
+  account_tokens: { select: true, insert: 'all', update: ['consumed_at', 'superseded_at'], delete: true },
+  account_events: { select: false, insert: 'all', update: false, delete: false },
+  registration_intents: { select: true, insert: 'all', update: ['token_hash', 'issued_at', 'expires_at', 'issue_count'], delete: true },
+}
+
+/** Privileges never granted to the runtime role on any table. */
+export const FORBIDDEN_RUNTIME_TABLE_PRIVILEGES = ['TRUNCATE', 'TRIGGER', 'REFERENCES'] as const
+
+/** Indexes considered and deliberately deferred until the feature that needs them exists. */
+export const DEFERRED_INDEXES = [
+  { table: 'account_tokens', columns: ['expires_at'], reason: 'token purge job not yet approved; table stays small' },
+  { table: 'account_events', columns: ['occurred_at'], reason: 'retention pruning not yet approved' },
+  { table: 'account_roles', columns: ['role', 'requested_at'], partial: "status = 'pending'", reason: 'review queue feature not yet approved' },
+  { table: 'registration_intents', columns: ['expires_at'], reason: 'purge job not yet approved; at most one row per address' },
+] as const
+
+/* ------------------------------------------------------------------------ */
+/* Named constraints and indexes, shared with the safe error classifier      */
+/* ------------------------------------------------------------------------ */
+
+export type ConstraintKind = 'primary_key' | 'unique' | 'foreign_key' | 'check'
+
+export interface KnownConstraint {
+  readonly table: AccountTableName
+  readonly kind: ConstraintKind
+}
+
+/**
+ * Every named constraint created by the migrations. The error classifier
+ * reports a constraint name only when it appears here, so an unexpected or
+ * attacker-influenced name can never reach a log line.
+ */
+export const KNOWN_CONSTRAINTS = {
+  schema_migrations_pkey: { table: 'schema_migrations', kind: 'primary_key' },
+  schema_migrations_version_check: { table: 'schema_migrations', kind: 'check' },
+  schema_migrations_name_check: { table: 'schema_migrations', kind: 'check' },
+  schema_migrations_checksum_check: { table: 'schema_migrations', kind: 'check' },
+
+  accounts_pkey: { table: 'accounts', kind: 'primary_key' },
+  accounts_email_key: { table: 'accounts', kind: 'unique' },
+  accounts_email_lowercase_check: { table: 'accounts', kind: 'check' },
+  accounts_email_ascii_check: { table: 'accounts', kind: 'check' },
+  accounts_email_length_check: { table: 'accounts', kind: 'check' },
+  accounts_email_shape_check: { table: 'accounts', kind: 'check' },
+  accounts_display_name_length_check: { table: 'accounts', kind: 'check' },
+  accounts_display_name_trimmed_check: { table: 'accounts', kind: 'check' },
+  accounts_category_check: { table: 'accounts', kind: 'check' },
+  accounts_status_check: { table: 'accounts', kind: 'check' },
+  accounts_status_changed_at_check: { table: 'accounts', kind: 'check' },
+  accounts_email_verified_at_check: { table: 'accounts', kind: 'check' },
+  accounts_terms_version_check: { table: 'accounts', kind: 'check' },
+  accounts_privacy_version_check: { table: 'accounts', kind: 'check' },
+  accounts_deletion_request_check: { table: 'accounts', kind: 'check' },
+  accounts_updated_at_check: { table: 'accounts', kind: 'check' },
+
+  account_passwords_pkey: { table: 'account_passwords', kind: 'primary_key' },
+  account_passwords_account_id_fkey: { table: 'account_passwords', kind: 'foreign_key' },
+  account_passwords_hash_format_check: { table: 'account_passwords', kind: 'check' },
+
+  account_roles_pkey: { table: 'account_roles', kind: 'primary_key' },
+  account_roles_account_id_fkey: { table: 'account_roles', kind: 'foreign_key' },
+  account_roles_decided_by_fkey: { table: 'account_roles', kind: 'foreign_key' },
+  account_roles_role_check: { table: 'account_roles', kind: 'check' },
+  account_roles_status_check: { table: 'account_roles', kind: 'check' },
+  account_roles_decision_consistency_check: { table: 'account_roles', kind: 'check' },
+  account_roles_decided_at_check: { table: 'account_roles', kind: 'check' },
+  account_roles_decided_by_check: { table: 'account_roles', kind: 'check' },
+
+  admin_roles_pkey: { table: 'admin_roles', kind: 'primary_key' },
+  admin_roles_account_id_fkey: { table: 'admin_roles', kind: 'foreign_key' },
+  admin_roles_role_check: { table: 'admin_roles', kind: 'check' },
+  admin_roles_revoked_at_check: { table: 'admin_roles', kind: 'check' },
+
+  sessions_pkey: { table: 'sessions', kind: 'primary_key' },
+  sessions_account_id_fkey: { table: 'sessions', kind: 'foreign_key' },
+  sessions_token_hash_key: { table: 'sessions', kind: 'unique' },
+  sessions_token_hash_length_check: { table: 'sessions', kind: 'check' },
+  sessions_expires_after_created_check: { table: 'sessions', kind: 'check' },
+  sessions_absolute_lifetime_check: { table: 'sessions', kind: 'check' },
+  sessions_last_seen_check: { table: 'sessions', kind: 'check' },
+  sessions_revoked_at_check: { table: 'sessions', kind: 'check' },
+  sessions_revocation_consistency_check: { table: 'sessions', kind: 'check' },
+  sessions_revoked_reason_check: { table: 'sessions', kind: 'check' },
+  sessions_user_agent_length_check: { table: 'sessions', kind: 'check' },
+
+  account_tokens_pkey: { table: 'account_tokens', kind: 'primary_key' },
+  account_tokens_account_id_fkey: { table: 'account_tokens', kind: 'foreign_key' },
+  account_tokens_token_hash_key: { table: 'account_tokens', kind: 'unique' },
+  account_tokens_one_live_per_purpose: { table: 'account_tokens', kind: 'unique' },
+  account_tokens_token_hash_length_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_purpose_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_email_lowercase_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_email_ascii_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_email_length_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_email_shape_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_expires_after_created_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_lifetime_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_consumed_at_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_consumed_before_expiry_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_superseded_at_check: { table: 'account_tokens', kind: 'check' },
+  account_tokens_single_outcome_check: { table: 'account_tokens', kind: 'check' },
+
+  account_events_pkey: { table: 'account_events', kind: 'primary_key' },
+  account_events_event_type_check: { table: 'account_events', kind: 'check' },
+
+  registration_intents_pkey: { table: 'registration_intents', kind: 'primary_key' },
+  registration_intents_email_key: { table: 'registration_intents', kind: 'unique' },
+  registration_intents_token_hash_key: { table: 'registration_intents', kind: 'unique' },
+  registration_intents_token_hash_length_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_email_lowercase_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_email_ascii_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_email_length_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_email_shape_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_issued_at_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_expires_after_issued_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_lifetime_check: { table: 'registration_intents', kind: 'check' },
+  registration_intents_issue_count_check: { table: 'registration_intents', kind: 'check' },
+} as const satisfies Record<string, KnownConstraint>
+
+export type KnownConstraintName = keyof typeof KNOWN_CONSTRAINTS
+
+export function isKnownConstraintName(value: unknown): value is KnownConstraintName {
+  return typeof value === 'string' && Object.hasOwn(KNOWN_CONSTRAINTS, value)
+}

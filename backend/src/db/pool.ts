@@ -3,6 +3,7 @@ import { Pool, type PoolConfig } from 'pg'
 import { AppError } from '../lib/errors.js'
 import type { Logger } from '../lib/logger.js'
 import type { DatabaseConfig } from './config.js'
+import { schema, type Schema } from './schema/index.js'
 import { loadVerifiedTls, type VerifiedTlsOptions } from './tls.js'
 
 /**
@@ -216,8 +217,12 @@ export function createDatabaseProbe(pool: PoolLike, logger: Logger, timeouts: Pr
 
 export interface DatabaseHandle extends DatabaseProbe {
   readonly pool: Pool
-  /** Drizzle over the managed pool; no module uses it until Phase 7B3. */
-  readonly orm: NodePgDatabase
+  /**
+   * Drizzle over the managed pool, typed with the account schema mirror
+   * (`src/db/schema/`). Typing only: no query runs until a later approved
+   * phase calls it, and construction never connects.
+   */
+  readonly orm: NodePgDatabase<Schema>
 }
 
 export interface CreateDatabaseOptions {
@@ -237,7 +242,7 @@ export function createDatabase({ config, logger, createPool, timeouts }: CreateD
   const tls = config.ssl.mode === 'verify-full' ? loadVerifiedTls(config.ssl.caPath, config.host) : undefined
   const pool = (createPool ?? ((options) => new Pool(options)))(buildPoolOptions(config, tls))
   const probe = createDatabaseProbe(pool, logger, timeouts ?? DATABASE_TIMEOUTS)
-  const orm = drizzle({ client: pool })
+  const orm = drizzle({ client: pool, schema })
   return {
     pool,
     orm,

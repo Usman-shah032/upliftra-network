@@ -7,9 +7,13 @@ JSON parsing, a JSON error contract and graceful shutdown.
 
 Phase 7B2 added the PostgreSQL connection layer: validated database
 configuration, verified TLS, a managed node-postgres pool with Drizzle ORM
-on top, a readiness probe and database-aware shutdown. There are still no
-tables, migrations or data access: Drizzle is initialised but unused until
-Phase 7B3.
+on top, a readiness probe and database-aware shutdown. Phase 7B3-B added the
+account schema as reviewed files: seven plain-SQL migrations under
+`db/migrations/` (not applied anywhere yet), a typed Drizzle mirror under
+`src/db/schema/`, and the offline tests that keep them consistent. The
+email-first registration correction of 8 December 2026 added
+`registration_intents` and removed the unverified-account state. There
+is still no data access: no query runs until a later approved phase.
 
 **Not available yet:** application schema, accounts, sessions,
 authentication, authorization, email, dashboards. The `/api/v1` prefix is
@@ -29,6 +33,7 @@ Run inside `backend/`:
 | `npm start` | Run the compiled server, loading `backend/.env` if present |
 | `npm test` | Offline tests (`tests/*.test.ts`) under the offline network guard |
 | `npm run test:db` | Owner-run integration test against the local test database (see Database) |
+| `npm run test:db:schema` | Owner-run runtime-role verification of the applied account schema (see "Verifying the applied schema") |
 
 **Environment files are loaded only by the scripts.** `npm run dev` and
 `npm start` pass Node's `--env-file-if-exists=.env`, resolved against the
@@ -268,7 +273,8 @@ exception text directly.
 | Shutdown | `SHUTDOWN_TIMEOUT_MS` is the single overall deadline. HTTP drain gets the deadline minus a reserve (2 s at most, a quarter of the deadline at most); the pool then gets only what the HTTP phase left, with a hard stop at that remainder, and reports `forced` honestly if it could not drain. Total duration never exceeds the deadline by more than timer scheduling jitter (tested at 150 ms tolerance). Shutdown is deduplicated, and a startup failure after pool creation closes the pool before exit. |
 | Diagnostics | Database errors go through the same safe serializer: `kind: "database"` plus a SQLSTATE from a closed allowlist (authentication, privilege, connection, timeout and shutdown codes). `message`, `detail`, `hint`, `where`, `query`, parameters, pool options and credentials are never logged. |
 | Versions | Supabase runs PostgreSQL 17; the local test server is PostgreSQL 18. Keep SQL and features within PostgreSQL 17. |
-| Schema | None. No tables, migrations or Drizzle schema files exist yet (Phase 7B3). No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migration tooling selection is deferred to Phase 7B3. |
+| Schema | Phase 7B3-B: nine tables in the private schema `upliftra`, defined by seven plain-SQL migrations under `db/migrations/` (authoritative, owner-executed with psql, not yet applied) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
+| Diagnostics (schema) | SQLSTATE 23505, 23503, 23514, 40001 and 40P01 are on the allowlist; `classifyDatabaseError()` adds the constraint name and table only when the name is one the migrations created. |
 
 ### Owner-run integration test
 
@@ -286,6 +292,564 @@ Drizzle and through the readiness probe, and finally closes the pool. It is
 read-only and never contacts Supabase. Any failure is reported as the step
 name plus safe diagnostic fields; driver messages, connection details and
 stacks are never printed.
+
+## Account schema (Phase 7B3-B)
+
+Status: the schema exists as reviewed files only. Nothing has been applied to
+any database; applying a migration is an owner-executed step with its own
+approval. The SQL under `db/migrations/` is authoritative; the Drizzle
+modules under `src/db/schema/` are a typed mirror that the offline tests
+compare with the SQL text. Textual agreement is evidence of consistency,
+not proof of what PostgreSQL creates: that proof is the owner-run
+verification in "Verifying the applied schema".
+
+Everything lives in the private schema `upliftra` (PostgreSQL 17 features
+only, no extensions, no triggers, no functions, no row-level security). The
+Supabase Data API and RLS are not used: `upliftra` is never exposed through
+PostgREST, so the only path to the data is the runtime role over the pooler.
+
+| Table | Purpose | Shape |
+|---|---|---|
+| `schema_migrations` | Migration history: `version` (PK, four digits), `name`, `checksum` (SHA-256 of the file, supplied by the owner), `applied_at`, `applied_by` (`current_user`). | No runtime privileges at all. |
+| `accounts` | One row per member: `id` (uuid v4 via `gen_random_uuid()`), canonical `email` (unique, `COLLATE "C"`), `display_name`, `category` (student, professional, mentor, recruiter), `status` (active, suspended, deactivated) with `status_changed_at`, `email_verified_at` (NOT NULL: ownership of the address is proven before the row exists), `terms_version` / `terms_accepted_at`, `privacy_version` / `privacy_acknowledged_at`, `deletion_requested_at`, `created_at`, `updated_at`. | Sixteen named constraints; partial index on `deletion_requested_at`. |
+| `account_passwords` | `password_hash` (PHC string, `^\$[a-z0-9-]{1,32}\$`, at most 512 characters) and `updated_at`, one row per account, cascade on delete. | Separate from `accounts` so the hash is never read by accident. |
+| `account_roles` | Requested member roles (mentor, recruiter) with `status` (pending, approved, suspended, revoked), `requested_at`, `decided_at`, `decided_by` (FK to accounts, `SET NULL`). | Runtime may insert only `account_id` and `role`; the status defaults to `pending`. |
+| `admin_roles` | Administrative roles (admin, moderator) with `granted_at` and `revoked_at`. Written only by owner-executed migrator SQL. | Runtime role: SELECT only. |
+| `sessions` | Opaque session tokens at rest as SHA-256 (`token_hash bytea`, 32 bytes, unique), `remembered`, `created_at`, `last_seen_at`, absolute `expires_at`, `revoked_at` + `revoked_reason`, bounded `user_agent`. | Lifetime ceilings enforced by CHECK: 24 h, or 30 days when remembered; idle expiry (2 h / 7 days) is derived from `last_seen_at` by the application. |
+| `account_tokens` | Single-use account-bound tokens, currently password reset only (30 min): hash only, the `email` the token was sent to, `consumed_at`, `superseded_at`. | Partial unique index: at most one token per account and purpose that is neither consumed nor superseded. An expired token still occupies that slot until it is superseded, so issuance supersedes first. CHECKs: `consumed_at >= created_at` and `consumed_at <= expires_at` (a consumed token was consumed before it expired; storage backstop only, see below). |
+| `account_events` | Append-only audit trail: identity `id`, `account_id` and `actor_account_id` without foreign keys (so the trail outlives deletion for the retention window), `event_type` from a closed list, nullable `ip inet`, `occurred_at`. Pre-account registration events carry a NULL `account_id`. | Runtime role: INSERT only, and no privilege on the identity sequence. Never stores passwords, tokens, hashes, cookies, request bodies or email addresses. |
+| `registration_intents` | Email-first registration: one row per canonical `email` (unique, `COLLATE "C"`) with the SHA-256 of the current registration token (`token_hash`, unique), `created_at`, `issued_at`, `expires_at` (at most 2 h after issue), `issue_count` (1 to 5). No foreign key: no account exists yet. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `token_hash`, `issued_at`, `expires_at`, `issue_count`. Completion deletes the row in the transaction that creates the account. |
+
+Vocabularies, limits, lifetimes, the privilege matrix and every constraint
+name are declared once in `src/db/constants.ts` and checked against the SQL.
+
+### Lifecycle, consent, deletion and data minimisation
+
+* `status` is the account lifecycle (active, suspended, deactivated).
+  There is no unverified state: `email_verified_at` is NOT NULL and never
+  later than `created_at`, because registration is email-first (see
+  "Email-first registration"). A status change cascades nothing by
+  itself: the application must revoke sessions and supersede tokens in the
+  same transaction (see "Future requirements").
+* `terms_version` / `terms_accepted_at` and `privacy_version` /
+  `privacy_acknowledged_at` record the documents in force at registration.
+  No version strings are invented here; the application supplies them when
+  registration exists. Re-acceptance of later versions needs its own design
+  (a history table), which is out of scope. There are no optional consent
+  fields.
+* Deletion is a hard delete at the approved purge time, not a tombstone:
+  `deletion_requested_at` is set while the account is deactivated or
+  suspended (CHECK), the grace period is provisional, and the purge
+  `DELETE FROM upliftra.accounts` is owner-executed only (the runtime role
+  has no DELETE on `accounts`). The cascade removes passwords, account
+  roles, admin roles, sessions and tokens; `account_roles.decided_by` is
+  set to NULL; `account_events` keeps its identifiers (pseudonymous, but
+  linkable while other records exist) for the retention window. The purge
+  must lock the account row (`FOR NO KEY UPDATE`), re-check eligibility
+  under the lock, delete, and record `account_deleted` only when exactly
+  one row was deleted, all in one transaction.
+* Minimal metadata: `sessions.user_agent` (at most 200 characters, for the
+  member's own session list) and `account_events.ip` (abuse investigation).
+  Retention for both is provisional pending the retention decision; nothing
+  else about the client is stored.
+* Deferred indexes (documented in `DEFERRED_INDEXES`, deliberately absent):
+  `account_tokens (expires_at)` and `registration_intents (expires_at)` for
+  purge jobs, `account_events (occurred_at)` for retention pruning, and a
+  partial index on pending `account_roles` for a review queue. Each is
+  added by a new migration when its feature is approved.
+
+### Canonical email
+
+The database stores the canonical form only and refuses anything else:
+
+* ASCII printable characters only (`^[\x21-\x7e]+$`), fully lower-cased
+  (`email = lower(email)`), no whitespace, 6 to 254 characters, shape
+  `local@domain.tld` (`^[^@]+@[^@]+\.[^@]+$`). The same four constraints
+  apply to `account_tokens.email` and `registration_intents.email`.
+* `COLLATE "C"` on all three columns makes comparison, uniqueness and `lower()`
+  byte-wise and locale-independent. With the ASCII constraint in place,
+  PostgreSQL's `lower()` and JavaScript's `toLowerCase()` agree on every
+  stored value; the Turkish-I style divergence cannot occur because the
+  input is rejected first. Drizzle has no column-collation API, so the
+  collation exists in SQL only (noted in the mirror).
+* No dot or plus folding (Gmail-style aliases are distinct addresses).
+  Internationalised addresses (non-ASCII local parts or IDN domains) are
+  rejected at this stage; accepting them later needs an explicit
+  normalisation design and a new migration.
+* Structural validation beyond the shape check (zod) and any email-change
+  flow belong to later phases.
+
+### Administrative roles: protection and residual risk
+
+`admin_roles` rows can only be written by the migrator through owner-run
+SQL; the runtime role has SELECT only, and on `account_roles` it can insert
+only `account_id` and `role` (status is forced to `pending` by the default,
+and it has no UPDATE or DELETE). A compromised runtime credential therefore
+cannot grant itself an admin or moderator role, nor approve a mentor or
+recruiter request.
+
+This is not complete protection. The same credential can still insert and
+update password hashes, create sessions and change `status`, so it could
+take over an *existing* admin account by replacing that account's hash or
+inserting a session for it. Admin authentication hardening (at minimum a
+second factor and session binding for admin roles) must land before any
+admin endpoint exists. No admin bootstrap SQL exists in the repository.
+
+### Runtime privilege matrix
+
+Granted by the migrations to the role passed as `-v runtime_role`, and
+asserted positively and negatively in each file's post-condition block and
+in `npm run test:db:schema`:
+
+| Table | SELECT | INSERT | UPDATE (columns) | DELETE |
+|---|---|---|---|---|
+| `schema_migrations` | no | no | no | no |
+| `accounts` | yes | yes | `display_name`, `status`, `status_changed_at`, `deletion_requested_at`, `updated_at` | no |
+| `account_passwords` | yes | yes | `password_hash`, `updated_at` | no |
+| `account_roles` | yes | `account_id`, `role` only | no | no |
+| `admin_roles` | yes | no | no | no |
+| `sessions` | yes | yes | `last_seen_at`, `revoked_at`, `revoked_reason` | yes |
+| `account_tokens` | yes | yes | `consumed_at`, `superseded_at` | yes |
+| `account_events` | no | yes | no | no |
+| `registration_intents` | yes | yes | `token_hash`, `issued_at`, `expires_at`, `issue_count` | yes |
+
+No runtime path may change an address (`email`) or its verification
+(`email_verified_at`); an email-change flow needs its own design and
+migration.
+
+Never granted: TRUNCATE, TRIGGER, REFERENCES, any schema privilege beyond
+USAGE, any sequence privilege. The identity column on `account_events` is
+expected to work without one, because an identity default is evaluated as
+a `NextValueExpr`, which PostgreSQL documents as not requiring a privilege
+on the sequence. That expectation is not yet verified: the runtime INSERT
+test is owner-executed in Phase 7B3-C under its own approval, and if it
+fails the fix is a reviewed migration, never a silent grant.
+
+SQL privileges cannot restrict rows to business conditions: which rows may
+be read, updated or deleted, by whom and when, remains application
+authorization. The matrix limits the blast radius of a compromised
+credential; it does not make the application safe.
+
+### Email-first registration (schema in place; endpoints are a later phase)
+
+Ownership of the address is proven before any account, password, role
+request or legal record exists. The approved flow (8 December 2026):
+
+1. `POST /api/auth/register/start` with an email. The handler canonicalises
+   the address, and either records `registration_duplicate` for an
+   existing account (no e-mail of any kind is sent) or creates or refreshes
+   the single `registration_intents` row for the address (32 random bytes,
+   SHA-256 stored) and sends the link after commit. The response is always
+   the same `202`.
+2. The link is `https://<app>/register/complete#t=<token>`: the token is in
+   the URL fragment, so a GET by the user, a mail scanner or a link preview
+   carries no token to any server and consumes nothing. The page makes no
+   API call on load.
+3. `POST /api/auth/register/complete` with the token, password, display
+   name, category and acceptance of the legal versions in force. The token
+   is looked up by hash without a lock, the password is hashed outside any
+   transaction, then one transaction runs: `DELETE FROM registration_intents
+   WHERE token_hash = $1 AND expires_at > now() RETURNING email` (zero rows
+   aborts), `INSERT INTO accounts` with `email_verified_at = now()`,
+   `INSERT INTO account_passwords`, `INSERT INTO account_roles` for a
+   mentor or recruiter category (status defaults to `pending`), and the
+   `registered` / `role_requested` events. No session is created; the
+   member logs in afterwards.
+
+Token policy (`REGISTRATION_INTENT_POLICY`): candidate lifetime 60 minutes
+under a 2-hour CHECK ceiling; a resend after a 60-second cooldown replaces
+`token_hash`, `issued_at` and `expires_at` in place and increments
+`issue_count` (at most 5), so every earlier link is dead the moment the
+resend commits; an expired row is deleted and re-inserted on the next
+start; abandoned rows are purged 24 hours after expiry by an owner-approved
+job. Rate limiting per IP and per address is in-memory in phase 1, with
+the database cooldown and budget as the backstop.
+
+**Resend budget and issuance window (final design, 8 December 2026).**
+The budget is the row: it begins at the row's `created_at` and is counted
+by `issue_count`, so the bounded window is the life of one row, at most
+the 2-hour ceiling plus the 24-hour purge delay. It resets only when the
+row ceases to exist: on completion (the completing transaction deletes
+it), on a start that finds the row expired (`DELETE` then `INSERT`, which
+starts a new budget of five), or on purge. A row with `issue_count = 5`
+accepts no further resend while it is unexpired: the handler answers the
+same `202`, sends nothing, and records `registration_rejected`; the fifth
+link stays valid for its full lifetime and nobody, authenticated or not,
+can invalidate it, because every write to the row is a resend and resends
+are exhausted. Legitimate registration therefore always remains possible:
+before exhaustion the newest link works, at exhaustion the last link
+works, and after expiry a new start opens a new budget. Continuous
+invalidation by repeated unauthenticated starts is bounded in two ways:
+every resend e-mail goes to the mailbox owner, so the person who can
+complete the registration always holds the newest valid link, and the
+budget caps the number of invalidations at four per row. The cooldown
+alone would not eliminate this nuisance; the budget does, at the cost of
+at most five e-mails per address per window and a retry or two for the
+real person. Honest limitation: the row stores only the SHA-256 of the
+current token, so an identical raw token can never be re-sent; a resend
+is always a new token, by design, and "re-send the same link" would need
+protected delivery state the schema deliberately does not hold. No schema
+change is required for this design.
+
+Concurrency: `registration_intents_email_key` serialises concurrent starts
+(the loser's 23505 is classified and answered with the same `202`, and it
+sends no e-mail); the conditional `UPDATE` or `DELETE` takes the row lock,
+so a concurrent resend, a replayed completion or a second completion of the
+same token re-evaluates against the newest row version and matches zero
+rows; `accounts_email_key` remains the final backstop, and a violation
+there rolls back the whole completion so the proof is not consumed.
+Registration never locks an existing account row. The global lock order is
+therefore `registration_intents`, then `accounts`, then
+`account_passwords`, `sessions`, `account_tokens`.
+
+Frontend handling (later phase, design recorded here): read
+`location.hash` once, keep the token in component memory, strip it with
+`history.replaceState`, never put it in storage, cookies or a query string,
+send it only in the JSON body of the completion request, serve the page
+with a `no-referrer` policy and no third-party scripts. The API rejects
+tokens in query strings and never logs request bodies, tokens or
+passwords.
+
+Residual risks: a compromised mailbox (outside any e-mail-based design),
+nuisance registration e-mails to a victim (at most five per address per
+row lifetime, further bounded by the cooldown and per-IP limits; the
+e-mail names no requester data), a real registrant having to retry when a
+stranger triggered a resend between the e-mail and the completion, and the
+restart of the in-memory limiter (database bounds still apply).
+
+### Future requirements recorded for the next phases (documentation only)
+
+**Concurrency and lock ordering.** Every write that changes an account's
+security state must serialise per account in one transaction: session
+creation, password change and reset, suspension and reinstatement,
+deactivation and reactivation, token issuance and consumption, deletion.
+Lock order is always `accounts` row (`SELECT ... FOR NO KEY UPDATE`), then
+`account_passwords`, then `sessions`, then `account_tokens`; never
+token-first or session-first (`registration_intents`, touched only by
+registration, precedes `accounts`). Status and credentials are re-checked after
+the lock: a login verifies the password outside the transaction (the hash
+is slow), then takes the account lock, re-reads the hash and `status`,
+compares, and only then inserts the session; a reset or password change
+takes the same lock, replaces the hash and revokes sessions under it, so a
+session created with a superseded credential cannot survive; a suspension
+revokes sessions under the lock, so a session created during suspension
+cannot become valid at reinstatement. Tokens are consumed by one
+`UPDATE ... SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL
+AND superseded_at IS NULL AND expires_at > now()` and issuance supersedes
+the live token under the account lock before inserting. `now()` is the
+transaction start time, not the wall clock at the statement, so the
+consuming transaction must be short (a `statement_timeout` of a few
+seconds) and must open after the token has been looked up, never hold a
+transaction across the hash computation; the `expires_at > now()`
+predicate in that conditional `UPDATE` is what establishes validity. The
+`account_tokens_consumed_before_expiry_check` CHECK is a storage backstop
+that makes a consumed-after-expiry row unrepresentable; it is not the
+validity check and must never replace the predicate. `superseded_at` is
+deliberately not bounded by `expires_at`: issuance supersedes expired
+tokens too. No lock is held
+across email delivery, hashing or any other slow external operation.
+Serialization failures (`40001`) and deadlocks (`40P01`) are retryable at
+the transaction level and are classified as such by `src/lib/errors.ts`.
+
+**Error classification.** `classifyDatabaseError()` maps SQLSTATE 23505,
+23503, 23514, 40001 and 40P01 to a category and, only when the constraint
+name is one created by the migrations (`KNOWN_CONSTRAINTS`), to that
+constraint and its table. A unique violation on `accounts_email_key` is
+not the same as one on `sessions_token_hash_key` or the token slot index,
+and no violation is ever mapped to a public "email taken" response: public
+responses stay generic, and constraint names, SQL and driver messages
+never leave the server.
+
+## Migrations
+
+Seven plain-SQL files under `db/migrations/` plus `journal.json`:
+
+| File | Creates | Runtime grants |
+|---|---|---|
+| `0001_schema_migrations.sql` | `schema_migrations` | none |
+| `0002_accounts.sql` | `accounts`, `account_passwords`, `idx_accounts_deletion_due` | see matrix |
+| `0003_roles.sql` | `account_roles`, `admin_roles`, `idx_account_roles_decided_by` | see matrix |
+| `0004_sessions.sql` | `sessions`, `idx_sessions_account_id`, `idx_sessions_expires_at` | see matrix |
+| `0005_account_tokens.sql` | `account_tokens`, `idx_account_tokens_account_id`, `account_tokens_one_live_per_purpose` | see matrix |
+| `0006_account_events.sql` | `account_events`, `idx_account_events_account_time` | INSERT only |
+| `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
+
+The email-first correction and the final SQL security review (both
+8 December 2026) were integrated into this unapplied sequence rather than
+added as corrective migrations. The security review changed the shared
+preamble and precondition block, so all seven digests changed, 0001
+included; the digests of every earlier review package are superseded and
+must not be used. That was permissible only because no environment had
+applied any file (owner-confirmed); from the first application onwards
+every file is immutable.
+
+Every file has the same shape: a comment header; a preamble (the two
+in-file psql settings `\set ON_ERROR_STOP on` and `\set ON_ERROR_ROLLBACK
+off`, then `SET LOCAL search_path = pg_catalog`, `lock_timeout = '15s'`,
+`statement_timeout = '120s'`, the two psql variables stored as
+transaction-local settings, and a `DO $txguard$` block that raises if the
+checksum setting is absent, which is the case exactly when `SET LOCAL` ran
+outside a transaction block); its own version and name; a `DO $precheck$`
+block that is byte-identical in all seven files; a `DO $history$` block; the
+DDL (every object schema-qualified); the `GRANT` statements; a
+`DO $postcheck$` block; and finally the single
+`INSERT INTO upliftra.schema_migrations (...) VALUES ('000N', '<name>', :'checksum')`.
+A commented DOWN section documents the reverse for owner review and is
+never executed automatically.
+
+**Preconditions (every file, before any DDL).** The transaction-scoped
+advisory lock `714300001` is taken with `pg_try_advisory_xact_lock` and the
+file aborts instead of waiting if another session holds it. The triple
+(`current_database()`, `current_user`, `runtime_role`) must be exactly one
+of `('upliftra_test', 'upliftra_test_migrator', 'upliftra_test_user')` or
+`('postgres', 'upliftra_migrator', 'upliftra_app')`; `session_user` must
+equal `current_user` (no `SET ROLE`); both roles must exist and be `LOGIN
+NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`; the
+membership rules below must hold; schema `upliftra` must
+exist, be owned by the migrator exactly (an ownership mismatch raises and
+stops; it is never corrected automatically), grant the migrator CREATE and
+USAGE, grant the runtime role USAGE but not CREATE, and have no other
+grantee (PUBLIC included); `pg_default_acl` must contain no row for the
+migrator in any schema and no row for schema `upliftra` for any role; the
+checksum variable must match `^[0-9a-f]{64}$`; and `search_path` must be
+exactly `pg_catalog`.
+
+**Role membership (every file, both directions).** Memberships held *by*
+the migrator or the runtime role are forbidden outright: `pg_auth_members`
+must contain no row with either role as `member`. Every membership chain
+starts with a direct grant, so an empty direct set excludes every indirect
+path as well, whatever the `INHERIT` or `SET` option of the grant
+(PostgreSQL 16 and 17 record these per grant; a `NOINHERIT` membership
+still allows `SET ROLE`, and a `SET FALSE` membership still inherits, so
+neither option is a safe exception). As a second, server-resolved opinion
+the precondition also calls `pg_has_role(role, target, 'MEMBER')`, whose
+`MEMBER` mode follows every direct and indirect chain regardless of those
+options, against every superuser, every role holding `CREATEROLE`,
+`CREATEDB`, `REPLICATION` or `BYPASSRLS`, every predefined `pg_*` role,
+and the other approved role. Memberships *in* the approved roles (the
+opposite direction) are bounded rather than forbidden: a role that could
+`SET ROLE` to, or inherit from, the migrator or the runtime role must be a
+`SUPERUSER` or `CREATEROLE` administrator. This is what makes the
+creating administrator legitimate: since PostgreSQL 16 the `CREATEROLE`
+role that creates another role automatically becomes its member `WITH
+ADMIN OPTION`, which is administration, not escalation. Any other member
+is refused. The precondition only inspects memberships; it never grants,
+revokes, sets or creates a role, and a refusal is resolved by the owner
+outside the migration. Supabase assumption requiring owner verification:
+the roles created there by `postgres` (a `CREATEROLE` non-superuser on
+Supabase) are expected to hold no membership of their own, and `postgres`
+is expected to be the only member of each; the owner confirms this with the
+migrator-role membership queries below before the first cloud migration.
+
+**History (every file).** 0001 refuses to run if `schema_migrations` already
+exists or if the schema already contains any relation. Each later file
+embeds the complete expected prior history as `(version, name, sha256)`
+rows copied from `journal.json`, and refuses to run unless every one of
+those rows is present with that exact checksum and no other row exists.
+A file therefore cannot be applied out of order, twice, or on top of a
+modified predecessor. The history insert is the last statement, so it is
+in the same transaction as the DDL and the grants: a failure anywhere
+leaves no history row.
+
+**Checksums and immutability.** `journal.json` records, for each file,
+`version`, `name`, `file` and the SHA-256 of the file's exact bytes
+(UTF-8 without BOM, LF line endings, exactly one final newline). A file
+never contains its own hash; the owner passes it in from outside with
+`-v checksum=...`, the file validates the format, and the value is written
+into the history. `.gitattributes` at the repository root forces LF for
+`backend/db/migrations/**` so the bytes survive checkout on Windows
+(`core.autocrlf=true`). Before running a file, compute its digest and
+compare it with the journal:
+
+```powershell
+Get-FileHash -Algorithm SHA256 backend\db\migrations\0001_schema_migrations.sql
+```
+
+Once a migration has been applied anywhere it is immutable: a correction
+is a new migration with the next version. The checksum proves that the
+bytes applied are the bytes reviewed; it says nothing about whether those
+bytes are safe, which is what the review is for. The offline tests detect
+modified bytes, missing files, missing journal entries, duplicate versions,
+wrong ordering, malformed checksums, CRLF, BOM, non-ASCII bytes and a
+missing or doubled final newline.
+
+**Transactions.** The files contain no `BEGIN`, `COMMIT`, `ROLLBACK`,
+`SAVEPOINT`, `START TRANSACTION`, `END` or `RELEASE`. psql is the only
+transaction controller. The `BEGIN ... END` inside the `DO` blocks is
+PL/pgSQL block syntax, not transaction control; the offline lint strips the
+dollar-quoted bodies before checking statement keywords and additionally
+rejects `COMMIT` or `ROLLBACK` anywhere, including inside a block. No
+statement is non-transactional (no `CREATE INDEX CONCURRENTLY`, no
+`VACUUM`, no `ALTER SYSTEM`, no extension, database, role or default
+privilege changes).
+
+**Running a migration (owner only).** From the repository root, one file at
+a time, in version order, with the digest verified first:
+
+```powershell
+psql -X -v ON_ERROR_STOP=1 --single-transaction -h 127.0.0.1 -p 5432 -d upliftra_test -U upliftra_test_migrator -v runtime_role=upliftra_test_user -v checksum=<sha256 from journal.json> -f backend\db\migrations\0001_schema_migrations.sql
+```
+
+`-X` ignores `.psqlrc`, `ON_ERROR_STOP=1` makes the first error abort,
+`--single-transaction` wraps the whole file so an abort rolls back every
+statement including the history insert, `runtime_role` is interpolated as
+an identifier (`:"runtime_role"`) in the `GRANT` statements and as a
+literal (`:'runtime_role'`) in the precondition, and `checksum` is
+interpolated only as a literal. For the cloud project the same bytes are
+run with the migrator's direct (non-pooler) connection, database
+`postgres`, user `upliftra_migrator` and `runtime_role=upliftra_app`. The
+pooler login `upliftra_app.<project ref>` is a login name used by the API
+only; the role name inside PostgreSQL is `upliftra_app`, which is what the
+`GRANT` must name. No host, project reference, password or certificate
+path appears in any migration file. Before each file after the first,
+compare `SELECT version, name, checksum FROM upliftra.schema_migrations
+ORDER BY version` with `journal.json`; the file repeats that comparison
+itself and refuses to run on any difference.
+
+**Running without the required options.** The `SET LOCAL` settings, the
+advisory lock (`pg_try_advisory_xact_lock`, released at transaction end)
+and the atomicity of DDL, grants and history insert all depend on the
+whole file running in one transaction with errors stopping the script.
+Without `--single-transaction` each statement autocommits: `SET LOCAL`
+is a no-op with a warning, the lock is released immediately, and a
+precondition failure would not by itself stop the statements after it.
+Without `-v ON_ERROR_STOP=1` psql continues after an error. Without `-X`
+a `.psqlrc` may set `ON_ERROR_ROLLBACK`, which turns a failed statement
+into a rolled-back savepoint and continues. An incorrect invocation is
+therefore not safe on its own, and the files do not claim otherwise. Two
+in-file safeguards narrow the exposure: the preamble sets
+`ON_ERROR_STOP on` and `ON_ERROR_ROLLBACK off` itself, so from the first
+line any error ends the script whatever the command line or `.psqlrc`
+said; and the `DO $txguard$` block raises when the checksum setting is
+empty, which is the case exactly when the `SET LOCAL` lines ran outside a
+transaction block. With both, running without `--single-transaction`
+stops before the precondition, and so before any DDL, with the correct
+command line in the error text. The guard cannot distinguish
+`--single-transaction` from an explicit `BEGIN` typed by the owner; both
+are transaction blocks. A client other than psql fails on the backslash
+lines and on the `:'variable'` syntax before executing anything, which is
+the intended outcome. No runner, persistent function or dependency is
+involved; the offline tests assert the exact preamble text and that
+nothing acts before the guard.
+
+**Default ACLs.** The migrations never change default privileges. If the
+precondition finds a `pg_default_acl` row for the migrator or for schema
+`upliftra`, it stops, and the owner reviews the row (`ALTER DEFAULT
+PRIVILEGES ... REVOKE` is an owner decision, not part of a migration).
+Each post-condition block then checks the effective result with
+`aclexplode` on the table and on every column: the only grantees allowed
+are the owner and the runtime role, the runtime role holds no TRUNCATE,
+TRIGGER or REFERENCES, and every cell of the privilege matrix is asserted
+with `has_table_privilege` / `has_column_privilege`, positively and
+negatively. Inherited privileges are covered by the membership rules in the
+precondition (neither approved role may be a member of any role at all).
+
+## Verifying the applied schema
+
+Verification is split by role so that the runtime role never receives
+metadata access for the sake of testing. Nothing here runs automatically:
+the runtime-role script is opt-in and owner-run, and the migrator-role
+queries are typed by the owner. Until the owner executes them and records
+the result, the applied schema is unverified whatever the offline tests
+say, and no document in this repository may claim otherwise.
+
+### Runtime role (`upliftra_test_user` locally, `upliftra_app` in the cloud)
+
+`npm run test:db:schema` runs
+`tests/integration/local-db.schema.integration.test.ts` against the local
+test database only. It needs `UPLIFTRA_DB_INTEGRATION=1`,
+`UPLIFTRA_SCHEMA_VERIFY=1` and `NODE_ENV=test` in `backend/.env.test`
+(parsed into an isolated object; ambient `PG*` / `DATABASE_*` variables
+abort the run), writes nothing, and reports roles, relations, columns and
+privileges only, with any failure passed through the safe error
+serializer. It covers, in this order:
+
+1. **Identity.** The local-test identity is validated and the server
+   identity is verified exactly as `npm run test:db` does; the role's own
+   flags (`LOGIN`, not `SUPERUSER`, `CREATEDB`, `CREATEROLE`,
+   `REPLICATION` or `BYPASSRLS`) are read from `pg_roles`, and its direct
+   memberships from `pg_auth_members`, which must be empty (the same rule
+   the migration precondition enforces).
+2. **Positive and negative table permissions.** `has_table_privilege` for
+   every table of the schema and every privilege, asserted against
+   `RUNTIME_TABLE_GRANTS` both ways; TRUNCATE, TRIGGER and REFERENCES
+   must be false everywhere.
+3. **Column-level permissions.** `has_column_privilege` for every column
+   of every table whose UPDATE grant is column-restricted, positive for
+   the listed columns and negative for every other column (including
+   `email` and `email_verified_at` on `accounts`).
+4. **Denial of migration history access.** `SELECT count(*) FROM
+   upliftra.schema_migrations` must fail with SQLSTATE 42501.
+5. **Denial of administrative role writes.** INSERT, UPDATE and DELETE on
+   `admin_roles` must be false (part of the negative matrix in step 2),
+   and `has_sequence_privilege` on the identity sequence of
+   `account_events` must be false for USAGE, SELECT and UPDATE.
+
+It also lists every grantee in the schema, table and column ACLs (only
+the owner and the runtime role may appear) and every `pg_default_acl` row
+(none expected). Whether an INSERT into `account_events` succeeds for the
+runtime role without a sequence privilege is *not* covered: that runtime
+insert test is owner-executed in Phase 7B3-C under its own approval.
+
+### Migrator role (`upliftra_test_migrator` locally, `upliftra_migrator` in the cloud)
+
+Owner-run psql queries, read-only, compared with the files by the owner.
+Replace the two role names for the cloud project.
+
+```sql
+-- 1. Complete history versus journal.json: version, name, checksum must match exactly, nothing extra
+SELECT version, name, checksum, applied_at, applied_by FROM upliftra.schema_migrations ORDER BY version;
+-- 2. Table and sequence ownership (every relation owned by the migrator; relkind S is the identity sequence)
+SELECT c.relname, c.relkind, c.relowner::regrole FROM pg_class c WHERE c.relnamespace = 'upliftra'::regnamespace ORDER BY 1;
+-- 3. Full catalog of the schema: columns, types, collation, identity, nullability, defaults
+SELECT c.relname, a.attnum, a.attname, format_type(a.atttypid, a.atttypmod) AS type, a.attcollation::regcollation, a.attidentity, a.attnotnull,
+       pg_get_expr(d.adbin, d.adrelid) AS default_expr
+  FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+ WHERE c.relnamespace = 'upliftra'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1, 2;
+-- 4. Constraints and indexes (compare with the CREATE TABLE / CREATE INDEX text and with KNOWN_CONSTRAINTS)
+SELECT conrelid::regclass, conname, contype, pg_get_constraintdef(oid) FROM pg_constraint
+ WHERE connamespace = 'upliftra'::regnamespace ORDER BY 1, 2;
+SELECT indexrelid::regclass, pg_get_indexdef(indexrelid) FROM pg_index
+ WHERE indrelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'upliftra'::regnamespace) ORDER BY 1;
+-- 5. Effective ACLs: schema, every table, every column (grantee 0 is PUBLIC; only the owner and the runtime role may appear)
+SELECT nspname, nspowner::regrole, nspacl FROM pg_namespace WHERE nspname = 'upliftra';
+SELECT c.relname, c.relacl FROM pg_class c WHERE c.relnamespace = 'upliftra'::regnamespace ORDER BY 1;
+SELECT c.relname, a.attname, a.attacl FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid
+ WHERE c.relnamespace = 'upliftra'::regnamespace AND a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL ORDER BY 1, 2;
+-- 6. Default privileges, global (defaclnamespace = 0) and schema-specific: none expected for the migrator or for schema upliftra
+SELECT defaclrole::regrole, CASE WHEN defaclnamespace = 0 THEN '(global)' ELSE defaclnamespace::regnamespace::text END AS scope,
+       defaclobjtype, defaclacl FROM pg_default_acl ORDER BY 1, 2, 3;
+-- 7. Role memberships, both directions, direct and indirect
+--    7a. Held BY the approved roles: expected zero rows
+SELECT m.member::regrole, m.roleid::regrole, m.inherit_option, m.set_option, m.admin_option FROM pg_auth_members m
+ WHERE m.member IN ('upliftra_test_migrator'::regrole, 'upliftra_test_user'::regrole);
+--    7b. Transitive reach of the approved roles: expected zero rows
+SELECT r.rolname, r.rolsuper, r.rolcreaterole, r.rolcreatedb, r.rolreplication, r.rolbypassrls FROM pg_roles r
+ WHERE r.rolname NOT IN ('upliftra_test_migrator', 'upliftra_test_user')
+   AND (pg_has_role('upliftra_test_migrator', r.oid, 'MEMBER') OR pg_has_role('upliftra_test_user', r.oid, 'MEMBER'));
+--    7c. Held IN the approved roles: expected only SUPERUSER or CREATEROLE administrators (on Supabase, postgres)
+SELECT m.roleid::regrole AS approved_role, m.member::regrole, r.rolsuper, r.rolcreaterole, m.inherit_option, m.set_option, m.admin_option
+  FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.member
+ WHERE m.roleid IN ('upliftra_test_migrator'::regrole, 'upliftra_test_user'::regrole);
+--    7d. Every role that reaches either approved role by any chain (superset of 7c, follows indirect paths)
+SELECT r.rolname, r.rolsuper, r.rolcreaterole FROM pg_roles r
+ WHERE r.rolname NOT IN ('upliftra_test_migrator', 'upliftra_test_user')
+   AND (pg_has_role(r.oid, 'upliftra_test_migrator'::regrole, 'MEMBER') OR pg_has_role(r.oid, 'upliftra_test_user'::regrole, 'MEMBER'));
+-- 8. Collation of the canonical email columns (expect "C")
+SELECT attrelid::regclass, attname, attcollation::regcollation FROM pg_attribute
+ WHERE attrelid IN ('upliftra.accounts'::regclass, 'upliftra.account_tokens'::regclass, 'upliftra.registration_intents'::regclass) AND attname = 'email';
+```
+
+The cloud project is verified with the same queries over the migrator's
+direct connection; `information_schema` is not needed anywhere, so
+restricted views on Supabase do not matter. In addition the owner verifies
+in the Supabase dashboard that the Data API's exposed schemas do not
+include `upliftra` (and that the GraphQL endpoint, if enabled, exposes
+nothing from it), so that the runtime role over the pooler remains the
+only path to the data. None of these checks is run by the repository's
+tests or by any script; they are executed by the owner, and their results
+are recorded as owner-confirmed manual verification, separately from the
+offline results.
 
 ## Lifecycle
 
@@ -313,9 +877,11 @@ src/
   server.ts             startServer(): listen and graceful shutdown
   config/env.ts         validated configuration (parseEnv)
   db/config.ts          database configuration and approved identities
+  db/constants.ts       schema vocabularies, limits, privilege matrix, constraint names
+  db/schema/            Drizzle mirror of the migrations (namespace.ts, one module per table, index.ts)
   db/tls.ts             verified-TLS options from a CA file
-  db/pool.ts            pool, Drizzle, readiness probe, close
-  db/testGuard.ts       fail-closed identity checks for the integration test
+  db/pool.ts            pool, Drizzle (typed with the mirror), readiness probe, close
+  db/testGuard.ts       fail-closed identity checks for the integration tests
   modules/readiness/    GET /ready
   lib/logger.ts         pino logger factory and redaction paths
   lib/errors.ts         AppError and the error response type
@@ -323,7 +889,9 @@ src/
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point (no endpoints yet)
+db/migrations/          0001..0007 plain-SQL migrations + journal.json (authoritative schema)
 tests/                  offline node:test + supertest suites
+                        (db-schema, db-migrations, errors-database cover Phase 7B3-B)
 tests/support/          offline network guard preloaded by npm test
-tests/integration/      owner-run local database test (npm run test:db)
+tests/integration/      owner-run local database tests (npm run test:db, npm run test:db:schema)
 ```

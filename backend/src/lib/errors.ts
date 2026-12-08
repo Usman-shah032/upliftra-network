@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isKnownConstraintName, KNOWN_CONSTRAINTS, type AccountTableName, type KnownConstraintName } from '../db/constants.js'
 
 /**
  * Expected, safe-to-expose application errors, plus the safe diagnostic view
@@ -65,6 +66,8 @@ export interface SafeErrorDiagnostic {
   readonly errorClass?: string
   /** `AppError.code`, a body-parser type, a PostgreSQL SQLSTATE from `KNOWN_DATABASE_CODES`, or a Node system code from `KNOWN_SYSTEM_CODES`. */
   readonly code?: string
+  /** Name of the violated constraint, only when it is one of `KNOWN_CONSTRAINTS`. */
+  readonly constraint?: KnownConstraintName
   readonly status?: number
   /** Number of chained `cause` values (bounded); their contents are never logged. */
   readonly causeDepth?: number
@@ -111,15 +114,71 @@ export const KNOWN_DATABASE_CODES: ReadonlySet<string> = new Set([
   '08001', // sqlclient_unable_to_establish_sqlconnection
   '08003', // connection_does_not_exist
   '08006', // connection_failure
+  '23503', // foreign_key_violation
+  '23505', // unique_violation
+  '23514', // check_violation
   '28000', // invalid_authorization_specification
   '28P01', // invalid_password
   '3D000', // invalid_catalog_name (database does not exist)
+  '40001', // serialization_failure
+  '40P01', // deadlock_detected
   '42501', // insufficient_privilege
   '53300', // too_many_connections
   '57014', // query_canceled (statement_timeout)
   '57P01', // admin_shutdown
   '57P03', // cannot_connect_now
 ])
+
+export type DatabaseErrorCategory =
+  | 'unique_violation'
+  | 'foreign_key_violation'
+  | 'check_violation'
+  | 'serialization_failure'
+  | 'deadlock_detected'
+
+/** Integrity and concurrency SQLSTATEs that application code may classify precisely. */
+export const DATABASE_ERROR_CATEGORIES: ReadonlyMap<string, DatabaseErrorCategory> = new Map([
+  ['23505', 'unique_violation'],
+  ['23503', 'foreign_key_violation'],
+  ['23514', 'check_violation'],
+  ['40001', 'serialization_failure'],
+  ['40P01', 'deadlock_detected'],
+])
+
+export interface DatabaseErrorClassification {
+  readonly code: string
+  readonly category: DatabaseErrorCategory
+  /** Present only when the driver reported a constraint name that the migrations created. */
+  readonly constraint?: KnownConstraintName
+  /** Table owning `constraint`, from the same registry. */
+  readonly table?: AccountTableName
+  /** Serialization failures and deadlocks may be retried by the caller; integrity violations never. */
+  readonly retryable: boolean
+}
+
+/**
+ * Precise internal classification of an integrity or concurrency failure
+ * raised by PostgreSQL. Returns `undefined` for anything else, including
+ * errors that merely carry a `code` property of another kind.
+ *
+ * A unique violation is classified by its constraint name, never assumed to
+ * be an email conflict: `sessions_token_hash_key`, `account_tokens_token_hash_key`,
+ * `account_tokens_one_live_per_purpose`, `account_roles_pkey` and
+ * `accounts_email_key` are all 23505. Public responses never carry any of
+ * this; callers map the classification to generic application behaviour.
+ */
+export function classifyDatabaseError(value: unknown): DatabaseErrorClassification | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const err = value as ErrorLike
+  if (typeof err.code !== 'string') return undefined
+  const category = DATABASE_ERROR_CATEGORIES.get(err.code)
+  if (!category) return undefined
+  const base = { code: err.code, category, retryable: category === 'serialization_failure' || category === 'deadlock_detected' }
+  if (isKnownConstraintName(err.constraint)) {
+    return { ...base, constraint: err.constraint, table: KNOWN_CONSTRAINTS[err.constraint].table }
+  }
+  return base
+}
 
 /** body-parser error types this API maps; used both for responses and for logging. */
 export const PARSER_ERROR_TYPES: ReadonlySet<string> = new Set([
@@ -147,6 +206,7 @@ interface ErrorLike {
   readonly status?: unknown
   readonly statusCode?: unknown
   readonly code?: unknown
+  readonly constraint?: unknown
   readonly cause?: unknown
   readonly stack?: unknown
   readonly constructor?: unknown
@@ -184,7 +244,13 @@ export function describeError(value: unknown): SafeErrorDiagnostic {
   }
 
   if (typeof tagged.code === 'string' && KNOWN_DATABASE_CODES.has(tagged.code)) {
-    return { kind: 'database', code: tagged.code, ...withCauseDepth(value), ...withLocation(value.stack) }
+    return {
+      kind: 'database',
+      code: tagged.code,
+      ...withKnownConstraint(tagged),
+      ...withCauseDepth(value),
+      ...withLocation(value.stack),
+    }
   }
 
   return {
@@ -212,6 +278,11 @@ function withStatus(err: ErrorLike): { status?: number } {
 function knownErrorClass(error: Error): string {
   const name = (error.constructor as { name?: unknown } | undefined)?.name
   return typeof name === 'string' && KNOWN_ERROR_CLASSES.has(name) ? name : 'Error'
+}
+
+/** The constraint name is logged only when the migrations created it; any other value is dropped unseen. */
+function withKnownConstraint(err: ErrorLike): { constraint?: KnownConstraintName } {
+  return isKnownConstraintName(err.constraint) ? { constraint: err.constraint } : {}
 }
 
 function withSystemCode(err: ErrorLike): { code?: string } {

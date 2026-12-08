@@ -1,0 +1,3 @@
+# Migration SQL must be byte-stable: the journal records SHA-256 digests of these files.
+# Scoped to the migrations directory only; no other path is normalised by this file.
+backend/db/migrations/** text eol=lf
