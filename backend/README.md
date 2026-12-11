@@ -12,14 +12,21 @@ account schema as reviewed files: seven plain-SQL migrations under
 `db/migrations/` (not applied anywhere yet), a typed Drizzle mirror under
 `src/db/schema/`, and the offline tests that keep them consistent. The
 email-first registration correction of 8 December 2026 added
-`registration_intents` and removed the unverified-account state. There
-is still no data access: no query runs until a later approved phase.
+`registration_intents` and removed the unverified-account state.
 
-**Not available yet:** application schema, accounts, sessions,
-authentication, authorization, email, dashboards. The `/api/v1` prefix is
-mounted but has no endpoints. Nothing here should be described as
-production-ready until those pieces exist with their own protections
-(CSRF, rate limiting, password hashing, session security).
+Phase 7C (10-11 December 2026) added the authentication backend on top of
+that schema: e-mail-first registration, login with host-only session
+cookies, logout, `GET /me`, and password reset, under `/api/v1/auth`. The
+implementation is complete and covered by offline tests; it has **not yet
+been exercised against a real PostgreSQL database**, which remains an
+owner-run step (see "Authentication" below). The frontend does not call
+these endpoints yet.
+
+**Not available yet:** authorization beyond "signed in", password change,
+account deactivation, role approval, retention and purge jobs, a real e-mail
+provider, dashboards. Nothing here should be described as production-ready
+until the live verification has been done and a production e-mail provider
+and finalised legal versions are configured.
 
 ## Commands
 
@@ -101,10 +108,22 @@ its default. Summary:
 | `LOG_LEVEL` | `info` | pino level or `silent` |
 | `TRUST_PROXY` | `false` | `false` or a hop count; `true` is rejected |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | 1000-120000 |
+| `LEGAL_TERMS_VERSION` | `2026-12-draft` outside production; **required in production** | 1-64 chars `[A-Za-z0-9._-]`, starting alphanumeric; a value containing `draft` is refused in production |
+| `LEGAL_PRIVACY_VERSION` | same as above | same rule |
+| `EMAIL_PROVIDER` | none | `file` only, and only outside production; production fails closed until a real provider exists |
+| `EMAIL_FROM` | none | bare ASCII address (`local@domain`), required when `EMAIL_PROVIDER=file` |
+| `EMAIL_OUTBOX_DIR` | none | absolute directory for the file outbox; must not lie inside `frontend/`, `backend/dist`, `backend/src`, `backend/db` or `node_modules`; required when `EMAIL_PROVIDER=file` |
 
-Validation happens once at startup (`src/config/env.ts`). Empty values count
-as unset. An invalid value aborts startup with exit code 1 and a log line
-listing the offending variable names and rules, never the values.
+Validation happens once at startup (`src/config/env.ts`, `src/auth/config.ts`,
+`src/email/config.ts`). Empty values count as unset. An invalid value aborts
+startup with exit code 1 and a log line listing the offending variable names
+and rules, never the values.
+
+The session cookie's `Secure` attribute is derived from `APP_ORIGIN`, not
+configured separately: an `https://` origin always sets it; an `http://`
+origin is accepted only outside production and only for a loopback host
+(`localhost`, `127.0.0.1`, `[::1]`), where the attribute is omitted so the
+browser will store the cookie. Any other `http://` origin is a startup error.
 
 ### Database variables
 
@@ -162,11 +181,131 @@ administrator credentials never go in either file: the API cannot use them.
 |---|---|
 | `GET /health` | Liveness: `200 { "success": true, "message": "Upliftra Network API is running." }`. It proves the process serves HTTP and nothing more; it never touches the database. |
 | `GET /ready` | Readiness: one bounded `SELECT 1` through the managed pool. `200 {"status":"ready","checks":{"database":"ok"}}` on success; `503` with the standard error body and code `NOT_READY` when the check fails, times out (2 s), the server is shutting down, or no database is attached. Both responses carry `Cache-Control: no-store` and never include host, user, version, SQL or exception text. |
-| `/api/v1/*` | Reserved for versioned endpoints. Currently every path returns the JSON 404 below. |
+| `/api/v1/auth/*` | Authentication (Phase 7C); see the table in "Authentication" below. |
+| `/api/v1/*` | Every other path returns the JSON 404 below. |
 
 Startup does not query the database. An unreachable database therefore
 shows as `503` on `/ready` rather than a failed start, so the process can
 be observed and the database fixed without a restart.
+
+## Authentication
+
+All routes live under `/api/v1/auth`. Bodies are JSON (`application/json`);
+unknown fields are rejected. Every response carries `Cache-Control: no-store`.
+The lifetimes, token policy and table privileges are the approved ones in
+`src/db/constants.ts`; the password and rate-limit policy is in
+`src/auth/policy.ts`.
+
+| Method and path | Body | Success | Notes |
+|---|---|---|---|
+| `POST /register/start` | `{ email }` | `202 { "accepted": true }` | Always the same answer. Creates or refreshes the single `registration_intents` row and e-mails the link only when one was issued (60 s cooldown, at most 5 links per 60-minute window; an existing account gets a `registration_duplicate` event and no e-mail). |
+| `POST /register/resend` | `{ email }` | `202` | Identical to `/start`; exists so the UI can label it honestly. |
+| `POST /register/complete` | `{ token, displayName, category, password, acceptLegal: true }` | `201 { account }` | Consumes the proof, creates the account, password, pending role request (mentor, recruiter) and events in one transaction. **Does not create a session**; the user signs in afterwards. |
+| `POST /login` | `{ email, password, rememberMe? }` | `200 { account, session }` + cookie | `401 INVALID_CREDENTIALS` for an unknown address or wrong password (same message); `403 ACCOUNT_INACTIVE` for suspended or deactivated accounts after the password verified. |
+| `GET /me` | none | `200 { account, session }` | `401 AUTHENTICATION_REQUIRED` without a live session; a dead cookie is cleared. |
+| `POST /logout` | none required | `204` + cleared cookie | Revokes the current session. A body-less request is accepted; the Origin check still applies. |
+| `POST /logout-all` | none required | `204` + cleared cookie | Revokes every session of the account. |
+| `POST /password/forgot` | `{ email }` | `202 { "accepted": true }` | Always the same answer; an unknown or inactive account gets no e-mail. Issuing a new token supersedes the previous live one. |
+| `POST /password/reset` | `{ token, password }` | `204` + cleared cookie | Replaces the password, revokes every session and consumes the token in one transaction. `400 RESET_TOKEN_INVALID` for a used, superseded, expired or unknown token. |
+
+`account` is `{ id, email, displayName, category, status, createdAt }`;
+`session` is `{ remembered, createdAt, expiresAt }`. Additional error codes:
+`VALIDATION_FAILED` (400, with `details`), `PASSWORD_REJECTED` (400, with a
+`details` entry naming the rule), `REGISTRATION_TOKEN_INVALID` (400),
+`ACCOUNT_EXISTS` (409, an account was created for the address while the
+proof was pending; the proof is kept), `ORIGIN_NOT_TRUSTED` (403),
+`RATE_LIMITED` (429 with `Retry-After`), `SERVER_BUSY` (503 with
+`Retry-After`, the hashing queue is full).
+
+E-mail links point at the existing frontend routes
+`/verify-email#t=<token>` (registration) and `/reset-password#t=<token>`
+(reset). The approved design names `/register/complete`; the route is
+changed together with the frontend integration, in `src/auth/policy.ts`.
+
+### Sessions and cookies
+
+- The session token is 32 random bytes (base64url in the cookie); only its
+  SHA-256 is stored. Lifetimes: 2 h idle / 24 h absolute, or 7 d idle / 30 d
+  absolute with `rememberMe`; `last_seen_at` is touched at most every 5 min.
+- The cookie `upliftra_session` is host-only (no `Domain`), `HttpOnly`,
+  `SameSite=Lax`, `Path=/`, `Secure` per the `APP_ORIGIN` rule above.
+  Remembered sessions carry `Max-Age`; others are session cookies. Clearing
+  uses the same attributes.
+- Every request re-checks revocation, idle and absolute expiry, and the
+  account status, so a suspension takes effect on the next request.
+
+### Cross-site request forgery
+
+The frontend and API share one origin (Vite proxy in development, same-origin
+routing in production). Three independent controls apply to every
+state-changing auth route: JSON-only bodies (no form encodings are parsed),
+`SameSite=Lax` on the cookie, and an exact trusted-origin check. The check
+accepts a request only when its `Origin` header equals `APP_ORIGIN` exactly
+or, when no `Origin` is sent, its `Referer` parses to that origin. Missing,
+`null`, duplicated or foreign values are refused with `403
+ORIGIN_NOT_TRUSTED`. `GET /me` is a read and is not subject to the check.
+
+### Passwords
+
+- 15-128 Unicode code points after NFC normalisation, at most 512 UTF-8
+  bytes, no C0/C1 control characters; spaces and any script are allowed and
+  there are no composition rules. Over-long input is rejected, never
+  truncated. The same normalisation runs before hashing and before
+  verification.
+- An offline blocklist refuses a curated list of common passwords and
+  product terms, passwords containing the user's e-mail address or display
+  name, and trivial repetitions or sequences. **Limitation:** the list is
+  curated and short, not a breach corpus, and there is no online lookup;
+  it catches the obvious, not the merely weak.
+- Hashing is native asynchronous scrypt, N=2^17, r=8, p=1, 16-byte salt,
+  32-byte key, stored as `$scrypt$ln=17,r=8,p=1$<salt>$<key>`. Stored
+  hashes are parsed strictly and the parameters must be on the allowlist
+  before any verification runs. At most 2 derivations run concurrently
+  and 16 wait; beyond that the request gets `503 SERVER_BUSY`.
+- Unknown addresses get an equal-cost dummy derivation so the obvious
+  timing difference is removed. **This does not make the response time
+  indistinguishable**: database lookups, queueing and the network still
+  vary, and no such guarantee is claimed.
+- Login re-reads the stored hash inside the session-creating transaction
+  under an account row lock and refuses if it changed since verification.
+
+### Rate limiting
+
+In-memory sliding windows, keyed by `req.ip` (which honours `TRUST_PROXY`;
+forwarded headers are never read directly): 20 attempts per IP per 15 min
+on every credential-bearing or e-mail-sending route, 10 login attempts per
+address per 15 min, 5 link deliveries per address per 15 min, and a separate
+120 reads per IP per minute for `GET /me`, logout and logout-all so a
+locked-out attacker cannot also lock a signed-in user out of reads. Each
+limiter holds at most 10 000 keys and evicts the oldest. **Limitation:**
+the counters live in the process, so they reset on restart and are not
+shared between processes; multi-instance deployment needs a shared store.
+
+### E-mail
+
+`src/email/` is a provider-independent interface. Two implementations
+exist: a fake for tests and a **development-only file outbox** that writes
+each message as a text file into `EMAIL_OUTBOX_DIR` (exclusive create,
+never overwritten; on POSIX the directory is created `0700` and files
+`0600`, on Windows those modes are ignored and the directory's own ACL is
+the access control, so keep it in a private location). The outbox is enabled only by
+an explicit `EMAIL_PROVIDER=file` outside production; production refuses to
+start until a real provider is implemented. Message bodies, links and
+tokens are never logged; a delivery failure is logged as a warning with the
+operation name only, and the client still gets the same `202`. Messages
+are handed to the provider only after the database transaction committed.
+`backend/.outbox/` is the suggested location and is Git-ignored.
+
+### What the offline tests do and do not prove
+
+`tests/auth-store-drizzle.test.ts` drives the real Drizzle store against a
+recording fake pool and asserts the exact SQL, parameter order, lock
+clauses, `BEGIN`/`COMMIT`/`ROLLBACK` sequencing, client release, the
+absence of `RETURNING` on `account_events`, the two-column `account_roles`
+insert, and that every statement stays inside the runtime privilege
+matrix. It does **not** prove how PostgreSQL executes those statements:
+locking, constraint behaviour, grants and transaction semantics are
+verified only by the owner-run live step, which has not happened yet.
 
 ## Response conventions
 
@@ -430,10 +569,12 @@ be read, updated or deleted, by whom and when, remains application
 authorization. The matrix limits the blast radius of a compromised
 credential; it does not make the application safe.
 
-### Email-first registration (schema in place; endpoints are a later phase)
+### Email-first registration
 
 Ownership of the address is proven before any account, password, role
-request or legal record exists. The approved flow (8 December 2026):
+request or legal record exists. The approved flow (8 December 2026) is
+implemented in Phase 7C under `/api/v1/auth` (the paths below are the
+design names; the mounted ones are in "Authentication" above):
 
 1. `POST /api/auth/register/start` with an email. The handler canonicalises
    the address, and either records `registration_duplicate` for an
@@ -883,15 +1024,36 @@ src/
   db/pool.ts            pool, Drizzle (typed with the mirror), readiness probe, close
   db/testGuard.ts       fail-closed identity checks for the integration tests
   modules/readiness/    GET /ready
+  modules/auth/router.ts /api/v1/auth routes
+  auth/policy.ts        password, scrypt, hashing-queue and rate-limit policy, cookie name, link paths
+  auth/password.ts      NFC policy check, PHC format, scrypt hasher with dummy verification
+  auth/blocklist.ts     offline common-password and context blocklist (commonPasswords.ts holds the list)
+  auth/tokens.ts        opaque tokens: generate, parse, SHA-256
+  auth/cookies.ts       session cookie set / clear / read
+  auth/trustedOrigin.ts exact Origin / Referer check for state-changing routes
+  auth/rateLimit.ts     bounded in-memory sliding-window limiters
+  auth/validation.ts    zod request schemas and the VALIDATION_FAILED mapping
+  auth/store.ts         AuthStore interface (what the services need from storage)
+  auth/store.drizzle.ts Drizzle implementation: transactions, locks, outcome mapping
+  auth/services.ts      registration, session and password-reset services
+  auth/config.ts        LEGAL_* parsing and the cookie Secure rule
+  auth/module.ts        wires store, hasher, e-mail, limiters into one AuthModule
+  auth/workLimiter.ts   admission control for hashing
+  email/                EmailSender interface, fake, file outbox, templates, EMAIL_* parsing
+  middleware/authenticate.ts
+                        resolves the cookie into res.locals.auth; requireAuthenticated
+  lib/clock.ts          injectable clock (manual clock in tests)
   lib/logger.ts         pino logger factory and redaction paths
   lib/errors.ts         AppError and the error response type
   middleware/           requestId, httpLogger, corsPolicy, requireJson,
                         notFound, errorHandler
   modules/health/       GET /health
-  api/v1/router.ts      /api/v1 mount point (no endpoints yet)
+  api/v1/router.ts      /api/v1 mount point
 db/migrations/          0001..0007 plain-SQL migrations + journal.json (authoritative schema)
 tests/                  offline node:test + supertest suites
-                        (db-schema, db-migrations, errors-database cover Phase 7B3-B)
-tests/support/          offline network guard preloaded by npm test
+                        (db-schema, db-migrations, errors-database cover Phase 7B3-B;
+                        auth-*, email cover Phase 7C)
+tests/support/          offline network guard preloaded by npm test; memory auth store,
+                        fake pg pool and fake hasher for the Phase 7C suites
 tests/integration/      owner-run local database tests (npm run test:db, npm run test:db:schema)
 ```

@@ -1,6 +1,7 @@
 import express, { type Express } from 'express'
 import helmet from 'helmet'
 import { API_V1_PREFIX, createApiV1Router } from './api/v1/router.js'
+import type { AuthModule } from './auth/module.js'
 import type { AppConfig } from './config/env.js'
 import type { Logger } from './lib/logger.js'
 import { corsPolicy } from './middleware/corsPolicy.js'
@@ -28,6 +29,12 @@ export interface CreateAppOptions {
    */
   readonly database?: ReadinessDependency
   /**
+   * Authentication module (store, services, limiters, cookie policy). Built
+   * by `index.ts` from the database handle and configuration; when absent
+   * no `/api/v1/auth` route exists.
+   */
+  readonly auth?: AuthModule
+  /**
    * Test hook: mounts extra routes after the real ones and before the 404 and
    * error handlers, so tests can exercise parsing and error paths without
    * adding fake endpoints to the API.
@@ -49,7 +56,7 @@ export interface CreateAppOptions {
  *  7. JSON 404
  *  8. JSON error handler
  */
-export function createApp({ config, logger, database, configureTestRoutes }: CreateAppOptions): Express {
+export function createApp({ config, logger, database, auth, configureTestRoutes }: CreateAppOptions): Express {
   const app = express()
 
   app.disable('x-powered-by')
@@ -74,7 +81,7 @@ export function createApp({ config, logger, database, configureTestRoutes }: Cre
 
   app.use(createHealthRouter())
   app.use(createReadinessRouter(database))
-  app.use(API_V1_PREFIX, createApiV1Router())
+  app.use(API_V1_PREFIX, createApiV1Router({ auth }))
   configureTestRoutes?.(app)
 
   app.use(notFound())

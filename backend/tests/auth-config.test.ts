@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { resolve } from 'node:path'
+import { describe, it } from 'node:test'
+import { AUTH_ENV_VARIABLES, cookieSecureFor, parseAuthEnv } from '../src/auth/config.js'
+import { DEFAULT_DRAFT_LEGAL_VERSION } from '../src/auth/policy.js'
+import { EnvValidationError } from '../src/config/env.js'
+import { BACKEND_ROOT, forbiddenOutboxRoots, isAllowedOutboxDirectory, parseEmailEnv, REPOSITORY_ROOT } from '../src/email/config.js'
+
+function issues(fn: () => unknown): string[] {
+  try {
+    fn()
+  } catch (error) {
+    assert.ok(error instanceof EnvValidationError)
+    return error.issues.map((issue) => issue.variable)
+  }
+  assert.fail('expected EnvValidationError')
+}
+
+describe('parseAuthEnv', () => {
+  it('defaults both legal versions to the draft identifier outside production', () => {
+    const config = parseAuthEnv({}, 'development', 'http://localhost:5173')
+    assert.deepEqual(config, { legal: { termsVersion: DEFAULT_DRAFT_LEGAL_VERSION, privacyVersion: DEFAULT_DRAFT_LEGAL_VERSION }, cookieSecure: false })
+    assert.equal(DEFAULT_DRAFT_LEGAL_VERSION, '2026-12-draft')
+    assert.deepEqual(AUTH_ENV_VARIABLES, ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'])
+  })
+
+  it('accepts explicit versions matching the storage pattern and rejects others', () => {
+    const config = parseAuthEnv({ LEGAL_TERMS_VERSION: '2027-01', LEGAL_PRIVACY_VERSION: 'v2.1_final' }, 'development', 'http://localhost:5173')
+    assert.deepEqual(config.legal, { termsVersion: '2027-01', privacyVersion: 'v2.1_final' })
+    assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_TERMS_VERSION: '-bad' }, 'test', 'http://localhost:5173')), ['LEGAL_TERMS_VERSION'])
+    assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_PRIVACY_VERSION: 'x'.repeat(65) }, 'test', 'http://localhost:5173')), ['LEGAL_PRIVACY_VERSION'])
+    assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_PRIVACY_VERSION: 'has space' }, 'test', 'http://localhost:5173')), ['LEGAL_PRIVACY_VERSION'])
+  })
+
+  it('requires finalised versions in production', () => {
+    assert.deepEqual(issues(() => parseAuthEnv({}, 'production', 'https://app.example.test')), ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'])
+    assert.deepEqual(
+      issues(() => parseAuthEnv({ LEGAL_TERMS_VERSION: '2026-12-draft', LEGAL_PRIVACY_VERSION: 'DRAFT-2' }, 'production', 'https://app.example.test')),
+      ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'],
+    )
+    const config = parseAuthEnv({ LEGAL_TERMS_VERSION: '2027-01', LEGAL_PRIVACY_VERSION: '2027-01' }, 'production', 'https://app.example.test')
+    assert.deepEqual(config, { legal: { termsVersion: '2027-01', privacyVersion: '2027-01' }, cookieSecure: true })
+  })
+
+  it('omits Secure only for a loopback http origin outside production', () => {
+    assert.equal(cookieSecureFor('https://app.example.test', 'production'), true)
+    assert.equal(cookieSecureFor('https://localhost:5173', 'development'), true)
+    assert.equal(cookieSecureFor('http://localhost:5173', 'development'), false)
+    assert.equal(cookieSecureFor('http://127.0.0.1:5173', 'test'), false)
+    assert.equal(cookieSecureFor('http://[::1]:5173', 'test'), false)
+    assert.equal(cookieSecureFor('http://localhost:5173', 'production'), undefined)
+    assert.equal(cookieSecureFor('http://app.example.test', 'development'), undefined)
+    assert.equal(cookieSecureFor('http://localhost.evil.test:5173', 'development'), undefined)
+    assert.deepEqual(issues(() => parseAuthEnv({}, 'development', 'http://app.example.test')), ['APP_ORIGIN'])
+  })
+
+  it('never includes a supplied value in the error message', () => {
+    try {
+      parseAuthEnv({ LEGAL_TERMS_VERSION: 'secret value!' }, 'test', 'http://localhost:5173')
+    } catch (error) {
+      assert.ok(error instanceof EnvValidationError)
+      assert.ok(!error.message.includes('secret value'))
+      return
+    }
+    assert.fail('expected an error')
+  })
+})
+
+describe('parseEmailEnv', () => {
+  const outbox = resolve(BACKEND_ROOT, '.outbox')
+
+  it('requires an explicit provider and fails closed in production', () => {
+    assert.deepEqual(issues(() => parseEmailEnv({}, 'development')), ['EMAIL_PROVIDER'])
+    assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'smtp' }, 'development')), ['EMAIL_PROVIDER'])
+    assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'file', EMAIL_FROM: 'no-reply@example.test', EMAIL_OUTBOX_DIR: outbox }, 'production')), ['EMAIL_PROVIDER'])
+  })
+
+  it('accepts the file outbox with a bare address and an allowed absolute directory', () => {
+    const config = parseEmailEnv({ EMAIL_PROVIDER: 'file', EMAIL_FROM: 'no-reply@example.test', EMAIL_OUTBOX_DIR: outbox }, 'development')
+    assert.deepEqual(config, { provider: 'file', from: 'no-reply@example.test', directory: outbox })
+  })
+
+  it('rejects display-name senders, relative or served directories', () => {
+    assert.deepEqual(
+      issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'file', EMAIL_FROM: 'Upliftra <no-reply@example.test>', EMAIL_OUTBOX_DIR: outbox }, 'development')),
+      ['EMAIL_FROM'],
+    )
+    assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'file', EMAIL_FROM: 'no-reply@example.test', EMAIL_OUTBOX_DIR: '.outbox' }, 'development')), ['EMAIL_OUTBOX_DIR'])
+    assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'file' }, 'test')), ['EMAIL_FROM', 'EMAIL_OUTBOX_DIR'])
+    for (const root of forbiddenOutboxRoots()) {
+      assert.equal(isAllowedOutboxDirectory(root), false, root)
+      assert.equal(isAllowedOutboxDirectory(resolve(root, 'mail')), false, root)
+    }
+    assert.equal(isAllowedOutboxDirectory(resolve(REPOSITORY_ROOT, 'frontend', 'public', 'mail')), false)
+    assert.equal(isAllowedOutboxDirectory(resolve(BACKEND_ROOT, 'dist-mail')), true, 'a sibling that merely shares a prefix is fine')
+    assert.equal(isAllowedOutboxDirectory(resolve(BACKEND_ROOT, 'src', '..outbox')), false, 'a name beginning with two dots is still inside')
+    assert.equal(isAllowedOutboxDirectory(resolve(BACKEND_ROOT, 'src', '..', '.outbox')), true, 'a real parent step leaves the root')
+    assert.equal(isAllowedOutboxDirectory(outbox), true)
+  })
+})

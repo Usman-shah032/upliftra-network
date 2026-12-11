@@ -3,11 +3,12 @@ import { spawn } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
-import { describe, it } from 'node:test'
+import { after, before, describe, it } from 'node:test'
 import { startServer } from '../src/server.js'
 import {
   captureLogs,
   CHILD_DATABASE_ENV,
+  createChildEmailEnv,
   createIsolatedChildEnv,
   createIsolatedWorkdir,
   createTestApp,
@@ -199,12 +200,21 @@ function runEntry(
 }
 
 describe('entry point (child process)', () => {
+  let CHILD_EMAIL_ENV: Record<string, string> = {}
+  let cleanupEmailEnv = () => {}
+  before(() => {
+    const created = createChildEmailEnv()
+    CHILD_EMAIL_ENV = created.env
+    cleanupEmailEnv = created.cleanup
+  })
+  after(() => cleanupEmailEnv())
+
   it('starts, answers health with request id and security headers, and stops', async () => {
     const port = await getFreePort()
     // The child builds a pg pool from the dummy local-test variables but is
     // never asked for /ready, so it opens no database connection.
     const run = await runEntry(
-      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', APP_ORIGIN: 'http://localhost:5173', ...CHILD_DATABASE_ENV },
+      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', APP_ORIGIN: 'http://localhost:5173', ...CHILD_DATABASE_ENV, ...CHILD_EMAIL_ENV },
       async (p) => {
         const res = await fetch(`http://127.0.0.1:${p}/health`)
         assert.equal(res.status, 200)
@@ -253,7 +263,7 @@ describe('entry point (child process)', () => {
       // test harness after startup, so no test hook exists in production code.
       const script = `import(${JSON.stringify(ENTRY_PATH.href)}); setTimeout(() => { ${trigger} }, 1200)`
       const run = await runEntry(
-        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
+        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV, ...CHILD_EMAIL_ENV },
         undefined,
         ['--input-type=module', '-e', script],
       )
@@ -274,7 +284,7 @@ describe('entry point (child process)', () => {
   it('ignores a synthetic .env placed in its working directory', async () => {
     const port = await getFreePort()
     const run = await runEntry(
-      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
+      { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV, ...CHILD_EMAIL_ENV },
       async (p) => {
         assert.equal((await fetch(`http://127.0.0.1:${p}/health`)).status, 200)
       },
@@ -298,7 +308,7 @@ describe('entry point (child process)', () => {
     process.env['DATABASE_URL'] = 'postgres://sentinel:sentinel-parent-url@127.0.0.1:5432/x'
     try {
       const run = await runEntry(
-        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV },
+        { NODE_ENV: 'test', PORT: String(port), HOST: '127.0.0.1', LOG_LEVEL: 'info', ...CHILD_DATABASE_ENV, ...CHILD_EMAIL_ENV },
         async (p) => {
           assert.equal((await fetch(`http://127.0.0.1:${p}/health`)).status, 200)
         },
@@ -326,7 +336,7 @@ describe('entry point (child process)', () => {
   })
 
   it('refuses to start with ambient PostgreSQL variables present', async () => {
-    const run = await runEntry({ NODE_ENV: 'test', PORT: '5999', HOST: '127.0.0.1', ...CHILD_DATABASE_ENV, PGPASSWORD: 'dummy-ambient-pg-secret' })
+    const run = await runEntry({ NODE_ENV: 'test', PORT: '5999', HOST: '127.0.0.1', ...CHILD_DATABASE_ENV, ...CHILD_EMAIL_ENV, PGPASSWORD: 'dummy-ambient-pg-secret' })
     assert.equal(run.code, 1)
     assert.ok(run.output.includes('"PGPASSWORD"'), run.output)
     assert.ok(!run.output.includes('dummy-ambient-pg-secret'))

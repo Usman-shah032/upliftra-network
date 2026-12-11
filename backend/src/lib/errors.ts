@@ -21,12 +21,15 @@ export interface ErrorDetail {
 export interface AppErrorOptions {
   readonly details?: readonly ErrorDetail[]
   readonly cause?: unknown
+  /** Response headers to set with the error (for example `Retry-After` on 429 and 503). */
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 export class AppError extends Error {
   readonly code: string
   readonly statusCode: number
   readonly details: readonly ErrorDetail[] | undefined
+  readonly headers: Readonly<Record<string, string>> | undefined
 
   constructor(code: string, statusCode: number, message: string, options: AppErrorOptions = {}) {
     super(message, options.cause === undefined ? undefined : { cause: options.cause })
@@ -34,6 +37,7 @@ export class AppError extends Error {
     this.code = code
     this.statusCode = statusCode
     this.details = options.details
+    this.headers = options.headers
   }
 }
 

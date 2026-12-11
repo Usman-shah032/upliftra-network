@@ -1,11 +1,12 @@
 import type { Express } from 'express'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Writable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { createApp } from '../src/app.js'
+import { createAuthModule, type AuthModule } from '../src/auth/module.js'
 import type { AppConfig } from '../src/config/env.js'
 import type { DatabaseConfig } from '../src/db/config.js'
 import type { PoolClientLike, PoolLike } from '../src/db/pool.js'
@@ -13,6 +14,10 @@ import { createLogger, type Logger } from '../src/lib/logger.js'
 import { AppError } from '../src/lib/errors.js'
 import { requireJson } from '../src/middleware/requireJson.js'
 import type { ReadinessDependency } from '../src/modules/readiness/router.js'
+import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.js'
+import { createManualClock, type ManualClock } from '../src/lib/clock.js'
+import { createFakeHasher, type FakeHasher } from './support/fake-hasher.js'
+import { MemoryAuthStore } from './support/memory-auth-store.js'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
 
@@ -115,6 +120,8 @@ export interface TestApp {
 export interface TestAppOptions {
   /** Readiness dependency for `/ready`; omitted means no database is attached. */
   readonly database?: ReadinessDependency
+  /** Authentication module; omitted means no `/api/v1/auth` routes. */
+  readonly auth?: AuthModule
 }
 
 export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestAppOptions = {}): TestApp {
@@ -123,9 +130,58 @@ export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestA
     config: testConfig(overrides),
     logger: logs.logger,
     database: options.database,
+    auth: options.auth,
     configureTestRoutes: testRoutes,
   })
   return { app, logs }
+}
+
+/* ------------------------------------------------------------------------ */
+/* Authentication harness: memory store, fake hasher, fake e-mail, clock     */
+/* ------------------------------------------------------------------------ */
+
+export const TEST_LEGAL = { termsVersion: '2026-12-draft', privacyVersion: '2026-12-draft' } as const
+export const TEST_EPOCH = new Date('2026-12-10T10:00:00.000Z')
+
+export interface AuthHarness extends TestApp {
+  readonly store: MemoryAuthStore
+  readonly email: FakeEmailSender
+  readonly hasher: FakeHasher
+  readonly clock: ManualClock
+  readonly module: AuthModule
+}
+
+export interface AuthHarnessOptions {
+  readonly cookieSecure?: boolean
+  readonly appOrigin?: string
+  readonly limiters?: Parameters<typeof createAuthModule>[0]['limiters']
+}
+
+export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness {
+  const clock = createManualClock(TEST_EPOCH)
+  const store = new MemoryAuthStore(clock)
+  const email = createFakeEmailSender()
+  const hasher = createFakeHasher()
+  const appOrigin = options.appOrigin ?? TEST_ORIGIN
+  const module = createAuthModule({
+    store,
+    email,
+    hasher,
+    clock,
+    appOrigin,
+    legal: TEST_LEGAL,
+    cookieSecure: options.cookieSecure ?? false,
+    limiters: options.limiters,
+  })
+  const base = createTestApp({ appOrigin }, { auth: module })
+  return { ...base, store, email, hasher, clock, module }
+}
+
+/** Reads the raw token out of the first fake e-mail's link fragment. */
+export function tokenFromEmail(text: string): string {
+  const match = /#t=([A-Za-z0-9_-]{43})/.exec(text)
+  if (!match) throw new Error('no token link in e-mail text')
+  return match[1] as string
 }
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -226,6 +282,20 @@ export const CHILD_DATABASE_ENV: Record<string, string> = {
   DATABASE_USER: 'upliftra_test_user',
   DATABASE_PASSWORD: 'dummy-child-password-not-real',
   DATABASE_SSL_MODE: 'disable',
+}
+
+/**
+ * Synthetic e-mail configuration for the same child: the file outbox in a
+ * temporary directory outside the tree. Nothing is ever sent, and the entry
+ * point creates the directory only when a message is written. The caller
+ * owns the directory: create it in a `before` hook and remove it in `after`.
+ */
+export function createChildEmailEnv(): { env: Record<string, string>; cleanup: () => void } {
+  const directory = mkdtempSync(join(tmpdir(), 'upliftra-child-outbox-'))
+  return {
+    env: { EMAIL_PROVIDER: 'file', EMAIL_FROM: 'no-reply@upliftra.test', EMAIL_OUTBOX_DIR: directory },
+    cleanup: () => rmSync(directory, { recursive: true, force: true }),
+  }
 }
 
 export interface FakePoolOptions {

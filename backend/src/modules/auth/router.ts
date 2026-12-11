@@ -1,0 +1,137 @@
+import { Router, type Request, type RequestHandler, type Response } from 'express'
+import { clearSessionCookie, setSessionCookie } from '../../auth/cookies.js'
+import type { AuthModule } from '../../auth/module.js'
+import { enforceLimit, rateLimitByClient } from '../../auth/rateLimit.js'
+import { clientIp, clientUserAgent } from '../../auth/request.js'
+import type { AccountRecord, SessionRecord } from '../../auth/store.js'
+import { trustedOrigin } from '../../auth/trustedOrigin.js'
+import {
+  forgotPasswordBodySchema,
+  loginBodySchema,
+  parseBody,
+  registerCompleteBodySchema,
+  registerStartBodySchema,
+  resetPasswordBodySchema,
+} from '../../auth/validation.js'
+import { authenticate, requireAuthenticated } from '../../middleware/authenticate.js'
+import { requireJson } from '../../middleware/requireJson.js'
+
+export const AUTH_PREFIX = '/auth'
+
+/** Public view of an account; never the hash, never legal timestamps or internal flags. */
+export function publicAccount(account: AccountRecord) {
+  return {
+    id: account.id,
+    email: account.email,
+    displayName: account.displayName,
+    category: account.category,
+    status: account.status,
+    createdAt: account.createdAt.toISOString(),
+  }
+}
+
+export function publicSession(session: SessionRecord) {
+  return {
+    remembered: session.remembered,
+    createdAt: session.createdAt.toISOString(),
+    expiresAt: session.expiresAt.toISOString(),
+  }
+}
+
+export const ACCEPTED_RESPONSE = { accepted: true } as const
+
+/**
+ * `/api/v1/auth/*`.
+ *
+ * Every response is `Cache-Control: no-store`. State-changing routes run,
+ * in order: trusted-origin check (CSRF), per-IP limiter (before the body
+ * is parsed), JSON requirement, body validation, per-address limiter
+ * where the key is an address, then the service. `GET /me`, `POST /logout`
+ * and `POST /logout-all` use the separate reads budget and the session
+ * cookie; the two logouts take no body.
+ */
+export function createAuthRouter(auth: AuthModule): Router {
+  const router = Router()
+  const origin = trustedOrigin({ appOrigin: auth.appOrigin })
+  const attempts = rateLimitByClient(auth.limiters.attemptsPerIp)
+  const reads = rateLimitByClient(auth.limiters.readsPerIp)
+  const session = authenticate(auth.sessions, auth.cookies)
+  const json = requireJson()
+
+  const noStore: RequestHandler = (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store')
+    next()
+  }
+  router.use(noStore)
+
+  const context = (req: Request) => ({ ip: clientIp(req), log: req.log })
+
+  const startOrResend = async (req: Request, res: Response) => {
+    const body = parseBody(registerStartBodySchema, req.body)
+    enforceLimit(auth.limiters.deliveryPerEmail, body.email)
+    await auth.registration.start({ ...context(req), email: body.email })
+    res.status(202).json(ACCEPTED_RESPONSE)
+  }
+  router.post('/register/start', origin, attempts, json, startOrResend)
+  router.post('/register/resend', origin, attempts, json, startOrResend)
+
+  router.post('/register/complete', origin, attempts, json, async (req, res) => {
+    const body = parseBody(registerCompleteBodySchema, req.body)
+    const account = await auth.registration.complete({
+      ...context(req),
+      token: body.token,
+      password: body.password,
+      displayName: body.displayName,
+      category: body.category,
+    })
+    res.status(201).json({ account: publicAccount(account) })
+  })
+
+  router.post('/login', origin, attempts, json, async (req, res) => {
+    const body = parseBody(loginBodySchema, req.body)
+    enforceLimit(auth.limiters.loginPerEmail, body.email)
+    const result = await auth.sessions.login({
+      ...context(req),
+      email: body.email,
+      password: body.password,
+      rememberMe: body.rememberMe,
+      userAgent: clientUserAgent(req),
+    })
+    setSessionCookie(res, result.token, { ...auth.cookies, remembered: result.remembered, maxAgeMs: result.absoluteMs })
+    res.status(200).json({ account: publicAccount(result.account), session: publicSession(result.session) })
+  })
+
+  router.post('/logout', origin, reads, session, requireAuthenticated(), async (req, res) => {
+    await auth.sessions.logout({ ...context(req), current: res.locals.auth as NonNullable<typeof res.locals.auth> })
+    clearSessionCookie(res, auth.cookies)
+    res.status(204).end()
+  })
+
+  router.post('/logout-all', origin, reads, session, requireAuthenticated(), async (req, res) => {
+    await auth.sessions.logoutAll({ ...context(req), current: res.locals.auth as NonNullable<typeof res.locals.auth> })
+    clearSessionCookie(res, auth.cookies)
+    res.status(204).end()
+  })
+
+  router.get('/me', reads, session, requireAuthenticated(), (_req, res) => {
+    const current = res.locals.auth as NonNullable<typeof res.locals.auth>
+    res.status(200).json({ account: publicAccount(current.account), session: publicSession(current.session) })
+  })
+
+  router.post('/password/forgot', origin, attempts, json, async (req, res) => {
+    const body = parseBody(forgotPasswordBodySchema, req.body)
+    enforceLimit(auth.limiters.deliveryPerEmail, body.email)
+    await auth.passwordReset.forgot({ ...context(req), email: body.email })
+    res.status(202).json(ACCEPTED_RESPONSE)
+  })
+
+  router.post('/password/reset', origin, attempts, json, async (req, res) => {
+    const body = parseBody(resetPasswordBodySchema, req.body)
+    await auth.passwordReset.reset({ ...context(req), token: body.token, password: body.password })
+    // Every session of the account was revoked; drop the caller's cookie too.
+    clearSessionCookie(res, auth.cookies)
+    res.status(204).end()
+  })
+
+  return router
+}

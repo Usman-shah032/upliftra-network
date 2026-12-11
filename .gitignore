@@ -33,3 +33,6 @@ Thumbs.db
 # Claude desktop app: shared launch config stays tracked, personal settings do not
 .claude/settings.local.json
 .claude/*.local.*
+
+# Development-only e-mail outbox (Phase 7C); contains live links, never committed
+backend/.outbox/

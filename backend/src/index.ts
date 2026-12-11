@@ -1,7 +1,12 @@
 import { createApp } from './app.js'
+import { parseAuthEnv, type AuthConfig } from './auth/config.js'
+import { createAuthModule } from './auth/module.js'
+import { DrizzleAuthStore } from './auth/store.drizzle.js'
 import { EnvValidationError, parseEnv, type AppConfig } from './config/env.js'
 import { parseDatabaseEnv, type DatabaseConfig } from './db/config.js'
 import { createDatabase, DATABASE_TIMEOUTS, type DatabaseHandle } from './db/pool.js'
+import { createEmailSender, parseEmailEnv, type EmailConfig } from './email/index.js'
+import { systemClock } from './lib/clock.js'
 import { createLogger } from './lib/logger.js'
 import { startServer } from './server.js'
 
@@ -34,11 +39,13 @@ const SIGNALS: readonly NodeJS.Signals[] =
 /** Extra time allowed for the event loop to drain after shutdown before forcing exit. */
 const EXIT_GRACE_MS = 1_000
 
-function loadConfig(): { app: AppConfig; database: DatabaseConfig } | undefined {
+function loadConfig(): { app: AppConfig; database: DatabaseConfig; auth: AuthConfig; email: EmailConfig } | undefined {
   try {
     const app = parseEnv(process.env)
     const database = parseDatabaseEnv(process.env, app.nodeEnv)
-    return { app, database }
+    const auth = parseAuthEnv(process.env, app.nodeEnv, app.appOrigin)
+    const email = parseEmailEnv(process.env, app.nodeEnv)
+    return { app, database, auth, email }
   } catch (error) {
     if (error instanceof EnvValidationError) {
       createLogger({ level: 'fatal' }).fatal({ issues: error.issues }, 'invalid environment configuration')
@@ -69,7 +76,20 @@ async function main(): Promise<void> {
     throw error
   }
 
-  const app = createApp({ config: config.app, logger, database })
+  // The e-mail provider and the authentication module are built from the
+  // validated configuration only; neither performs I/O until a request
+  // needs it (the outbox directory is created on first send).
+  const email = createEmailSender(config.email, systemClock)
+  const auth = createAuthModule({
+    store: new DrizzleAuthStore(database.orm),
+    email,
+    appOrigin: config.app.appOrigin,
+    legal: config.auth.legal,
+    cookieSecure: config.auth.cookieSecure,
+    clock: systemClock,
+  })
+
+  const app = createApp({ config: config.app, logger, database, auth })
 
   let running
   try {
@@ -93,6 +113,8 @@ async function main(): Promise<void> {
       logLevel: config.app.logLevel,
       databaseProfile: config.database.profile,
       databaseSsl: config.database.ssl.mode,
+      emailProvider: email.provider,
+      cookieSecure: config.auth.cookieSecure,
     },
     'startup complete',
   )

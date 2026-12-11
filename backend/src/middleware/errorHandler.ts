@@ -82,6 +82,7 @@ export function errorHandler({ logger }: ErrorHandlerOptions): ErrorRequestHandl
 
     if (isAppError(err)) {
       status = err.statusCode
+      if (err.headers) res.set(err.headers)
       body = {
         error: {
           code: err.code,
