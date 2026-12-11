@@ -1,28 +1,87 @@
-import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
 import Alert from '../../components/feedback/Alert'
-import InfoNotice from '../../components/feedback/InfoNotice'
 import Button from '../../components/ui/Button'
 import Checkbox from '../../components/ui/Checkbox'
 import Input from '../../components/ui/Input'
 import PasswordField from '../../components/ui/PasswordField'
 import { usePageMeta } from '../../hooks/usePageMeta'
+import { describeAuthError, fieldErrorsFrom, isAbortError, useAuth, type FieldErrors } from '../../lib/auth'
+import { NEXT_PARAMETER, safeRedirectPath } from '../../lib/auth/redirect.ts'
+import { checkEmail, checkLoginPassword } from '../../lib/auth/validation.ts'
+
+/** Field names this form renders errors for; details on any other field keep the page-level message. */
+const SHOWN_FIELDS = ['email', 'password'] as const
 
 const linkClass =
   'rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
 
+/** One-off notices other pages leave in `location.state` when they send someone here. */
+type LoginNotice = { notice?: 'registered' | 'password-reset' | 'signed-out' | 'signed-out-all' }
+
+const notices: Record<NonNullable<LoginNotice['notice']>, { variant: 'success' | 'info'; text: string }> = {
+  registered: { variant: 'success', text: 'Your account is ready. Sign in with your email address and the password you just chose.' },
+  'password-reset': {
+    variant: 'success',
+    text: 'Your password has been updated and every other session was signed out. Sign in with the new password.',
+  },
+  'signed-out': { variant: 'info', text: 'You have been signed out.' },
+  'signed-out-all': { variant: 'info', text: 'You have been signed out everywhere.' },
+}
+
 function LoginPage() {
-  const [attempted, setAttempted] = useState(false)
+  const { login } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const notice = (location.state as LoginNotice | null)?.notice
+
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [rememberMe, setRememberMe] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [formError, setFormError] = useState<string>()
+  const [submitting, setSubmitting] = useState(false)
+  const mounted = useRef(true)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
 
   usePageMeta('Sign in', 'Sign in to your Upliftra Network account.')
 
-  // Authentication is not implemented. Stop the browser's native submission,
-  // which would otherwise reload the page with every field (including the
-  // password) in the URL query string. Nothing is read, stored or sent.
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setAttempted(true)
+    if (submitting) return
+
+    const emailCheck = checkEmail(email)
+    const passwordCheck = checkLoginPassword(password)
+    const errors: Record<string, string> = {}
+    if (!emailCheck.ok) errors['email'] = emailCheck.message
+    if (!passwordCheck.ok) errors['password'] = passwordCheck.message
+    setFieldErrors(errors)
+    setFormError(undefined)
+    if (!emailCheck.ok || !passwordCheck.ok) return
+
+    setSubmitting(true)
+    try {
+      await login({ email: emailCheck.value, password: passwordCheck.value, rememberMe })
+      // The guard around this route redirects as soon as the session is
+      // published; navigating here as well keeps `?next=` honoured even when
+      // the guard's render is a tick behind.
+      navigate(safeRedirectPath(searchParams.get(NEXT_PARAMETER)), { replace: true })
+    } catch (error) {
+      if (isAbortError(error) || !mounted.current) return
+      setFieldErrors(fieldErrorsFrom(error))
+      setFormError(describeAuthError(error, SHOWN_FIELDS))
+      setPassword('')
+    } finally {
+      if (mounted.current) setSubmitting(false)
+    }
   }
 
   return (
@@ -46,12 +105,13 @@ function LoginPage() {
         </p>
       </div>
 
-      <InfoNotice title="Sign-in is under development." className="mb-6">
-        Accounts are not available yet. This form is a preview: use placeholder
-        details only, because nothing you type is submitted, stored or sent.
-      </InfoNotice>
+      {notice && notices[notice] && (
+        <Alert variant={notices[notice].variant} className="mb-6">
+          {notices[notice].text}
+        </Alert>
+      )}
 
-      <form className="space-y-5" onSubmit={handleSubmit} noValidate={false}>
+      <form className="space-y-5" onSubmit={handleSubmit} noValidate>
         <Input
           id="email"
           name="email"
@@ -59,6 +119,11 @@ function LoginPage() {
           label="Email address"
           autoComplete="email"
           placeholder="you@example.com"
+          required
+          value={email}
+          onChange={(event) => setEmail(event.target.value)}
+          error={fieldErrors['email']}
+          disabled={submitting}
         />
 
         <div>
@@ -78,21 +143,29 @@ function LoginPage() {
             name="password"
             autoComplete="current-password"
             placeholder="Enter your password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            error={fieldErrors['password']}
+            disabled={submitting}
           />
         </div>
 
-        <Checkbox id="remember-me" name="rememberMe" label="Remember me" />
+        <Checkbox
+          id="remember-me"
+          name="rememberMe"
+          label="Remember me"
+          description="Stay signed in on this device for up to 30 days."
+          checked={rememberMe}
+          onChange={(event) => setRememberMe(event.target.checked)}
+          disabled={submitting}
+        />
 
-        <Button type="submit" size="lg" className="w-full">
-          Sign in
+        {formError && <Alert variant="danger">{formError}</Alert>}
+
+        <Button type="submit" size="lg" className="w-full" loading={submitting}>
+          {submitting ? 'Signing in…' : 'Sign in'}
         </Button>
-
-        {attempted && (
-          <Alert variant="info">
-            Nothing was submitted. Sign-in will be enabled once authentication
-            launches.
-          </Alert>
-        )}
       </form>
 
       <div className="my-7 flex items-center gap-4" aria-hidden="true">
@@ -126,16 +199,15 @@ function LoginPage() {
       </p>
 
       <p className="mt-6 text-center text-caption text-muted">
-        Upliftra Network's{' '}
+        By signing in you agree to Upliftra Network's{' '}
         <Link to="/terms" className={linkClass}>
           Terms and Conditions
         </Link>{' '}
         and{' '}
         <Link to="/privacy" className={linkClass}>
           Privacy Policy
-        </Link>{' '}
-        are drafts under review. They will apply once approved and accounts
-        launch.
+        </Link>
+        .
       </p>
     </div>
   )

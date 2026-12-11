@@ -1,68 +1,119 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Mail } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import logo from '../../assets/upliftra-logo.png'
 import Alert from '../../components/feedback/Alert'
-import InfoNotice from '../../components/feedback/InfoNotice'
 import Button from '../../components/ui/Button'
-import Checkbox from '../../components/ui/Checkbox'
+import ButtonLink from '../../components/ui/ButtonLink'
 import Input from '../../components/ui/Input'
-import PasswordField from '../../components/ui/PasswordField'
-import Select from '../../components/ui/Select'
 import { usePageMeta } from '../../hooks/usePageMeta'
+import { authApi, describeAuthError, fieldErrorsFrom, isAbortError, type FieldErrors } from '../../lib/auth'
+import { parseRegistrationRole, rememberRegistrationRole } from '../../lib/auth/registrationRole.ts'
+import type { AccountCategory } from '../../lib/auth/types.ts'
+import { checkEmail } from '../../lib/auth/validation.ts'
 
-/** Roles the registration form supports. Must match the <select> options. */
-const REGISTRATION_ROLES = ['student', 'professional', 'mentor', 'recruiter'] as const
-type RegistrationRole = (typeof REGISTRATION_ROLES)[number]
+/**
+ * Roles the portal cards on the homepage preselect through `?role=`. The
+ * choice itself is made on the completion page reached from the e-mailed
+ * link, which the backend builds without a role, so the preselection is
+ * remembered in this tab's session storage when the link is requested.
+ */
+type RegistrationRole = AccountCategory
 
-const roleOptions: { value: RegistrationRole; label: string }[] = [
-  { value: 'student', label: 'Student' },
-  { value: 'professional', label: 'Professional' },
-  { value: 'mentor', label: 'Mentor' },
-  { value: 'recruiter', label: 'Recruiter / Company' },
-]
+/** Field names this form renders errors for; details on any other field keep the page-level message. */
+const SHOWN_FIELDS = ['email'] as const
 
 const linkClass =
   'rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
 
+/** Seconds a person must wait before asking for another link; mirrors the backend's cooldown. */
+const RESEND_COOLDOWN_SECONDS = 60
+
 /**
- * Reads the optional ?role= query parameter used by the homepage portal
- * cards. Anything other than a supported role (missing, empty, unknown)
- * falls back to no preselection. This is a UI convenience only; it grants
- * nothing and is never treated as authorization.
+ * The optional ?role= query parameter used by the homepage portal cards.
+ * Anything other than a supported role (missing, empty, unknown) falls back
+ * to no preselection. This is a UI convenience only; it grants nothing and
+ * is never treated as authorization.
  */
-function parseRole(value: string | null): RegistrationRole | '' {
-  return REGISTRATION_ROLES.includes(value as RegistrationRole)
-    ? (value as RegistrationRole)
-    : ''
+const parseRole = parseRegistrationRole
+
+const roleLabels: Record<RegistrationRole, string> = {
+  student: 'student',
+  professional: 'professional',
+  mentor: 'mentor',
+  recruiter: 'recruiter or company',
 }
 
 function RegisterPage() {
-  const [attempted, setAttempted] = useState(false)
-
   const [searchParams] = useSearchParams()
   const requestedRole = parseRole(searchParams.get('role'))
-  const [role, setRole] = useState<RegistrationRole | ''>(requestedRole)
 
-  // Follow the query parameter when the URL changes (a different portal
-  // link, or browser back/forward) without touching a choice the visitor
-  // made manually for the current URL. Tracked during render, as in Navbar.
-  const [lastRequestedRole, setLastRequestedRole] = useState(requestedRole)
-  if (requestedRole !== lastRequestedRole) {
-    setLastRequestedRole(requestedRole)
-    setRole(requestedRole)
-  }
+  const [email, setEmail] = useState('')
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [formError, setFormError] = useState<string>()
+  const [submitting, setSubmitting] = useState(false)
+  /** The canonical address a link was requested for; switches the page to the "check your email" view. */
+  const [sentTo, setSentTo] = useState<string>()
+  const [cooldown, setCooldown] = useState(0)
+  const [resent, setResent] = useState(false)
+  const mounted = useRef(true)
+  const controller = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      controller.current?.abort()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (cooldown <= 0) return
+    const timer = window.setTimeout(() => setCooldown((value) => value - 1), 1000)
+    return () => window.clearTimeout(timer)
+  }, [cooldown])
 
   usePageMeta('Create your account', 'Join Upliftra Network as a student, professional, mentor or recruiter.')
 
-  // Registration is not implemented. Stop the browser's native submission,
-  // which would otherwise reload the page with every field (including the
-  // password) in the URL query string. Nothing is read, stored or sent.
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setAttempted(true)
+  async function send(kind: 'start' | 'resend', address: string) {
+    controller.current?.abort()
+    const current = new AbortController()
+    controller.current = current
+    setSubmitting(true)
+    setFormError(undefined)
+    try {
+      if (kind === 'start') {
+        await authApi.registerStart(address, current.signal)
+        rememberRegistrationRole(requestedRole)
+      } else {
+        await authApi.registerResend(address, current.signal)
+      }
+      if (!mounted.current) return
+      setSentTo(address)
+      setCooldown(RESEND_COOLDOWN_SECONDS)
+      setResent(kind === 'resend')
+    } catch (error) {
+      if (isAbortError(error) || !mounted.current) return
+      setFieldErrors(fieldErrorsFrom(error))
+      setFormError(describeAuthError(error, SHOWN_FIELDS))
+    } finally {
+      if (mounted.current) setSubmitting(false)
+    }
   }
 
-  const showRoleHint = requestedRole !== '' && role === requestedRole
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting) return
+    const emailCheck = checkEmail(email)
+    if (!emailCheck.ok) {
+      setFieldErrors({ email: emailCheck.message })
+      return
+    }
+    setFieldErrors({})
+    void send('start', emailCheck.value)
+  }
+
+  const roleIntro = requestedRole ? ` as a ${roleLabels[requestedRole]}` : ''
 
   return (
     <div className="w-full">
@@ -76,126 +127,136 @@ function RegisterPage() {
         />
       </div>
 
-      <div className="mb-7">
-        <p className="text-eyebrow text-brand-600">Join Upliftra</p>
-        <h1 className="mt-3 text-title text-navy-900">Create your account</h1>
-        <p className="mt-3 text-body text-muted">
-          Build your profile, discover opportunities, connect with people,
-          and grow your career.
-        </p>
-      </div>
+      {sentTo === undefined ? (
+        <>
+          <div className="mb-7">
+            <p className="text-eyebrow text-brand-600">Join Upliftra</p>
+            <h1 className="mt-3 text-title text-navy-900">Create your account</h1>
+            <p className="mt-3 text-body text-muted">
+              Start with your email address{roleIntro}. We will send you a link
+              to choose your name, password and how you are joining.
+            </p>
+          </div>
 
-      <InfoNotice title="Registration is under development." className="mb-6">
-        Accounts are not available yet. This form is a preview: use placeholder
-        details only, because nothing you type is submitted, stored or sent.
-      </InfoNotice>
+          <form className="space-y-5" onSubmit={handleSubmit} noValidate>
+            <Input
+              id="email"
+              name="email"
+              type="email"
+              label="Email address"
+              autoComplete="email"
+              placeholder="you@example.com"
+              required
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              error={fieldErrors['email']}
+              disabled={submitting}
+              hint="The link is valid for a limited time and works only once."
+            />
 
-      <form className="space-y-5" onSubmit={handleSubmit}>
-        <Input
-          id="fullName"
-          name="fullName"
-          type="text"
-          label="Full name"
-          autoComplete="name"
-          placeholder="Enter your full name"
-        />
+            {formError && <Alert variant="danger">{formError}</Alert>}
 
-        <Input
-          id="email"
-          name="email"
-          type="email"
-          label="Email address"
-          autoComplete="email"
-          placeholder="you@example.com"
-        />
+            <Button type="submit" size="lg" className="w-full" loading={submitting}>
+              {submitting ? 'Sending link…' : 'Continue with email'}
+            </Button>
+          </form>
 
-        <Select
-          id="role"
-          name="role"
-          label="I am joining as"
-          placeholder="Select your role"
-          options={roleOptions}
-          value={role}
-          onChange={(event) => setRole(parseRole(event.target.value))}
-          hint={showRoleHint ? 'Role preselected from the portal you chose. You can change it.' : undefined}
-        />
+          <p className="mt-6 text-caption text-muted">
+            Choosing a role here does not grant mentor, recruiter or any other
+            privileged access; those are confirmed separately by Upliftra Network.
+          </p>
 
-        <PasswordField
-          id="password"
-          name="password"
-          label="Password"
-          autoComplete="new-password"
-          placeholder="Create a strong password"
-        />
+          <div className="my-7 flex items-center gap-4" aria-hidden="true">
+            <div className="h-px flex-1 bg-line" />
+            <span className="text-eyebrow text-subtle">or continue with</span>
+            <div className="h-px flex-1 bg-line" />
+          </div>
 
-        <PasswordField
-          id="confirmPassword"
-          name="confirmPassword"
-          label="Confirm password"
-          autoComplete="new-password"
-          placeholder="Re-enter your password"
-        />
+          <Button
+            type="button"
+            variant="outline"
+            size="lg"
+            disabled
+            aria-describedby="google-signup-note"
+            className="w-full"
+          >
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas text-xs font-bold text-brand-700">
+              G
+            </span>
+            Continue with Google
+          </Button>
+          <p id="google-signup-note" className="mt-2 text-center text-caption text-muted">
+            Google sign-up is not available yet.
+          </p>
 
-        <Checkbox
-          id="consent"
-          name="consent"
-          label={
-            <>
-              I have read the draft{' '}
-              <Link to="/terms" className={linkClass}>
-                Terms and Conditions
-              </Link>{' '}
-              and draft{' '}
-              <Link to="/privacy" className={linkClass}>
-                Privacy Policy
-              </Link>
-              . Both are under review and will apply once approved and accounts
-              launch.
-            </>
-          }
-        />
+          <p className="mt-8 text-center text-supporting text-muted">
+            Already have an account?{' '}
+            <Link to="/login" className={linkClass}>
+              Sign in
+            </Link>
+          </p>
+        </>
+      ) : (
+        <div className="text-center" role="status">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+            <Mail className="h-6 w-6" aria-hidden="true" />
+          </div>
 
-        <Button type="submit" size="lg" className="w-full">
-          Create account
-        </Button>
+          <p className="mt-6 text-eyebrow text-brand-600">Check your email</p>
+          <h1 className="mt-3 text-title text-navy-900">
+            {resent ? 'We sent the link again' : 'Check your inbox'}
+          </h1>
+          <p className="mx-auto mt-3 max-w-sm text-body text-muted">
+            If <span className="font-semibold text-ink">{sentTo}</span> can be
+            registered, a message with your link is on its way. Open the link
+            on this device to finish creating your account.
+          </p>
+          <p className="mx-auto mt-3 max-w-sm text-supporting text-muted">
+            Nothing arrived? Check your spam folder, make sure the address is
+            spelt correctly, or ask for the link again below. If this address
+            already has an account, sign in instead.
+          </p>
 
-        {attempted && (
-          <Alert variant="info">
-            Nothing was submitted. Registration will open once authentication
-            launches.
-          </Alert>
-        )}
-      </form>
+          {formError && (
+            <Alert variant="danger" className="mt-6 text-left">
+              {formError}
+            </Alert>
+          )}
 
-      <div className="my-7 flex items-center gap-4" aria-hidden="true">
-        <div className="h-px flex-1 bg-line" />
-        <span className="text-eyebrow text-subtle">or continue with</span>
-        <div className="h-px flex-1 bg-line" />
-      </div>
+          <div className="mt-7">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="w-full"
+              loading={submitting}
+              disabled={cooldown > 0}
+              onClick={() => void send('resend', sentTo)}
+            >
+              {cooldown > 0 ? `Send the link again (${cooldown}s)` : 'Send the link again'}
+            </Button>
+          </div>
 
-      <Button
-        type="button"
-        variant="outline"
-        size="lg"
-        disabled
-        aria-describedby="google-signup-note"
-        className="w-full"
-      >
-        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-canvas text-xs font-bold text-brand-700">
-          G
-        </span>
-        Continue with Google
-      </Button>
-      <p id="google-signup-note" className="mt-2 text-center text-caption text-muted">
-        Google sign-up is not available yet.
-      </p>
+          <div className="mt-3">
+            <ButtonLink to="/login" variant="ghost" className="w-full">
+              Back to sign in
+            </ButtonLink>
+          </div>
 
-      <p className="mt-8 text-center text-supporting text-muted">
-        Already have an account?{' '}
-        <Link to="/login" className={linkClass}>
-          Sign in
-        </Link>
-      </p>
+          <Button
+            type="button"
+            variant="ghost"
+            className="mt-3"
+            onClick={() => {
+              setSentTo(undefined)
+              setFormError(undefined)
+              setResent(false)
+            }}
+          >
+            Use a different email address
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

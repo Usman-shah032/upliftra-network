@@ -7,6 +7,7 @@ import AuthLayout, { AuthLayoutFallback } from '../layouts/AuthLayout'
 import PortalLayout, { PortalLayoutFallback } from '../layouts/PortalLayout'
 import ErrorLayout from '../layouts/ErrorLayout'
 import NotFoundPage from '../pages/public/NotFoundPage'
+import { RedirectIfAuthenticated, RequireAuth } from './guards'
 
 /*
  * Route modules are loaded on demand through React Router's `lazy` so the
@@ -69,8 +70,17 @@ export const router = createBrowserRouter([
         // "Something went wrong" page with links back to the site.
         errorElement: <ErrorLayout />,
         children: [
-          { path: '/login', lazy: lazyFrom(authPages, 'LoginPage') },
-          { path: '/register', lazy: lazyFrom(authPages, 'RegisterPage') },
+          {
+            // Sign-in and registration are for visitors without a session;
+            // a signed-in person is sent to the portal (or `?next=`) instead.
+            element: <RedirectIfAuthenticated />,
+            children: [
+              { path: '/login', lazy: lazyFrom(authPages, 'LoginPage') },
+              { path: '/register', lazy: lazyFrom(authPages, 'RegisterPage') },
+            ],
+          },
+          // Recovery and e-mail links work whether or not a session exists:
+          // the token in the link, not the cookie, is what they act on.
           { path: '/forgot-password', lazy: lazyFrom(authPages, 'ForgotPasswordPage') },
           { path: '/reset-password', lazy: lazyFrom(authPages, 'ResetPasswordPage') },
           { path: '/verify-email', lazy: lazyFrom(authPages, 'VerifyEmailPage') },
@@ -83,7 +93,12 @@ export const router = createBrowserRouter([
         // needs the same branded recovery page as the other groups.
         errorElement: <ErrorLayout />,
         children: [
-          { path: '/portal', lazy: lazyPage(() => import('../pages/portal/PortalHomePage')) },
+          {
+            element: <RequireAuth />,
+            children: [
+              { path: '/portal', lazy: lazyPage(() => import('../pages/portal/PortalHomePage')) },
+            ],
+          },
         ],
       },
     ],

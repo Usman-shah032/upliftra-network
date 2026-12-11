@@ -1,0 +1,21 @@
+import { createContext } from 'react'
+
+import type { AuthState } from './state.ts'
+import type { AuthenticatedUser, LoginInput } from './types.ts'
+
+export type AuthContextValue = AuthState & {
+  /** True while the first restore has not answered yet. */
+  readonly initialising: boolean
+  /** Signs in and, on success, publishes the account. Throws on failure. */
+  login(input: LoginInput): Promise<AuthenticatedUser>
+  /** Ends this session on the backend and publishes the anonymous state. */
+  logout(): Promise<void>
+  /** Ends every session of the account on the backend. */
+  logoutAll(): Promise<void>
+  /** Re-runs `GET /me`, for the retry state after a failed restore. */
+  refresh(): Promise<void>
+  /** Applies a 401 noticed by any caller: the session is gone. */
+  markSignedOut(): void
+}
+
+export const AuthContext = createContext<AuthContextValue | null>(null)

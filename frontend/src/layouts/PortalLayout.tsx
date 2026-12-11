@@ -6,9 +6,10 @@ import RouteLoading, { RoutePending } from '../components/feedback/RouteLoading'
 import { useRoutePending } from '../hooks/useRoutePending'
 
 /**
- * Wraps the portal placeholder in the public site chrome so visitors who
- * land here can navigate back. Replaced by the authenticated shell once
- * accounts exist.
+ * Wraps the signed-in portal in the public site chrome. The `RequireAuth`
+ * route inside it (app/guards.tsx) keeps the page itself from rendering
+ * until the session is confirmed; the chrome, including the navbar's
+ * account area, is shared with the public pages.
  */
 type PortalLayoutProps = {
   /** Render the loading state instead of the page (initial lazy load). */

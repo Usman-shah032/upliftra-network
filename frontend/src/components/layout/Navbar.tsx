@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link, NavLink, useLocation } from 'react-router-dom'
-import { Menu, X } from 'lucide-react'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { LogOut, Menu, X } from 'lucide-react'
 
 import logo from '../../assets/upliftra-logo.png'
 import { primaryNav, site } from '../../config/site'
+import { describeAuthError, useAuth } from '../../lib/auth'
+import Avatar from '../ui/Avatar'
+import Button from '../ui/Button'
 import ButtonLink from '../ui/ButtonLink'
 
 function Navbar() {
   const [open, setOpen] = useState(false)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const location = useLocation()
+  const navigate = useNavigate()
+  const { status, account, logout } = useAuth()
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState<string>()
 
   // Close the mobile menu whenever the route changes. Tracked during render
   // (React-recommended) rather than in an effect.
@@ -33,6 +40,28 @@ function Navbar() {
     return () => window.removeEventListener('keydown', onKey)
   }, [open])
 
+  // The portal is the only protected area today; its guard redirects to
+  // sign-in on its own once the session is gone.
+  const onProtectedRoute = location.pathname === '/portal' || location.pathname.startsWith('/portal/')
+
+  async function handleSignOut() {
+    if (signingOut) return
+    setSigningOut(true)
+    setSignOutError(undefined)
+    try {
+      await logout()
+      // From a protected page the guard has already replaced the entry with
+      // sign-in; replacing again keeps a single sign-in entry in history.
+      navigate('/login', { replace: onProtectedRoute, state: { notice: 'signed-out' } })
+    } catch (error) {
+      // The local state is already cleared; the backend may still hold the
+      // session, so say so rather than pretend.
+      setSignOutError(describeAuthError(error))
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
   const desktopLinkClass = ({ isActive }: { isActive: boolean }) =>
     [
       'inline-flex h-10 items-center rounded-control px-3.5 text-sm font-semibold',
@@ -48,6 +77,15 @@ function Navbar() {
       'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30',
       isActive ? 'bg-brand-50 text-brand-700' : 'text-ink hover:bg-canvas',
     ].join(' ')
+
+  // While the session is still being checked the account area stays empty
+  // and keeps its width, so the header neither flashes "Sign in" at a
+  // signed-in person nor shifts when the answer arrives. When the check
+  // failed, public pages still offer sign-in (it may well work), but the
+  // portal's own "your session could not be checked" page is not
+  // contradicted by a "Sign in" button next to it.
+  const signedIn = status === 'authenticated' && account !== null
+  const showAnonymousLinks = status === 'anonymous' || (status === 'unavailable' && !onProtectedRoute)
 
   return (
     <header className="sticky top-0 z-50 w-full border-b border-line bg-surface">
@@ -87,13 +125,38 @@ function Navbar() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2 lg:flex">
-          <ButtonLink to="/login" variant="ghost" size="sm">
-            Sign in
-          </ButtonLink>
-          <ButtonLink to="/register" size="sm">
-            Join Upliftra
-          </ButtonLink>
+        <div className="hidden min-h-10 items-center gap-2 lg:flex">
+          {signedIn ? (
+            <>
+              <NavLink
+                to="/portal"
+                className={desktopLinkClass}
+                aria-label={`Portal, signed in as ${account.displayName}`}
+              >
+                <Avatar name={account.displayName} size="xs" className="mr-2" />
+                <span className="max-w-40 truncate">{account.displayName}</span>
+              </NavLink>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void handleSignOut()}
+                loading={signingOut}
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                Sign out
+              </Button>
+            </>
+          ) : !showAnonymousLinks ? null : (
+            <>
+              <ButtonLink to="/login" variant="ghost" size="sm">
+                Sign in
+              </ButtonLink>
+              <ButtonLink to="/register" size="sm">
+                Join Upliftra
+              </ButtonLink>
+            </>
+          )}
         </div>
 
         {/* Mobile toggle */}
@@ -109,6 +172,12 @@ function Navbar() {
           {open ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
         </button>
       </div>
+
+      {signOutError && (
+        <div role="alert" className="border-t border-danger-600/20 bg-danger-50 px-4 py-2 text-center text-supporting text-danger-700">
+          {signOutError}
+        </div>
+      )}
 
       {/* Mobile navigation panel. Overlays the page instead of pushing it
           down, animates its height and opacity, and is inert while closed
@@ -132,14 +201,43 @@ function Navbar() {
                   </NavLink>
                 </li>
               ))}
+              {signedIn && (
+                <li>
+                  <NavLink to="/portal" className={mobileLinkClass}>
+                    Portal
+                  </NavLink>
+                </li>
+              )}
             </ul>
 
-            <div className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-4">
-              <ButtonLink to="/login" variant="outline">
-                Sign in
-              </ButtonLink>
-              <ButtonLink to="/register">Join Upliftra</ButtonLink>
-            </div>
+            {signedIn ? (
+              <div className="mt-4 border-t border-line pt-4">
+                <div className="flex items-center gap-3 px-1">
+                  <Avatar name={account.displayName} size="sm" />
+                  <div className="min-w-0">
+                    <p className="truncate text-label text-ink">{account.displayName}</p>
+                    <p className="truncate text-caption text-muted">{account.email}</p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="mt-4 w-full"
+                  onClick={() => void handleSignOut()}
+                  loading={signingOut}
+                >
+                  <LogOut className="h-4 w-4" aria-hidden="true" />
+                  Sign out
+                </Button>
+              </div>
+            ) : !showAnonymousLinks ? null : (
+              <div className="mt-4 grid grid-cols-2 gap-3 border-t border-line pt-4">
+                <ButtonLink to="/login" variant="outline">
+                  Sign in
+                </ButtonLink>
+                <ButtonLink to="/register">Join Upliftra</ButtonLink>
+              </div>
+            )}
           </nav>
         </div>
       </div>
