@@ -22,7 +22,7 @@ describe('database error classification (synthetic errors)', () => {
   })
 
   it('extends the safe SQLSTATE allowlist without dropping the original codes', () => {
-    for (const code of ['08001', '08003', '08006', '28000', '28P01', '3D000', '42501', '53300', '57014', '57P01', '57P03']) {
+    for (const code of ['08001', '08003', '08006', '25006', '28000', '28P01', '3D000', '42501', '42703', '42P01', '53100', '53300', '57014', '57P01', '57P03']) {
       assert.ok(KNOWN_DATABASE_CODES.has(code), code)
     }
     for (const code of ['23505', '23503', '23514', '40001', '40P01']) {
@@ -132,6 +132,46 @@ describe('database error classification (synthetic errors)', () => {
     const unlisted = describeError(pgError('22P02'))
     assert.equal(unlisted.kind, 'unexpected')
     assert.equal('code' in unlisted, false)
+  })
+
+  it('reports the SQLSTATE and known constraint of a pg error wrapped by the query builder', () => {
+    // drizzle-orm wraps every driver failure in a DrizzleQueryError whose message
+    // embeds the SQL and its parameters; only its `cause` carries the SQLSTATE.
+    class WrappedQueryError extends Error {
+      constructor(cause: unknown) {
+        super('Failed query: insert into ... params: person@example.test,<hash>')
+        this.cause = cause
+      }
+    }
+    const wrapped = describeError(new WrappedQueryError(pgError('42501')))
+    assert.equal(wrapped.kind, 'database')
+    assert.equal(wrapped.code, '42501')
+    assert.equal(wrapped.causeDepth, 1)
+    assert.equal('constraint' in wrapped, false)
+
+    const check = describeError(new WrappedQueryError(pgError('23514', { constraint: 'registration_intents_token_hash_length_check' })))
+    assert.equal(check.kind, 'database')
+    assert.equal(check.code, '23514')
+    assert.equal(check.constraint, 'registration_intents_token_hash_length_check')
+
+    const unlistedConstraint = describeError(new WrappedQueryError(pgError('42501', { constraint: 'secret_dummy_constraint' })))
+    assert.equal('constraint' in unlistedConstraint, false)
+
+    for (const diagnostic of [wrapped, check, unlistedConstraint]) {
+      const text = JSON.stringify(diagnostic)
+      assert.ok(!text.includes('person@example.test') && !text.includes('Failed query') && !text.includes('dummy'), 'nothing from any message is serialised')
+    }
+
+    // A wrapped error whose SQLSTATE is not allowlisted stays unexpected, with no code.
+    const unlisted = describeError(new WrappedQueryError(pgError('22P02')))
+    assert.equal(unlisted.kind, 'unexpected')
+    assert.equal('code' in unlisted, false)
+    assert.equal(unlisted.causeDepth, 1)
+
+    // Deeper than the bounded chain: not found.
+    let deep: Error = pgError('42501')
+    for (let i = 0; i < 6; i += 1) deep = new WrappedQueryError(deep)
+    assert.equal(describeError(deep).kind, 'unexpected')
   })
 
   it('knows every constraint created by the migrations and nothing outside schema upliftra', () => {

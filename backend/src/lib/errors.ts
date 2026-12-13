@@ -121,12 +121,16 @@ export const KNOWN_DATABASE_CODES: ReadonlySet<string> = new Set([
   '23503', // foreign_key_violation
   '23505', // unique_violation
   '23514', // check_violation
+  '25006', // read_only_sql_transaction
   '28000', // invalid_authorization_specification
   '28P01', // invalid_password
   '3D000', // invalid_catalog_name (database does not exist)
   '40001', // serialization_failure
   '40P01', // deadlock_detected
   '42501', // insufficient_privilege
+  '42703', // undefined_column
+  '42P01', // undefined_table
+  '53100', // disk_full
   '53300', // too_many_connections
   '57014', // query_canceled (statement_timeout)
   '57P01', // admin_shutdown
@@ -247,11 +251,12 @@ export function describeError(value: unknown): SafeErrorDiagnostic {
     return { kind: 'client', status, ...withLocation(value.stack) }
   }
 
-  if (typeof tagged.code === 'string' && KNOWN_DATABASE_CODES.has(tagged.code)) {
+  const database = findDatabaseError(value)
+  if (database) {
     return {
       kind: 'database',
-      code: tagged.code,
-      ...withKnownConstraint(tagged),
+      code: database.code,
+      ...withKnownConstraint(database.error),
       ...withCauseDepth(value),
       ...withLocation(value.stack),
     }
@@ -277,6 +282,25 @@ export function clientStatus(value: unknown): number | undefined {
 function withStatus(err: ErrorLike): { status?: number } {
   const status = typeof err.status === 'number' ? err.status : err.statusCode
   return typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? { status } : {}
+}
+
+/**
+ * The first error in the (bounded) `cause` chain, the thrown value included,
+ * whose `code` is an allowlisted SQLSTATE. Drizzle wraps every driver failure
+ * in a `DrizzleQueryError` that carries no `code` of its own; the pg error
+ * with the SQLSTATE and constraint name is its `cause`. Only the code and a
+ * migration-created constraint name are ever read from it.
+ */
+function findDatabaseError(value: Error): { error: ErrorLike; code: string } | undefined {
+  let current: unknown = value
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && current instanceof Error; depth += 1) {
+    const candidate = current as ErrorLike
+    if (typeof candidate.code === 'string' && KNOWN_DATABASE_CODES.has(candidate.code)) {
+      return { error: candidate, code: candidate.code }
+    }
+    current = candidate.cause
+  }
+  return undefined
 }
 
 function knownErrorClass(error: Error): string {
