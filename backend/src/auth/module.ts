@@ -6,9 +6,11 @@ import { createScryptHasher, type PasswordHasher } from './password.js'
 import { AUTH_RATE_LIMITS } from './policy.js'
 import { createRateLimiter, type RateLimiter } from './rateLimit.js'
 import {
+  createAuthorizationService,
   createPasswordResetService,
   createRegistrationService,
   createSessionService,
+  type AuthorizationService,
   type LegalVersions,
   type PasswordResetService,
   type RegistrationService,
@@ -28,6 +30,7 @@ export interface AuthLimiters {
 export interface AuthModule {
   readonly registration: RegistrationService
   readonly sessions: SessionService
+  readonly authorization: AuthorizationService
   readonly passwordReset: PasswordResetService
   readonly limiters: AuthLimiters
   readonly cookies: CookiePolicy
@@ -61,6 +64,7 @@ export function createAuthModule(options: CreateAuthModuleOptions): AuthModule {
   return {
     registration: createRegistrationService(deps),
     sessions: createSessionService(deps),
+    authorization: createAuthorizationService(deps),
     passwordReset: createPasswordResetService(deps),
     limiters: {
       attemptsPerIp: options.limiters?.attemptsPerIp ?? limiter(AUTH_RATE_LIMITS.attemptsPerIp),

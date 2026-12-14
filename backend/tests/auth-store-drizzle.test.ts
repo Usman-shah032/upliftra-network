@@ -133,6 +133,33 @@ describe('DrizzleAuthStore: single-statement reads and the event insert', () => 
     auditPrivileges(pool.queries)
   })
 
+  it('reads member and administrative role rows by account id with SELECT only, dropping values outside the vocabularies', async () => {
+    const { pool, store } = harness()
+    pool.respond(/from "upliftra"\."account_roles"/, { rows: [['mentor', 'approved', T0, T1], ['recruiter', 'pending', T0, null], ['owner', 'approved', T0, T1], ['mentor', 'granted', T0, T1]] })
+    pool.respond(/from "upliftra"\."admin_roles"/, { rows: [['moderator', T0, null], ['admin', T0, T1], ['superuser', T0, null]] })
+    const found = await store.findAuthorization(ACCOUNT_ID)
+    assert.deepEqual(found, {
+      memberRoles: [
+        { role: 'mentor', status: 'approved', requestedAt: new Date(T0), decidedAt: new Date(T1) },
+        { role: 'recruiter', status: 'pending', requestedAt: new Date(T0), decidedAt: null },
+      ],
+      adminRoles: [
+        { role: 'moderator', grantedAt: new Date(T0), revokedAt: null },
+        { role: 'admin', grantedAt: new Date(T0), revokedAt: new Date(T1) },
+      ],
+    })
+    assert.equal(pool.queries.length, 2)
+    assert.match(pool.queries[0]!.text, /^select "role", "status", "requested_at", "decided_at" from "upliftra"\."account_roles" where "upliftra"\."account_roles"\."account_id" = \$1$/)
+    assert.match(pool.queries[1]!.text, /^select "role", "granted_at", "revoked_at" from "upliftra"\."admin_roles" where "upliftra"\."admin_roles"\."account_id" = \$1$/)
+    assert.deepEqual(pool.queries[0]!.values, [ACCOUNT_ID])
+    assert.deepEqual(pool.queries[1]!.values, [ACCOUNT_ID])
+    for (const query of pool.queries) assert.equal(query.client, 'pool', 'no transaction for a read')
+    assert.ok(!pool.queries.some((q) => /decided_by/.test(q.text)), 'the reviewer column is never read')
+    auditPrivileges(pool.queries)
+    const empty = harness()
+    assert.deepEqual(await empty.store.findAuthorization(ACCOUNT_ID), { memberRoles: [], adminRoles: [] })
+  })
+
   it('looks up a registration intent and a reset token by hash', async () => {
     const { pool, store } = harness()
     pool.respond(/from "upliftra"\."registration_intents"/, { rows: [[EMAIL, T1]] })

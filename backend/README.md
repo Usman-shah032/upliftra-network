@@ -22,8 +22,10 @@ been exercised against a real PostgreSQL database**, which remains an
 owner-run step (see "Authentication" below). The frontend does not call
 these endpoints yet.
 
-**Not available yet:** authorization beyond "signed in", password change,
-account deactivation, role approval, retention and purge jobs, dashboards.
+**Not available yet:** password change, account deactivation, role
+approval endpoints, profiles, retention and purge jobs, dashboards.
+Capability-based authorization exists since Phase 7G step A (see
+"Authorization"), but no route other than `GET /me` uses it yet.
 A real e-mail provider (Resend, see "E-mail") exists since Phase 7F, but
 nothing here should be described as production-ready until the live
 verification has been done and finalised legal versions are configured.
@@ -203,14 +205,17 @@ The lifetimes, token policy and table privileges are the approved ones in
 | `POST /register/resend` | `{ email }` | `202` | Identical to `/start`; exists so the UI can label it honestly. |
 | `POST /register/complete` | `{ token, displayName, category, password, acceptLegal: true }` | `201 { account }` | Consumes the proof, creates the account, password, pending role request (mentor, recruiter) and events in one transaction. **Does not create a session**; the user signs in afterwards. |
 | `POST /login` | `{ email, password, rememberMe? }` | `200 { account, session }` + cookie | `401 INVALID_CREDENTIALS` for an unknown address or wrong password (same message); `403 ACCOUNT_INACTIVE` for suspended or deactivated accounts after the password verified. |
-| `GET /me` | none | `200 { account, session }` | `401 AUTHENTICATION_REQUIRED` without a live session; a dead cookie is cleared. |
+| `GET /me` | none | `200 { account, session, authorization }` | `401 AUTHENTICATION_REQUIRED` without a live session; a dead cookie is cleared. `authorization` is read fresh from the role tables on every call (see "Authorization"). |
 | `POST /logout` | none required | `204` + cleared cookie | Revokes the current session. A body-less request is accepted; the Origin check still applies. |
 | `POST /logout-all` | none required | `204` + cleared cookie | Revokes every session of the account. |
 | `POST /password/forgot` | `{ email }` | `202 { "accepted": true }` | Always the same answer; an unknown or inactive account gets no e-mail. Issuing a new token supersedes the previous live one. |
 | `POST /password/reset` | `{ token, password }` | `204` + cleared cookie | Replaces the password, revokes every session and consumes the token in one transaction. `400 RESET_TOKEN_INVALID` for a used, superseded, expired or unknown token. |
 
 `account` is `{ id, email, displayName, category, status, createdAt }`;
-`session` is `{ remembered, createdAt, expiresAt }`. Additional error codes:
+`session` is `{ remembered, createdAt, expiresAt }`; `authorization` is
+`{ capabilities, roleRequests }` (additive since Phase 7G step A, see
+"Authorization"). Additional error codes: `FORBIDDEN` (403, signed in but
+without the capability a route demands; the message never names it),
 `VALIDATION_FAILED` (400, with `details`), `PASSWORD_REJECTED` (400, with a
 `details` entry naming the rule), `REGISTRATION_TOKEN_INVALID` (400),
 `ACCOUNT_EXISTS` (409, an account was created for the address while the
@@ -222,6 +227,49 @@ E-mail links point at the existing frontend routes
 `/verify-email#t=<token>` (registration) and `/reset-password#t=<token>`
 (reset). The approved design names `/register/complete`; the route is
 changed together with the frontend integration, in `src/auth/policy.ts`.
+
+### Authorization
+
+`src/auth/authorization.ts` is the policy; `src/middleware/authorize.ts`
+applies it. Capabilities are a closed vocabulary, `mentor:access`,
+`recruiter:access`, `admin:access`, `moderator:access`, computed by the
+pure `computeCapabilities(account, records)` from server-side rows only:
+
+* `account_roles` (member roles): a row grants its capability only while
+  `status = 'approved'`; `pending`, `suspended` and `revoked` rows grant
+  nothing.
+* `admin_roles` (administrative roles): a row grants its capability only
+  while `revoked_at IS NULL`.
+* A non-active account (`suspended`, `deactivated`) holds no capability
+  at all, and its session is no longer valid in any case.
+* Roles are independent: several approved rows yield several
+  capabilities, and none implies another. An administrator holds
+  `moderator:access` only with a moderator row of their own.
+* The registration `category` is never an input. It records what the
+  person asked for and confers nothing; a `mentor`-category account with
+  a pending row has no capability, a `student` with an approved mentor row
+  has `mentor:access`.
+
+`requireCapability(capability, auth.authorization)` is the reusable
+middleware for protected routes, placed after `authenticate`: without a
+session it answers `401 AUTHENTICATION_REQUIRED`, with a session that
+lacks the capability `403 FORBIDDEN`, and it refuses to be built with a
+value the policy does not define. The grant is computed from the role
+rows on **every** request (`AuthStore.findAuthorization`, two SELECTs
+with `account_id = $1`, no transaction), so a revocation written by the
+owner takes effect on the next protected request without a logout. A
+lookup failure is passed to the error handler and never admits the
+request. Whatever the frontend caches from `GET /me` is a convenience for
+navigation, never an authorization decision.
+
+`GET /me` returns the member's own authorization as
+`{ capabilities: [...], roleRequests: [{ role, status, requestedAt,
+decidedAt }] }`: the reviewer (`decided_by`), administrative rows and
+anything about another account are never serialised; an administrator's
+standing is visible only through `capabilities`. No route creates, decides
+or revokes roles: `account_roles` rows are inserted pending at
+registration, and every decision and every `admin_roles` row remains
+owner-executed SQL.
 
 ### Sessions and cookies
 

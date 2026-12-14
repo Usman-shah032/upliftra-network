@@ -1,4 +1,5 @@
 import type { AccountCategory, AccountEventType, AccountStatus, SessionRevokedReason } from '../db/constants.js'
+import type { AuthorizationRecords } from './authorization.js'
 
 /**
  * Persistence boundary for authentication. Each method is one use case
@@ -165,6 +166,8 @@ export interface AuthStore {
   createSession(input: CreateSessionInput): Promise<CreateSessionOutcome>
   findSessionByTokenHash(tokenHash: Buffer): Promise<SessionLookup | undefined>
   touchSession(sessionId: string): Promise<void>
+  /** Current member and administrative role rows of one account (read fresh on every protected request). */
+  findAuthorization(accountId: string): Promise<AuthorizationRecords>
   revokeSession(input: RevokeSessionInput): Promise<void>
   revokeAllSessions(input: RevokeAllSessionsInput): Promise<number>
 

@@ -22,7 +22,8 @@ import type {
   StartRegistrationInput,
   StartRegistrationOutcome,
 } from '../../src/auth/store.js'
-import type { SessionRevokedReason } from '../../src/db/constants.js'
+import type { AdminRoleRecord, AuthorizationRecords, MemberRoleRecord } from '../../src/auth/authorization.js'
+import type { AccountRoleName, AccountRoleStatus, AdminRoleName, SessionRevokedReason } from '../../src/db/constants.js'
 import type { Clock } from '../../src/lib/clock.js'
 
 /**
@@ -68,7 +69,10 @@ const key = (hash: Buffer) => hash.toString('hex')
 export class MemoryAuthStore implements AuthStore {
   readonly accounts = new Map<string, StoredAccount>()
   readonly passwords = new Map<string, string>()
-  readonly roles: Array<{ accountId: string; role: string; status: string }> = []
+  readonly roles: Array<{ accountId: string } & MemberRoleRecord> = []
+  readonly adminRoles: Array<{ accountId: string } & AdminRoleRecord> = []
+  /** Test hook: when set, the next `findAuthorization` throws this error instead of answering. */
+  failAuthorizationWith: Error | undefined
   readonly intents = new Map<string, StoredIntent>()
   readonly sessions = new Map<string, StoredSession>()
   readonly tokens = new Map<string, StoredToken>()
@@ -107,6 +111,36 @@ export class MemoryAuthStore implements AuthStore {
     this.accounts.set(account.id, account)
     this.passwords.set(account.id, input.passwordHash)
     return account
+  }
+
+  /** Test hook: creates or replaces one member role row (what owner-executed SQL would do). */
+  setMemberRole(accountId: string, role: AccountRoleName, status: AccountRoleStatus): void {
+    const index = this.roles.findIndex((row) => row.accountId === accountId && row.role === role)
+    const requestedAt = index === -1 ? this.now() : this.roles[index]!.requestedAt
+    const row = { accountId, role, status, requestedAt, decidedAt: status === 'pending' ? null : this.now() }
+    if (index === -1) this.roles.push(row)
+    else this.roles[index] = row
+  }
+
+  /** Test hook: creates or replaces one administrative role row. */
+  setAdminRole(accountId: string, role: AdminRoleName, revoked = false): void {
+    const index = this.adminRoles.findIndex((row) => row.accountId === accountId && row.role === role)
+    const grantedAt = index === -1 ? this.now() : this.adminRoles[index]!.grantedAt
+    const row = { accountId, role, grantedAt, revokedAt: revoked ? this.now() : null }
+    if (index === -1) this.adminRoles.push(row)
+    else this.adminRoles[index] = row
+  }
+
+  async findAuthorization(accountId: string): Promise<AuthorizationRecords> {
+    if (this.failAuthorizationWith) {
+      const error = this.failAuthorizationWith
+      this.failAuthorizationWith = undefined
+      throw error
+    }
+    return {
+      memberRoles: this.roles.filter((row) => row.accountId === accountId).map(({ accountId: _ignored, ...row }) => row),
+      adminRoles: this.adminRoles.filter((row) => row.accountId === accountId).map(({ accountId: _ignored, ...row }) => row),
+    }
   }
 
   setStatus(accountId: string, status: AccountRecord['status']): void {
@@ -216,7 +250,7 @@ export class MemoryAuthStore implements AuthStore {
     this.passwords.set(account.id, input.passwordHash)
     this.pushEvent({ accountId: account.id, actorAccountId: account.id, eventType: 'registered', ip: input.ip })
     if (input.category === 'mentor' || input.category === 'recruiter') {
-      this.roles.push({ accountId: account.id, role: input.category, status: 'pending' })
+      this.roles.push({ accountId: account.id, role: input.category, status: 'pending', requestedAt: this.now(), decidedAt: null })
       this.pushEvent({ accountId: account.id, actorAccountId: account.id, eventType: 'role_requested', ip: input.ip })
     }
     const { termsVersion: _t, privacyVersion: _p, ...record } = account

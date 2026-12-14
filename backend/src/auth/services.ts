@@ -5,6 +5,7 @@ import { describeDeliveryFailure } from '../email/resend.js'
 import { passwordResetEmail, registrationEmail, type LinkBuilder } from '../email/templates.js'
 import type { Clock } from '../lib/clock.js'
 import type { Logger } from '../lib/logger.js'
+import { computeCapabilities, type AuthorizationRecords, type Capability } from './authorization.js'
 import { accountExists, accountInactive, invalidCredentials, passwordRejected, registrationTokenInvalid, resetTokenInvalid } from './errors.js'
 import { checkPasswordPolicy, normalizePassword, type PasswordHasher } from './password.js'
 import type { AccountRecord, AuthStore, SessionLookup, SessionRecord, StartRegistrationOutcome } from './store.js'
@@ -133,6 +134,30 @@ export interface SessionService {
   authenticate(token: string): Promise<SessionLookup | undefined>
   logout(input: RequestContext & { readonly current: SessionLookup }): Promise<void>
   logoutAll(input: RequestContext & { readonly current: SessionLookup }): Promise<number>
+}
+
+export interface CurrentAuthorization {
+  readonly capabilities: readonly Capability[]
+  readonly records: AuthorizationRecords
+}
+
+export interface AuthorizationService {
+  /**
+   * Reads the role rows of the signed-in account and applies the policy.
+   * Always a fresh lookup: a revocation written by the owner is effective
+   * on the next protected request, with no logout. A lookup failure is
+   * thrown, never swallowed into an empty grant or a stale one.
+   */
+  current(current: SessionLookup): Promise<CurrentAuthorization>
+}
+
+export function createAuthorizationService(deps: Pick<AuthServiceDependencies, 'store'>): AuthorizationService {
+  return {
+    async current({ account }) {
+      const records = await deps.store.findAuthorization(account.id)
+      return { capabilities: computeCapabilities(account, records), records }
+    },
+  }
 }
 
 export function createSessionService(deps: AuthServiceDependencies): SessionService {

@@ -1,4 +1,5 @@
 import { Router, type Request, type RequestHandler, type Response } from 'express'
+import { publicAuthorization } from '../../auth/authorization.js'
 import { clearSessionCookie, setSessionCookie } from '../../auth/cookies.js'
 import type { AuthModule } from '../../auth/module.js'
 import { enforceLimit, rateLimitByClient } from '../../auth/rateLimit.js'
@@ -48,7 +49,9 @@ export const ACCEPTED_RESPONSE = { accepted: true } as const
  * is parsed), JSON requirement, body validation, per-address limiter
  * where the key is an address, then the service. `GET /me`, `POST /logout`
  * and `POST /logout-all` use the separate reads budget and the session
- * cookie; the two logouts take no body.
+ * cookie; the two logouts take no body. `GET /me` also returns the member's
+ * own authorization (capabilities and role-request statuses), read fresh
+ * from the role tables on every call.
  */
 export function createAuthRouter(auth: AuthModule): Router {
   const router = Router()
@@ -113,9 +116,14 @@ export function createAuthRouter(auth: AuthModule): Router {
     res.status(204).end()
   })
 
-  router.get('/me', reads, session, requireAuthenticated(), (_req, res) => {
+  router.get('/me', reads, session, requireAuthenticated(), async (_req, res) => {
     const current = res.locals.auth as NonNullable<typeof res.locals.auth>
-    res.status(200).json({ account: publicAccount(current.account), session: publicSession(current.session) })
+    const granted = await auth.authorization.current(current)
+    res.status(200).json({
+      account: publicAccount(current.account),
+      session: publicSession(current.session),
+      authorization: publicAuthorization(granted.capabilities, granted.records),
+    })
   })
 
   router.post('/password/forgot', origin, attempts, json, async (req, res) => {

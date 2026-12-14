@@ -104,7 +104,7 @@ describe('registration service', () => {
     assert.equal(stored.termsVersion, TEST_LEGAL.termsVersion)
     assert.equal(stored.privacyVersion, TEST_LEGAL.privacyVersion)
     assert.equal(h.store.passwords.get(account.id), await h.hasher.hash(PASSWORD))
-    assert.deepEqual(h.store.roles, [{ accountId: account.id, role: 'mentor', status: 'pending' }])
+    assert.deepEqual(h.store.roles, [{ accountId: account.id, role: 'mentor', status: 'pending', requestedAt: h.clock.now(), decidedAt: null }])
     assert.deepEqual(h.store.eventTypes(), ['registration_started', 'registered', 'role_requested'])
     assert.equal(h.store.intents.size, 0, 'the proof is consumed')
     assert.equal(h.store.sessions.size, 0, 'completion never creates a session')

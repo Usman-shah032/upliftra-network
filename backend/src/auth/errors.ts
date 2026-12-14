@@ -10,6 +10,7 @@ export const AUTH_ERROR_CODES = {
   resetTokenInvalid: 'RESET_TOKEN_INVALID',
   accountExists: 'ACCOUNT_EXISTS',
   passwordRejected: 'PASSWORD_REJECTED',
+  forbidden: 'FORBIDDEN',
 } as const
 
 export function invalidCredentials(): AppError {
@@ -34,6 +35,11 @@ export function resetTokenInvalid(): AppError {
 
 export function accountExists(): AppError {
   return new AppError(AUTH_ERROR_CODES.accountExists, 409, 'An account already exists for this e-mail address. Sign in instead.')
+}
+
+/** Signed in, but without the capability the route demands. The message never names the capability. */
+export function forbidden(): AppError {
+  return new AppError(AUTH_ERROR_CODES.forbidden, 403, 'You do not have access to this.')
 }
 
 export function passwordRejected(reason: PasswordRejection): AppError {

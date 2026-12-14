@@ -3,13 +3,18 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import {
   ACCOUNT_CATEGORIES,
   ACCOUNT_ROLE_NAMES,
+  ACCOUNT_ROLE_STATUSES,
   ACCOUNT_STATUSES,
+  ADMIN_ROLE_NAMES,
   type AccountCategory,
   type AccountRoleName,
+  type AccountRoleStatus,
   type AccountStatus,
+  type AdminRoleName,
 } from '../db/constants.js'
-import { accountEvents, accountPasswords, accountTokens, accounts, registrationIntents, sessions, type Schema } from '../db/schema/index.js'
+import { accountEvents, accountPasswords, accountRoles, accountTokens, accounts, adminRoles, registrationIntents, sessions, type Schema } from '../db/schema/index.js'
 import { classifyDatabaseError } from '../lib/errors.js'
+import type { AdminRoleRecord, AuthorizationRecords, MemberRoleRecord } from './authorization.js'
 import type {
   AccountEventInput,
   AccountLookup,
@@ -68,6 +73,18 @@ class RollbackSignal<T> extends Error {
     super('rollback')
     this.name = 'RollbackSignal'
   }
+}
+
+function isAccountRoleName(value: string): value is AccountRoleName {
+  return (ACCOUNT_ROLE_NAMES as readonly string[]).includes(value)
+}
+
+function isAccountRoleStatus(value: string): value is AccountRoleStatus {
+  return (ACCOUNT_ROLE_STATUSES as readonly string[]).includes(value)
+}
+
+function isAdminRoleName(value: string): value is AdminRoleName {
+  return (ADMIN_ROLE_NAMES as readonly string[]).includes(value)
 }
 
 function asStatus(value: string): AccountStatus {
@@ -329,6 +346,29 @@ export class DrizzleAuthStore implements AuthStore {
       session: toSession(session),
       account: toAccount({ id: session.accountId, email, displayName, category, status, createdAt: accountCreatedAt }),
     }
+  }
+
+  async findAuthorization(accountId: string): Promise<AuthorizationRecords> {
+    const memberRows = await this.db
+      .select({ role: accountRoles.role, status: accountRoles.status, requestedAt: accountRoles.requestedAt, decidedAt: accountRoles.decidedAt })
+      .from(accountRoles)
+      .where(eq(accountRoles.accountId, accountId))
+    const adminRows = await this.db
+      .select({ role: adminRoles.role, grantedAt: adminRoles.grantedAt, revokedAt: adminRoles.revokedAt })
+      .from(adminRoles)
+      .where(eq(adminRoles.accountId, accountId))
+    // A row outside the approved vocabularies is a schema drift, never a grant: it is dropped, not guessed.
+    const memberRoles: MemberRoleRecord[] = []
+    for (const row of memberRows) {
+      if (isAccountRoleName(row.role) && isAccountRoleStatus(row.status)) {
+        memberRoles.push({ role: row.role, status: row.status, requestedAt: row.requestedAt, decidedAt: row.decidedAt })
+      }
+    }
+    const admin: AdminRoleRecord[] = []
+    for (const row of adminRows) {
+      if (isAdminRoleName(row.role)) admin.push({ role: row.role, grantedAt: row.grantedAt, revokedAt: row.revokedAt })
+    }
+    return { memberRoles, adminRoles: admin }
   }
 
   async touchSession(sessionId: string): Promise<void> {
