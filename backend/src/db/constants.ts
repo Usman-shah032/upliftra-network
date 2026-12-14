@@ -1,6 +1,6 @@
 /**
  * Shared vocabularies, limits and privilege declarations for the account
- * schema (Phase 7B3-B).
+ * schema (Phase 7B3-B) and the profile schema (Phase 7G step B).
  *
  * The SQL migrations under `backend/db/migrations/` are the authoritative
  * database definitions; the Drizzle modules under `src/db/schema/` are their
@@ -119,6 +119,52 @@ export const REGISTRATION_INTENT_POLICY = {
 } as const
 
 /* ------------------------------------------------------------------------ */
+/* Profiles (Phase 7G step B; migration 0008, not yet applied)               */
+/* ------------------------------------------------------------------------ */
+
+/** Stored metadata only: no read path discloses a profile to another member in Phase 7G. */
+export const PROFILE_VISIBILITIES = ['private', 'members'] as const
+export type ProfileVisibility = (typeof PROFILE_VISIBILITIES)[number]
+export const DEFAULT_PROFILE_VISIBILITY: ProfileVisibility = 'private'
+
+export const SKILL_LEVELS = ['beginner', 'intermediate', 'advanced', 'expert'] as const
+export type SkillLevel = (typeof SKILL_LEVELS)[number]
+
+export const ACHIEVEMENT_KINDS = ['qualification', 'certification', 'award', 'publication', 'other'] as const
+export type AchievementKind = (typeof ACHIEVEMENT_KINDS)[number]
+
+/**
+ * Per-account record ceilings (approved 14 December 2026). Each is a database
+ * fact, not only an application rule: the child table's `position` column is
+ * bounded to `0..limit-1` by CHECK and unique per account by a unique index,
+ * so a row beyond the ceiling is unrepresentable however requests interleave.
+ * The service additionally serialises every profile write under the account
+ * row lock and answers a friendly conflict before the constraint would fire.
+ */
+export const PROFILE_RECORD_LIMITS = {
+  skills: 50,
+  education: 20,
+  experience: 30,
+  achievements: 30,
+} as const
+
+/** Character limits enforced by CHECK (`char_length`, after trimming). */
+export const PROFILE_TEXT_LIMITS = {
+  headline: 120,
+  about: 2000,
+  location: 120,
+  /** institution, qualification, field of study, organization, title, issuer */
+  name: 160,
+  skill: 60,
+  educationDescription: 1000,
+  experienceDescription: 2000,
+  achievementDescription: 1000,
+} as const
+
+/** Inclusive year range accepted for education, experience and achievement dates. */
+export const PROFILE_YEAR_RANGE = { min: 1900, max: 2100 } as const
+
+/* ------------------------------------------------------------------------ */
 /* Migrations                                                                */
 /* ------------------------------------------------------------------------ */
 
@@ -144,6 +190,7 @@ export const MIGRATION_FILES = [
   { version: '0005', name: 'account_tokens' },
   { version: '0006', name: 'account_events' },
   { version: '0007', name: 'registration_intents' },
+  { version: '0008', name: 'profiles' },
 ] as const
 
 /* ------------------------------------------------------------------------ */
@@ -169,6 +216,11 @@ export const ACCOUNT_TABLE_NAMES = [
   'account_tokens',
   'account_events',
   'registration_intents',
+  'profiles',
+  'profile_education',
+  'profile_experience',
+  'profile_skills',
+  'profile_achievements',
 ] as const
 export type AccountTableName = (typeof ACCOUNT_TABLE_NAMES)[number]
 
@@ -193,6 +245,26 @@ export const RUNTIME_TABLE_GRANTS: Readonly<Record<AccountTableName, RuntimeTabl
   account_tokens: { select: true, insert: 'all', update: ['consumed_at', 'superseded_at'], delete: true },
   account_events: { select: false, insert: 'all', update: false, delete: false },
   registration_intents: { select: true, insert: 'all', update: ['token_hash', 'issued_at', 'expires_at', 'issue_count'], delete: true },
+  profiles: { select: true, insert: 'all', update: ['headline', 'about', 'location', 'visibility', 'updated_at'], delete: false },
+  profile_education: {
+    select: true,
+    insert: 'all',
+    update: ['position', 'institution', 'qualification', 'field_of_study', 'start_year', 'end_year', 'is_current', 'description', 'updated_at'],
+    delete: true,
+  },
+  profile_experience: {
+    select: true,
+    insert: 'all',
+    update: ['position', 'organization', 'title', 'location', 'start_year', 'start_month', 'end_year', 'end_month', 'is_current', 'description', 'updated_at'],
+    delete: true,
+  },
+  profile_skills: { select: true, insert: 'all', update: false, delete: true },
+  profile_achievements: {
+    select: true,
+    insert: 'all',
+    update: ['position', 'kind', 'title', 'issuer', 'issued_year', 'issued_month', 'description', 'updated_at'],
+    delete: true,
+  },
 }
 
 /** Privileges never granted to the runtime role on any table. */
@@ -307,6 +379,65 @@ export const KNOWN_CONSTRAINTS = {
   registration_intents_expires_after_issued_check: { table: 'registration_intents', kind: 'check' },
   registration_intents_lifetime_check: { table: 'registration_intents', kind: 'check' },
   registration_intents_issue_count_check: { table: 'registration_intents', kind: 'check' },
+
+  profiles_pkey: { table: 'profiles', kind: 'primary_key' },
+  profiles_account_id_fkey: { table: 'profiles', kind: 'foreign_key' },
+  profiles_headline_check: { table: 'profiles', kind: 'check' },
+  profiles_about_check: { table: 'profiles', kind: 'check' },
+  profiles_location_check: { table: 'profiles', kind: 'check' },
+  profiles_visibility_check: { table: 'profiles', kind: 'check' },
+  profiles_updated_at_check: { table: 'profiles', kind: 'check' },
+
+  profile_education_pkey: { table: 'profile_education', kind: 'primary_key' },
+  profile_education_account_id_fkey: { table: 'profile_education', kind: 'foreign_key' },
+  profile_education_position_key: { table: 'profile_education', kind: 'unique' },
+  profile_education_institution_check: { table: 'profile_education', kind: 'check' },
+  profile_education_qualification_check: { table: 'profile_education', kind: 'check' },
+  profile_education_field_of_study_check: { table: 'profile_education', kind: 'check' },
+  profile_education_start_year_check: { table: 'profile_education', kind: 'check' },
+  profile_education_end_year_check: { table: 'profile_education', kind: 'check' },
+  profile_education_current_check: { table: 'profile_education', kind: 'check' },
+  profile_education_description_check: { table: 'profile_education', kind: 'check' },
+  profile_education_position_check: { table: 'profile_education', kind: 'check' },
+  profile_education_updated_at_check: { table: 'profile_education', kind: 'check' },
+
+  profile_experience_pkey: { table: 'profile_experience', kind: 'primary_key' },
+  profile_experience_account_id_fkey: { table: 'profile_experience', kind: 'foreign_key' },
+  profile_experience_position_key: { table: 'profile_experience', kind: 'unique' },
+  profile_experience_organization_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_title_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_location_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_start_year_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_start_month_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_end_year_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_end_month_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_end_pair_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_end_after_start_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_current_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_description_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_position_check: { table: 'profile_experience', kind: 'check' },
+  profile_experience_updated_at_check: { table: 'profile_experience', kind: 'check' },
+
+  profile_skills_pkey: { table: 'profile_skills', kind: 'primary_key' },
+  profile_skills_account_id_fkey: { table: 'profile_skills', kind: 'foreign_key' },
+  profile_skills_position_key: { table: 'profile_skills', kind: 'unique' },
+  profile_skills_skill_key_check: { table: 'profile_skills', kind: 'check' },
+  profile_skills_skill_check: { table: 'profile_skills', kind: 'check' },
+  profile_skills_level_check: { table: 'profile_skills', kind: 'check' },
+  profile_skills_position_check: { table: 'profile_skills', kind: 'check' },
+
+  profile_achievements_pkey: { table: 'profile_achievements', kind: 'primary_key' },
+  profile_achievements_account_id_fkey: { table: 'profile_achievements', kind: 'foreign_key' },
+  profile_achievements_position_key: { table: 'profile_achievements', kind: 'unique' },
+  profile_achievements_kind_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_title_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_issuer_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_issued_year_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_issued_month_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_issued_pair_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_description_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_position_check: { table: 'profile_achievements', kind: 'check' },
+  profile_achievements_updated_at_check: { table: 'profile_achievements', kind: 'check' },
 } as const satisfies Record<string, KnownConstraint>
 
 export type KnownConstraintName = keyof typeof KNOWN_CONSTRAINTS

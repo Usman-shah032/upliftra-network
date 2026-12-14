@@ -66,6 +66,11 @@ const MIRROR: Readonly<Record<AccountTableName, PgTable>> = {
   account_tokens: schema.accountTokens,
   account_events: schema.accountEvents,
   registration_intents: schema.registrationIntents,
+  profiles: schema.profiles,
+  profile_education: schema.profileEducation,
+  profile_experience: schema.profileExperience,
+  profile_skills: schema.profileSkills,
+  profile_achievements: schema.profileAchievements,
 }
 
 const LOCAL = MIGRATION_ENVIRONMENTS.find((e) => e.label === 'local-test')!

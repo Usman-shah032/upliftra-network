@@ -194,11 +194,36 @@ const FORBIDDEN_SQL: ReadonlyArray<readonly [string, RegExp]> = [
 /** The only psql meta-commands a migration may contain, exactly as written (every other backslash line is forbidden). */
 export const ALLOWED_PSQL_SETTINGS = ['\\set ON_ERROR_STOP on', '\\set ON_ERROR_ROLLBACK off'] as const
 
-/** Forbidden operations and leaked environment details, searched in the whole file including block bodies (comment lines, string literals and the two allowed psql settings excluded). */
-export function findForbiddenSql(text: string): string[] {
+/**
+ * Statements permitted in exactly one named migration, each exactly as written (a whole line,
+ * no leading or trailing space, upper case, schema-qualified). `findForbiddenSql` drops these
+ * lines for that file only, before the forbidden-pattern scan; every other line of that file and
+ * every line of every other file stays under the full rule set.
+ *
+ * 0008: Supabase can enable row security on a newly created table, so the file states the
+ * intended state for the five private profile tables it creates, and for nothing else. The
+ * `ROW LEVEL SECURITY` rule is otherwise unchanged: enabling, forcing, touching an existing
+ * table, a policy, a role change or the same statement in another file remain forbidden.
+ */
+export const PERMITTED_STATEMENTS_BY_FILE: Readonly<Record<string, readonly string[]>> = {
+  '0008_profiles.sql': [
+    'ALTER TABLE upliftra.profiles DISABLE ROW LEVEL SECURITY;',
+    'ALTER TABLE upliftra.profile_education DISABLE ROW LEVEL SECURITY;',
+    'ALTER TABLE upliftra.profile_experience DISABLE ROW LEVEL SECURITY;',
+    'ALTER TABLE upliftra.profile_skills DISABLE ROW LEVEL SECURITY;',
+    'ALTER TABLE upliftra.profile_achievements DISABLE ROW LEVEL SECURITY;',
+  ],
+}
+
+/**
+ * Forbidden operations and leaked environment details, searched in the whole file including
+ * block bodies (comment lines, string literals, the two allowed psql settings and, for the one
+ * file that has them, the exact permitted statements excluded).
+ */
+export function findForbiddenSql(text: string, permitted: readonly string[] = []): string[] {
   const body = stripComments(text)
     .split('\n')
-    .filter((line) => !(ALLOWED_PSQL_SETTINGS as readonly string[]).includes(line))
+    .filter((line) => !(ALLOWED_PSQL_SETTINGS as readonly string[]).includes(line) && !permitted.includes(line))
     .join('\n')
     .replace(/'(?:[^'\n]|'')*'/g, "''")
   return FORBIDDEN_SQL.filter(([, pattern]) => pattern.test(body)).map(([label]) => label)
@@ -354,6 +379,8 @@ const directory = new Map<string, Buffer>()
 for (const name of readdirSync(MIGRATIONS_DIR)) directory.set(name, readFileSync(`${MIGRATIONS_DIR}${name}`))
 const migrations: ParsedMigration[] = journal.migrations.map((entry) => parseMigration(entry, directory.get(entry.file) ?? Buffer.alloc(0)))
 const byVersion = new Map(migrations.map((m) => [m.entry.version, m]))
+const sqlTables = new Map(migrations.flatMap((m) => m.tables).map((t) => [t.name, t]))
+const sqlIndexes = migrations.flatMap((m) => m.indexes)
 
 const dialect = new PgDialect()
 const MIRROR: Readonly<Record<AccountTableName, PgTable>> = {
@@ -366,6 +393,11 @@ const MIRROR: Readonly<Record<AccountTableName, PgTable>> = {
   account_tokens: schema.accountTokens,
   account_events: schema.accountEvents,
   registration_intents: schema.registrationIntents,
+  profiles: schema.profiles,
+  profile_education: schema.profileEducation,
+  profile_experience: schema.profileExperience,
+  profile_skills: schema.profileSkills,
+  profile_achievements: schema.profileAchievements,
 }
 
 function renderDefault(value: unknown): string {
@@ -387,12 +419,12 @@ describe('migration files and journal (offline)', () => {
     assert.equal(offlineGuard().installed, true)
   })
 
-  it('journal lists exactly the seven approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
+  it('journal lists exactly the eight approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
     assert.deepEqual(
       journal.migrations.map(({ version, name }) => ({ version, name })),
       MIGRATION_FILES.map(({ version, name }) => ({ version, name })),
     )
-    assert.equal(journal.migrations.length, 7)
+    assert.equal(journal.migrations.length, 8)
     assert.deepEqual(Object.keys(journal), ['migrations'])
     for (const entry of journal.migrations) assert.deepEqual(Object.keys(entry), ['version', 'name', 'file', 'sha256'])
     // Digests are not frozen here: the shared preamble and precondition block legitimately change every file.
@@ -404,7 +436,7 @@ describe('migration files and journal (offline)', () => {
     assert.deepEqual(validateMigrationSet(journal, directory), [])
     assert.deepEqual(
       [...directory.keys()].sort(),
-      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', 'journal.json'],
+      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', '0008_profiles.sql', 'journal.json'],
     )
   })
 
@@ -460,7 +492,7 @@ describe('migration files and journal (offline)', () => {
     it('reports a missing journal entry, an unlisted file, a duplicate version and wrong ordering', () => {
       const entries = journal.migrations
       const withoutLast = { migrations: entries.slice(0, -1) }
-      assert.ok(validateMigrationSet(withoutLast, directory).includes('0007_registration_intents.sql: present in the directory but missing from the journal'))
+      assert.ok(validateMigrationSet(withoutLast, directory).includes('0008_profiles.sql: present in the directory but missing from the journal'))
       const filesWithoutOne = new Map(directory)
       filesWithoutOne.delete('0003_roles.sql')
       assert.ok(validateMigrationSet(journal, filesWithoutOne).includes('0003_roles.sql: file is missing'))
@@ -625,7 +657,7 @@ describe('migration files and journal (offline)', () => {
     })
 
     it('contains no forbidden operations, extensions, non-transactional DDL, role changes, hosts, credentials or project references', () => {
-      for (const m of migrations) assert.deepEqual(findForbiddenSql(m.text), [], m.entry.file)
+      for (const m of migrations) assert.deepEqual(findForbiddenSql(m.text, PERMITTED_STATEMENTS_BY_FILE[m.entry.file] ?? []), [], m.entry.file)
       assert.deepEqual(findForbiddenSql('CREATE EXTENSION IF NOT EXISTS pgcrypto;'), ['CREATE EXTENSION'])
       assert.deepEqual(findForbiddenSql('CREATE INDEX CONCURRENTLY i ON t (c);'), ['CONCURRENTLY'])
       assert.deepEqual(findForbiddenSql('GRANT SELECT ON upliftra.accounts TO PUBLIC;'), ['GRANT TO PUBLIC'])
@@ -791,14 +823,21 @@ describe('migration files and journal (offline)', () => {
   })
 
   describe('SQL versus Drizzle mirror (textual comparison; catalog equivalence is proven only by the owner-run verification)', () => {
-    const sqlTables = new Map(migrations.flatMap((m) => m.tables).map((t) => [t.name, t]))
-    const sqlIndexes = migrations.flatMap((m) => m.indexes)
 
-    it('creates exactly the nine approved tables, each in exactly one file, in dependency order', () => {
+    it('creates exactly the fourteen approved tables, each in exactly one file, in dependency order', () => {
       assert.deepEqual([...sqlTables.keys()].sort(), [...ACCOUNT_TABLE_NAMES].sort())
       assert.deepEqual(
         migrations.map((m) => m.tables.map((t) => t.name)),
-        [['schema_migrations'], ['accounts', 'account_passwords'], ['account_roles', 'admin_roles'], ['sessions'], ['account_tokens'], ['account_events'], ['registration_intents']],
+        [
+          ['schema_migrations'],
+          ['accounts', 'account_passwords'],
+          ['account_roles', 'admin_roles'],
+          ['sessions'],
+          ['account_tokens'],
+          ['account_events'],
+          ['registration_intents'],
+          ['profiles', 'profile_education', 'profile_experience', 'profile_skills', 'profile_achievements'],
+        ],
       )
       const seen = new Set<string>()
       for (const m of migrations) {
@@ -890,14 +929,14 @@ describe('migration files and journal (offline)', () => {
       assert.deepEqual(fromSql, KNOWN_CONSTRAINTS)
     })
 
-    it('canonical email columns carry COLLATE "C" in SQL (not representable in the Drizzle mirror, documented)', () => {
-      for (const [table, column] of [['accounts', 'email'], ['account_tokens', 'email'], ['registration_intents', 'email']] as const) {
+    it('canonical email columns and the skill key carry COLLATE "C" in SQL (not representable in the Drizzle mirror, documented)', () => {
+      for (const [table, column] of [['accounts', 'email'], ['account_tokens', 'email'], ['registration_intents', 'email'], ['profile_skills', 'skill_key']] as const) {
         const c = sqlTables.get(table)!.columns.find((x) => x.name === column)!
         assert.equal(c.collation, 'C', `${table}.${column}`)
         assert.equal(c.type, 'text')
       }
       const collated = migrations.flatMap((m) => m.tables.flatMap((t) => t.columns.filter((c) => c.collation).map((c) => `${t.name}.${c.name}`)))
-      assert.deepEqual(collated, ['accounts.email', 'account_tokens.email', 'registration_intents.email'])
+      assert.deepEqual(collated, ['accounts.email', 'account_tokens.email', 'registration_intents.email', 'profile_skills.skill_key'])
       // Identical canonical-form CHECKs on every address column.
       const emailChecks = (table: string) =>
         ['lowercase', 'ascii', 'length', 'shape'].map((rule) => sqlTables.get(table)!.checks.find((c) => c.name === `${table}_email_${rule}_check`)!.expression)
@@ -957,7 +996,7 @@ describe('migration files and journal (offline)', () => {
     it('uses only PostgreSQL 17 built-ins: gen_random_uuid(), now(), current_user, identity columns, no extensions', () => {
       const text = migrations.map((m) => stripComments(m.text)).join('\n')
       const defaults = new Set(migrations.flatMap((m) => m.tables.flatMap((t) => t.columns.map((c) => c.default).filter((d): d is string => d !== undefined))))
-      assert.deepEqual([...defaults].sort(), ["'active'", "'pending'", '1', 'current_user', 'false', 'gen_random_uuid()', 'now()'])
+      assert.deepEqual([...defaults].sort(), ["'active'", "'pending'", "'private'", '1', 'current_user', 'false', 'gen_random_uuid()', 'now()'])
       assert.ok(!/\bEXTENSION\b/i.test(text))
       assert.ok(!/\bserial\b/i.test(text), 'identity columns instead of serial')
     })
@@ -976,6 +1015,198 @@ describe('migration files and journal (offline)', () => {
       assert.ok(events.text.includes('owner-executed runtime INSERT test belongs to Phase 7B3-C under its own approval'))
       assert.ok(!/confirmed by the owner-run/i.test(events.text))
       for (const m of migrations) assert.ok(!/\bON SEQUENCE\b/.test(stripComments(m.text)), `${m.entry.file}: no sequence grant`)
+    })
+  })
+
+  describe('row security: 0008 states the intended state of its own tables explicitly; nothing else is allowed', () => {
+    const profiles = byVersion.get('0008')!
+    const permitted = PERMITTED_STATEMENTS_BY_FILE['0008_profiles.sql']!
+    const existingTables = ACCOUNT_TABLE_NAMES.filter((t) => !profiles.tables.some((created) => created.name === t))
+    const grantTargetRule = /\bGRANT\b(?![^\n]*TO :"runtime_role";)/
+
+    it('the allowance names 0008 only and is exactly one DISABLE statement per table 0008 creates, each present exactly once', () => {
+      assert.deepEqual(Object.keys(PERMITTED_STATEMENTS_BY_FILE), ['0008_profiles.sql'])
+      assert.deepEqual(
+        [...permitted],
+        profiles.tables.map((t) => `ALTER TABLE upliftra.${t.name} DISABLE ROW LEVEL SECURITY;`),
+      )
+      for (const statement of permitted) assert.equal(profiles.lines.filter((l) => l === statement).length, 1, statement)
+      assert.equal(existingTables.length, 9)
+    })
+
+    it('the five permitted statements are allowed in 0008, and only there: the rule still fires on 0008 without the allowance and the other files carry no such statement', () => {
+      assert.deepEqual(findForbiddenSql(profiles.text), ['ROW LEVEL SECURITY'])
+      assert.deepEqual(findForbiddenSql(profiles.text, permitted), [])
+      for (const m of migrations) {
+        if (m.entry.version === '0008') continue
+        assert.equal(PERMITTED_STATEMENTS_BY_FILE[m.entry.file], undefined, m.entry.file)
+        assert.deepEqual(findForbiddenSql(m.text), [], m.entry.file)
+        assert.ok(!/ROW\s+LEVEL\s+SECURITY/i.test(stripComments(m.text)), `${m.entry.file}: no row-security statement at all`)
+        // The allowance is per file: the identical statement appended to any other file remains forbidden.
+        assert.deepEqual(findForbiddenSql(`${m.text}${permitted[0]}\n`, PERMITTED_STATEMENTS_BY_FILE[m.entry.file] ?? []), ['ROW LEVEL SECURITY'], m.entry.file)
+      }
+    })
+
+    it('each permitted statement follows the CREATE TABLE of its own table and precedes every GRANT, and 0008 contains no other ALTER', () => {
+      const firstGrant = profiles.lines.findIndex((l) => l.startsWith('GRANT '))
+      for (const [i, statement] of permitted.entries()) {
+        const at = profiles.lines.indexOf(statement)
+        const created = profiles.lines.indexOf(`CREATE TABLE upliftra.${profiles.tables[i]!.name} (`)
+        assert.ok(created >= 0 && created < at && at < firstGrant, statement)
+      }
+      const alters = statementsOutsideBlocks(profiles.text).filter((s) => /^ALTER\b/i.test(s))
+      assert.deepEqual(alters, permitted.map((s) => s.slice(0, -1)))
+    })
+
+    it('top-level statements of 0008 are exactly: SET LOCAL, five DO blocks, five CREATE TABLE, four CREATE UNIQUE INDEX, five ALTER TABLE, nine GRANT and one INSERT', () => {
+      const withoutPsqlSettings = profiles.lines.filter((l) => !(ALLOWED_PSQL_SETTINGS as readonly string[]).includes(l)).join('\n')
+      const statements = stripComments(withoutPsqlSettings)
+        .replace(DOLLAR_BLOCK, 'DO_BLOCK;')
+        .split(';')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+      const kinds = statements.map((s) => {
+        const m = /^(SET LOCAL|DO_BLOCK|CREATE TABLE|CREATE UNIQUE INDEX|ALTER TABLE|GRANT|INSERT INTO)\b/.exec(s)
+        assert.ok(m, `unexpected top-level statement in 0008: ${s.split('\n')[0]}`)
+        return m[1]
+      })
+      const counts: Record<string, number> = {}
+      for (const kind of kinds) counts[kind] = (counts[kind] ?? 0) + 1
+      assert.deepEqual(counts, { 'SET LOCAL': 7, DO_BLOCK: 5, 'CREATE TABLE': 5, 'CREATE UNIQUE INDEX': 4, 'ALTER TABLE': 5, GRANT: 9, 'INSERT INTO': 1 })
+      assert.deepEqual(
+        profiles.lines.filter((l) => /^DO \$\w+\$$/.test(l)),
+        ['DO $txguard$', 'DO $precheck$', 'DO $history$', 'DO $schemaguard$', 'DO $postcheck$'],
+      )
+    })
+
+    it('a similar statement on any existing authentication table remains forbidden, on its own and when appended to 0008 with the allowance applied', () => {
+      for (const table of existingTables) {
+        const statement = `ALTER TABLE upliftra.${table} DISABLE ROW LEVEL SECURITY;`
+        assert.deepEqual(findForbiddenSql(statement, permitted), ['ROW LEVEL SECURITY'], statement)
+        assert.deepEqual(findForbiddenSql(`${profiles.text}${statement}\n`, permitted), ['ROW LEVEL SECURITY'], `${statement} appended to 0008`)
+      }
+    })
+
+    it('every other row-security change remains forbidden: enable, force, no force, lower case, spacing, unqualified or other schema, and ALTER TABLE itself is not a general allowance', () => {
+      for (const statement of [
+        'ALTER TABLE upliftra.profiles ENABLE ROW LEVEL SECURITY;',
+        'ALTER TABLE upliftra.profiles FORCE ROW LEVEL SECURITY;',
+        'ALTER TABLE upliftra.profiles NO FORCE ROW LEVEL SECURITY;',
+        'alter table upliftra.profiles disable row level security;',
+        '  ALTER TABLE upliftra.profiles DISABLE ROW LEVEL SECURITY;',
+        'ALTER TABLE upliftra.profiles  DISABLE ROW LEVEL SECURITY;',
+        'ALTER TABLE upliftra.profiles DISABLE ROW LEVEL SECURITY; ',
+        'ALTER TABLE profiles DISABLE ROW LEVEL SECURITY;',
+        'ALTER TABLE public.profiles DISABLE ROW LEVEL SECURITY;',
+        'ALTER TABLE upliftra.profiles DISABLE ROW LEVEL SECURITY, ENABLE ROW LEVEL SECURITY;',
+      ]) {
+        assert.deepEqual(findForbiddenSql(statement, permitted), ['ROW LEVEL SECURITY'], statement)
+      }
+      assert.deepEqual(findForbiddenSql('ALTER TABLE upliftra.profiles DROP COLUMN about;', permitted), ['DROP'])
+      assert.deepEqual(findForbiddenSql('ALTER TABLE upliftra.profiles SET TABLESPACE fast;', permitted), ['TABLESPACE'])
+    })
+
+    it('policies, role changes, SET ROLE, session authorization, role grants and transaction control remain forbidden in canonical migrations', () => {
+      assert.deepEqual(findForbiddenSql('CREATE POLICY owner_only ON upliftra.profiles USING (true);', permitted), ['CREATE POLICY'])
+      assert.deepEqual(findForbiddenSql('CREATE POLICY owner_only ON upliftra.accounts FOR SELECT USING (true);', permitted), ['CREATE POLICY'])
+      assert.deepEqual(findForbiddenSql('ALTER ROLE upliftra_app BYPASSRLS;', permitted), ['ALTER ROLE/USER/DATABASE/SCHEMA'])
+      assert.deepEqual(findForbiddenSql('ALTER USER upliftra_migrator SUPERUSER;', permitted), ['ALTER ROLE/USER/DATABASE/SCHEMA'])
+      assert.deepEqual(findForbiddenSql('CREATE ROLE intruder LOGIN;', permitted), ['CREATE ROLE/USER'])
+      assert.deepEqual(findForbiddenSql('SET LOCAL ROLE upliftra_migrator;', permitted), ['SET ROLE'])
+      assert.deepEqual(findForbiddenSql('SET ROLE upliftra_migrator;', permitted), ['SET ROLE'])
+      assert.deepEqual(findForbiddenSql('SET SESSION AUTHORIZATION postgres;', permitted), ['SET SESSION AUTHORIZATION'])
+      assert.deepEqual(findForbiddenSql('ALTER DEFAULT PRIVILEGES IN SCHEMA upliftra GRANT SELECT ON TABLES TO upliftra_app;', permitted), ['ALTER DEFAULT PRIVILEGES'])
+      assert.ok(grantTargetRule.test('GRANT upliftra_migrator TO postgres WITH SET TRUE;'), 'a role grant to a literal role violates the grant-target rule')
+      assert.ok(grantTargetRule.test('GRANT SELECT ON upliftra.profiles TO upliftra_app;'), 'a literal grantee violates the grant-target rule')
+      assert.ok(!grantTargetRule.test(stripComments(profiles.text).replace(DOLLAR_BLOCK, '')), '0008 grants only to :"runtime_role"')
+      assert.deepEqual(findTransactionControl('BEGIN;\nSET LOCAL ROLE upliftra_migrator;\nCOMMIT;\n'), ['BEGIN', 'COMMIT', 'COMMIT appears in the file'])
+    })
+
+    it('the SQL Editor execution variant can never pass as a canonical file: its bootstrap lines are forbidden and a stray file in the directory is reported', () => {
+      // The owner-run variant (kept outside db/migrations) replaces the psql variables with literals, adds
+      // BEGIN/COMMIT and `SET LOCAL ROLE upliftra_migrator`; each of those is rejected here, so the only
+      // bytes the journal, the history row and this lint ever describe are the canonical file's.
+      const bootstrap = 'BEGIN;\nSET LOCAL search_path = pg_catalog;\nSET LOCAL ROLE upliftra_migrator;\n'
+      assert.deepEqual(findForbiddenSql(bootstrap, permitted), ['SET ROLE'])
+      assert.deepEqual(findTransactionControl(bootstrap), ['BEGIN'])
+      const stray = new Map(directory)
+      stray.set('0008_supabase_editor_REVIEW_ONLY.sql', Buffer.from(bootstrap))
+      assert.ok(validateMigrationSet(journal, stray).includes('0008_supabase_editor_REVIEW_ONLY.sql: present in the directory but missing from the journal'))
+      assert.ok(!directory.has('0008_supabase_editor_REVIEW_ONLY.sql') && !directory.has('0008_review_manifest.json'))
+    })
+
+    it('the schema guard and the post-conditions verify row security, policies, routines, ownership and the exact relation sets through the catalog, before and after the DDL', () => {
+      const guard = block(profiles.text, 'schemaguard', '0008')
+      const post = profiles.postcheck
+      const prior = migrations.filter((m) => m.entry.version < '0008')
+      const priorTables = prior.flatMap((m) => m.tables)
+      const priorIndexCount = priorTables.filter((t) => t.primaryKey).length + priorTables.flatMap((t) => t.uniques).length + prior.flatMap((m) => m.indexes).length
+      const newIndexCount = profiles.tables.filter((t) => t.primaryKey).length + profiles.tables.flatMap((t) => t.uniques).length + profiles.indexes.length
+      for (const [label, b] of [['schemaguard', guard], ['postcheck', post]] as const) {
+        assert.ok(b.includes('AND (relrowsecurity OR relforcerowsecurity OR relowner <> v_owner_oid))'), `${label}: row security and ownership of every relation`)
+        assert.ok(b.includes("FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'upliftra'::regnamespace"), `${label}: no policy`)
+        assert.ok(b.includes("EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'upliftra'::regnamespace)"), `${label}: no routine`)
+        assert.ok(b.includes("WHERE c.relnamespace = 'upliftra'::regnamespace AND NOT t.tgisinternal"), `${label}: no trigger`)
+        assert.ok(b.includes("rolname IN ('anon', 'authenticated', 'service_role')"), `${label}: Supabase API roles hold no schema privilege`)
+        assert.ok(b.includes("has_sequence_privilege(v_runtime, 'upliftra.account_events_id_seq', 'USAGE')"), `${label}: no sequence privilege`)
+        assert.ok(b.includes("AND relkind = 'S') <> 1"), `${label}: exactly one sequence`)
+        for (const table of existingTables) assert.ok(b.includes(`'upliftra.${table}'`), `${label}: privilege matrix of ${table} re-asserted`)
+      }
+      assert.ok(guard.includes(`AND relkind = 'r') <> ${priorTables.length}`), 'guard: nine tables before')
+      assert.ok(guard.includes(`AND relkind = 'i') <> ${priorIndexCount}`), 'guard: every existing index accounted for')
+      assert.ok(post.includes(`AND relkind = 'r') <> ${priorTables.length + profiles.tables.length}`), 'postcheck: fourteen tables after')
+      assert.ok(post.includes(`AND relkind = 'i') <> ${priorIndexCount + newIndexCount}`), 'postcheck: every index accounted for')
+      for (const index of prior.flatMap((m) => m.indexes)) assert.ok(guard.includes(`'${index.name}'`), `guard lists ${index.name}`)
+      for (const t of priorTables) assert.ok(guard.includes(`'${t.name}'`) && (!t.primaryKey || guard.includes(`'${t.primaryKey.name}'`)), `guard lists ${t.name}`)
+      for (const index of profiles.indexes) assert.ok(post.includes(`'${index.name}'`), `postcheck lists ${index.name}`)
+      assert.ok(post.includes('AND i.indisunique AND i.indisvalid AND i.indisready) <> 4'), 'postcheck: the four unique position indexes are valid')
+      const guardEnd = profiles.lines.indexOf('END $schemaguard$;')
+      const historyEnd = profiles.lines.indexOf('END $history$;')
+      const firstCreate = profiles.lines.findIndex((l) => l.startsWith('CREATE '))
+      assert.ok(historyEnd < guardEnd && guardEnd < firstCreate, 'guard runs after the history check and before any DDL')
+      assert.ok(!/\b(ALTER|CREATE|GRANT|REVOKE|INSERT|UPDATE|DELETE|DROP)\s/.test(stripComments(guard).replace(/'(?:[^'\n]|'')*'/g, "''")), 'the guard only reads catalogs')
+    })
+
+    it('no SQL alias in the guard blocks collides with a declared PL/pgSQL variable (the pg_rewrite alias is rw, never the record variable r)', () => {
+      // PL/pgSQL (variable_conflict = error) rejects a qualified reference that could be either a
+      // record field or a table column with SQLSTATE 42702; the alias r for pg_rewrite was such a
+      // case (corrected 14 December 2026). Both blocks declare r and may use it only as the loop record.
+      const rewriteCheck = "OR EXISTS (SELECT 1 FROM pg_rewrite rw JOIN pg_class c ON c.oid = rw.ev_class WHERE c.relnamespace = 'upliftra'::regnamespace) THEN"
+      for (const [label, b] of [['schemaguard', block(profiles.text, 'schemaguard', '0008')], ['postcheck', profiles.postcheck]] as const) {
+        assert.equal(b.split(rewriteCheck).length - 1, 1, `${label}: exactly one pg_rewrite check, aliased rw`)
+        assert.ok(!/\bpg_rewrite r\b/.test(b) && !/\br\.ev_class\b/.test(b), `${label}: the conflicting alias is gone`)
+        const [declarations, body] = b.split('\nBEGIN\n') as [string, string]
+        const variables = [...declarations.matchAll(/^\s+(\w+)\s+(?:text|oid|integer|record|boolean|bigint)\b/gm)].map((m) => m[1]!)
+        assert.ok(variables.includes('r') && variables.includes('v_runtime'), `${label}: declarations parsed`)
+        const code = body.replace(/'(?:[^'\n]|'')*'/g, "''")
+        const aliases = [...code.matchAll(/\b(?:FROM|JOIN)\s+pg_\w+\s+(\w+)\b/g), ...code.matchAll(/\bLATERAL\s+\w+\([^)]*\)\s+(\w+)\b/g)]
+          .map((m) => m[1]!)
+          .filter((alias) => !['ON', 'WHERE', 'CROSS', 'JOIN', 'LOOP'].includes(alias))
+        assert.ok(aliases.length >= 5, `${label}: aliases parsed`)
+        for (const alias of aliases) assert.ok(!variables.includes(alias), `${label}: SQL alias ${alias} shadows a PL/pgSQL variable`)
+      }
+      // In the post-check the record variable r is referenced only inside its FOR loop; the guard declares it and never references it.
+      const post = profiles.postcheck
+      const loopStart = post.indexOf('FOR r IN')
+      const loopEnd = post.indexOf('END LOOP;')
+      assert.ok(loopStart > 0 && loopEnd > loopStart)
+      for (const m of post.matchAll(/\br\.\w+/g)) assert.ok(m.index! > loopStart && m.index! < loopEnd, `postcheck: ${m[0]} outside the FOR r loop`)
+      assert.equal([...block(profiles.text, 'schemaguard', '0008').matchAll(/\br\.\w+/g)].length, 0)
+    })
+
+    it('record ceilings are database facts: each child table bounds position by CHECK and makes (account_id, position) unique', () => {
+      for (const [table, limit] of [['profile_education', 20], ['profile_experience', 30], ['profile_skills', 50], ['profile_achievements', 30]] as const) {
+        const t = sqlTables.get(table)!
+        assert.equal(t.checks.find((c) => c.name === `${table}_position_check`)!.expression, `position BETWEEN 0 AND ${limit - 1}`)
+        assert.deepEqual(sqlIndexes.find((i) => i.name === `${table}_position_key`), { name: `${table}_position_key`, table, unique: true, columns: ['account_id', 'position'] })
+        assert.equal(t.columns.find((c) => c.name === 'position')!.type, 'smallint')
+        assert.equal(t.foreignKeys.find((fk) => fk.name === `${table}_account_id_fkey`)!.onDelete, 'CASCADE')
+      }
+      assert.deepEqual(sqlTables.get('profiles')!.foreignKeys.map((fk) => fk.onDelete), ['CASCADE'])
+      assert.deepEqual(sqlTables.get('profile_skills')!.primaryKey, { name: 'profile_skills_pkey', columns: ['account_id', 'skill_key'] })
+      assert.ok(!sqlTables.get('profile_skills')!.columns.some((c) => c.name === 'updated_at'), 'skills are replaced as a list, never updated')
+      assert.ok(!sqlTables.get('profile_skills')!.checks.some((c) => /lower\(/.test(c.expression)), 'the canonical key is derived in application code, not by lower() in SQL')
+      assert.equal(sqlTables.get('profiles')!.columns.find((c) => c.name === 'visibility')!.default, "'private'")
     })
   })
 

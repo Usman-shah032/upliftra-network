@@ -41,6 +41,12 @@
       "name": "registration_intents",
       "file": "0007_registration_intents.sql",
       "sha256": "d3b94f732efcf79568e3fb9f82f0022a7c7bcad1d149477fe0e19bbaac405273"
+    },
+    {
+      "version": "0008",
+      "name": "profiles",
+      "file": "0008_profiles.sql",
+      "sha256": "1fa821b5bb4cafeb87015a08e4cf13f812b41e763ee14f48f82c73115bb92fdd"
     }
   ]
 }

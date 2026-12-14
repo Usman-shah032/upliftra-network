@@ -8,22 +8,28 @@ JSON parsing, a JSON error contract and graceful shutdown.
 Phase 7B2 added the PostgreSQL connection layer: validated database
 configuration, verified TLS, a managed node-postgres pool with Drizzle ORM
 on top, a readiness probe and database-aware shutdown. Phase 7B3-B added the
-account schema as reviewed files: seven plain-SQL migrations under
-`db/migrations/` (not applied anywhere yet), a typed Drizzle mirror under
-`src/db/schema/`, and the offline tests that keep them consistent. The
-email-first registration correction of 8 December 2026 added
-`registration_intents` and removed the unverified-account state.
+account schema as reviewed files: plain-SQL migrations under
+`db/migrations/`, a typed Drizzle mirror under `src/db/schema/`, and the
+offline tests that keep them consistent. The email-first registration
+correction of 8 December 2026 added `registration_intents` and removed the
+unverified-account state. Migrations 0001 to 0007 have since been applied
+by the owner to the cloud project (owner-confirmed; see "Migrations" for
+the execution path). Phase 7G step B (14 December 2026) added migration
+0008, the five profile tables: reviewed and integrated here, **not applied**.
 
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
 cookies, logout, `GET /me`, and password reset, under `/api/v1/auth`. The
-implementation is complete and covered by offline tests; it has **not yet
-been exercised against a real PostgreSQL database**, which remains an
-owner-run step (see "Authentication" below). The frontend does not call
-these endpoints yet.
+implementation is covered by offline tests, and the owner has since
+exercised the live registration, login and password-reset flows, with
+Resend delivery, against the cloud project (owner-confirmed; recorded
+outside this repository, and nothing the offline tests prove). The
+frontend integrates these endpoints.
 
 **Not available yet:** password change, account deactivation, role
-approval endpoints, profiles, retention and purge jobs, dashboards.
+approval endpoints, profile APIs (Phase 7G step C; the profile schema
+exists as migration 0008, not yet applied), retention and purge jobs,
+dashboards.
 Capability-based authorization exists since Phase 7G step A (see
 "Authorization"), but no route other than `GET /me` uses it yet.
 A real e-mail provider (Resend, see "E-mail") exists since Phase 7F, but
@@ -422,7 +428,10 @@ absence of `RETURNING` on `account_events`, the two-column `account_roles`
 insert, and that every statement stays inside the runtime privilege
 matrix. It does **not** prove how PostgreSQL executes those statements:
 locking, constraint behaviour, grants and transaction semantics are
-verified only by the owner-run live step, which has not happened yet.
+verified only by the owner-run live step. The owner has exercised the live
+authentication flows and Resend delivery against the cloud project
+(owner-confirmed, recorded outside this repository); that verification is
+separate from, and never replaced by, the offline results.
 
 ## Response conventions
 
@@ -529,7 +538,7 @@ exception text directly.
 | Shutdown | `SHUTDOWN_TIMEOUT_MS` is the single overall deadline. HTTP drain gets the deadline minus a reserve (2 s at most, a quarter of the deadline at most); the pool then gets only what the HTTP phase left, with a hard stop at that remainder, and reports `forced` honestly if it could not drain. Total duration never exceeds the deadline by more than timer scheduling jitter (tested at 150 ms tolerance). Shutdown is deduplicated, and a startup failure after pool creation closes the pool before exit. |
 | Diagnostics | Database errors go through the same safe serializer: `kind: "database"` plus a SQLSTATE from a closed allowlist (authentication, privilege, connection, timeout and shutdown codes). `message`, `detail`, `hint`, `where`, `query`, parameters, pool options and credentials are never logged. |
 | Versions | Supabase runs PostgreSQL 17; the local test server is PostgreSQL 18. Keep SQL and features within PostgreSQL 17. |
-| Schema | Phase 7B3-B: nine tables in the private schema `upliftra`, defined by seven plain-SQL migrations under `db/migrations/` (authoritative, owner-executed with psql, not yet applied) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
+| Schema | Fourteen tables in the private schema `upliftra`, defined by eight plain-SQL migrations under `db/migrations/` (authoritative, owner-executed; 0001 to 0007 applied by the owner through the Supabase SQL Editor, 0008 reviewed and not yet applied) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
 | Diagnostics (schema) | SQLSTATE 23505, 23503, 23514, 40001 and 40P01 are on the allowlist; `classifyDatabaseError()` adds the constraint name and table only when the name is one the migrations created. |
 
 ### Owner-run integration test
@@ -551,18 +560,27 @@ stacks are never printed.
 
 ## Account schema (Phase 7B3-B)
 
-Status: the schema exists as reviewed files only. Nothing has been applied to
-any database; applying a migration is an owner-executed step with its own
-approval. The SQL under `db/migrations/` is authoritative; the Drizzle
-modules under `src/db/schema/` are a typed mirror that the offline tests
-compare with the SQL text. Textual agreement is evidence of consistency,
-not proof of what PostgreSQL creates: that proof is the owner-run
-verification in "Verifying the applied schema".
+Status: migrations 0001 to 0007 (the nine account tables) have been applied
+by the owner to the cloud project through the Supabase SQL Editor
+(owner-confirmed; see "Migrations", "Execution path"). Migration 0008 (the
+five profile tables, Phase 7G step B) is reviewed and integrated in this
+repository but has **not** been applied anywhere. Applying a migration is an
+owner-executed step with its own approval. The SQL under `db/migrations/` is
+authoritative; the Drizzle modules under `src/db/schema/` are a typed mirror
+that the offline tests compare with the SQL text. Textual agreement is
+evidence of consistency, not proof of what PostgreSQL creates: that proof is
+the owner-run verification in "Verifying the applied schema".
 
 Everything lives in the private schema `upliftra` (PostgreSQL 17 features
 only, no extensions, no triggers, no functions, no row-level security). The
 Supabase Data API and RLS are not used: `upliftra` is never exposed through
 PostgREST, so the only path to the data is the runtime role over the pooler.
+After the first seven migrations had been applied, row security was found
+enabled on the nine tables; the owner disabled it again in an owner-executed
+correction outside the migrations (owner-confirmed). Migration 0008 therefore
+does not assume the default: it refuses to run if any table in the schema has
+row security or a policy, states the intended state explicitly for the five
+tables it creates, and verifies all fourteen afterwards (see "Migration 0008").
 
 | Table | Purpose | Shape |
 |---|---|---|
@@ -575,9 +593,86 @@ PostgREST, so the only path to the data is the runtime role over the pooler.
 | `account_tokens` | Single-use account-bound tokens, currently password reset only (30 min): hash only, the `email` the token was sent to, `consumed_at`, `superseded_at`. | Partial unique index: at most one token per account and purpose that is neither consumed nor superseded. An expired token still occupies that slot until it is superseded, so issuance supersedes first. CHECKs: `consumed_at >= created_at` and `consumed_at <= expires_at` (a consumed token was consumed before it expired; storage backstop only, see below). |
 | `account_events` | Append-only audit trail: identity `id`, `account_id` and `actor_account_id` without foreign keys (so the trail outlives deletion for the retention window), `event_type` from a closed list, nullable `ip inet`, `occurred_at`. Pre-account registration events carry a NULL `account_id`. | Runtime role: INSERT only, and no privilege on the identity sequence. Never stores passwords, tokens, hashes, cookies, request bodies or email addresses. |
 | `registration_intents` | Email-first registration: one row per canonical `email` (unique, `COLLATE "C"`) with the SHA-256 of the current registration token (`token_hash`, unique), `created_at`, `issued_at`, `expires_at` (at most 2 h after issue), `issue_count` (1 to 5). No foreign key: no account exists yet. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `token_hash`, `issued_at`, `expires_at`, `issue_count`. Completion deletes the row in the transaction that creates the account. |
+| `profiles` (0008) | Profile head, one row per account (`account_id` PK and FK, cascade): `headline` (1-120), `about` (1-2000, line feeds allowed), `location` (1-120), `visibility` (`private` default, `members`), `created_at`, `updated_at`. Created lazily by the first write; display name stays in `accounts`. | Runtime role: SELECT, INSERT, UPDATE of `headline`, `about`, `location`, `visibility`, `updated_at`; never DELETE (the row lives and dies with the account). |
+| `profile_education` (0008) | At most 20 per account: `position` (0-19, unique per account), `institution`, `qualification` (1-160), `field_of_study`, `start_year` (1900-2100), `end_year` (not before start), `is_current` (then no end year), `description` (1-1000). | Runtime role: SELECT, INSERT, DELETE, UPDATE of every editable column, `position` and `updated_at`; never `id`, `account_id`, `created_at`. |
+| `profile_experience` (0008) | At most 30 per account: `position` (0-29), `organization`, `title` (1-160), `location`, `start_year` and `start_month`, `end_year` and `end_month` (both or neither, not before the start), `is_current`, `description` (1-2000). | Same pattern as education. |
+| `profile_skills` (0008) | At most 50 per account: PK `(account_id, skill_key)` with `skill_key` `COLLATE "C"` (the canonical key the application derives), `skill` (display label, 1-60), `level` (beginner, intermediate, advanced, expert, optional), `position` (0-49). | Runtime role: SELECT, INSERT, DELETE; no UPDATE at all (the list is replaced as a whole). |
+| `profile_achievements` (0008) | At most 30 per account: `position` (0-29), `kind` (qualification, certification, award, publication, other), `title` (1-160), `issuer`, `issued_year` and optional `issued_month`, `description` (1-1000). No credential URL (deferred). | Same pattern as education. |
 
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
+
+### Profile schema (Phase 7G step B, migration 0008; not yet applied)
+
+The five profile tables belong to the same private schema and derive
+ownership exclusively from `accounts.id` (foreign key, `ON DELETE CASCADE`,
+so the owner-executed account purge removes every profile record in the same
+statement). No second identity, no duplicated account data: the display name
+stays in `accounts`. Every text column is trimmed, bounded with `char_length`
+and free of control characters by CHECK (`about` and the descriptions may
+contain line feeds). Dates are `smallint` years and months, because the
+migration lint allows no `date` column; "not in the future" is an application
+rule, since `now()` cannot appear in a CHECK.
+
+**Record ceilings are database facts.** Each child table has a `position`
+column bounded by CHECK to `0..limit-1` (20, 30, 50, 30) and a unique index
+on `(account_id, position)`, so a row beyond the ceiling is unrepresentable
+however concurrent requests interleave: two writers for the same slot
+collide on the unique index (SQLSTATE 23505, classified through
+`KNOWN_CONSTRAINTS`), never on a count one of them read before the other
+committed. The index also serves foreign-key maintenance (it leads with
+`account_id`).
+
+**Skills.** `skill_key` is the canonical key and `skill` the display label.
+The database deliberately does not tie the two with `lower()`: PostgreSQL's
+`lower()` and JavaScript's case mapping are not identical across collations,
+so the derivation lives in one place, in application code, and SQL keeps the
+structural rules only (trimmed, 1 to 60 characters, no control characters,
+no double space, byte-wise uniqueness per account through `COLLATE "C"`).
+
+**Application requirements for Step C (documented, not implemented).**
+
+* *Deterministic Unicode normalisation of the skill key in application
+  code:* NFKC, trim, collapse internal whitespace to one space, then a
+  locale-independent lower-case mapping, producing the same key for the
+  same input on every run; the label keeps the person's casing.
+* *Database uniqueness on the canonical key:* the primary key
+  `(account_id, skill_key)`; a duplicate within one submission is a
+  validation error (400) before any write, never a constraint violation.
+* *Strict Unicode validation* of every text field: reject control
+  characters, lone surrogates and non-characters, enforce the limits on
+  the normalised value, and store `NULL` rather than an empty string.
+* *Collision-safe ordered renumbering under the account lock:* every
+  profile write is one transaction that first locks the account row
+  (`SELECT ... FOR NO KEY UPDATE`, re-checking `status = 'active'`); the
+  profile tables follow `account_tokens` in the lock order and lock
+  nothing else. Because the `(account_id, position)` index is immediate, a
+  bulk `position = position - 1` can collide with a row not yet moved
+  depending on update order. After a delete, renumbering therefore moves
+  one row at a time in ascending position order, each move targeting the
+  slot the previous one just freed. Temporary positions outside `0..N-1`
+  are impossible (the CHECK forbids them), so an arbitrary reorder, if
+  offered, must first free a slot by deleting and re-inserting the
+  affected rows with their existing identifiers inside the same
+  transaction. Inserts take `max(position) + 1` under the lock and answer
+  `409` at the ceiling before the constraint would fire.
+* *Atomic whole-list skill replacement:* delete every skill row of the
+  account and insert the submitted list with positions `0..n-1` in the
+  same transaction; a failure leaves the previous list intact.
+* *Session-derived ownership:* the account comes from the authenticated
+  session only; no request may name another account, and every statement
+  carries `account_id = <session account>`.
+* *Lazy initialisation:* no `profiles` row exists until the first write
+  (`INSERT ... ON CONFLICT (account_id) DO UPDATE`); a read without a row
+  returns the empty profile with `visibility: "private"` and empty lists,
+  and completion is computed from what exists, never stored. Registration
+  is unchanged and inserts nothing here; existing accounts need no backfill.
+* *Private by default, no disclosure:* `visibility` defaults to `private`
+  and, in Phase 7G, no read path returns a profile to anyone but its owner
+  whatever the stored value.
+
+Credential URLs, profile images and profile-edit audit events remain
+deferred; the authentication audit trail (`account_events`) is unchanged.
 
 ### Lifecycle, consent, deletion and data minimisation
 
@@ -668,10 +763,18 @@ in `npm run test:db:schema`:
 | `account_tokens` | yes | yes | `consumed_at`, `superseded_at` | yes |
 | `account_events` | no | yes | no | no |
 | `registration_intents` | yes | yes | `token_hash`, `issued_at`, `expires_at`, `issue_count` | yes |
+| `profiles` (0008) | yes | yes | `headline`, `about`, `location`, `visibility`, `updated_at` | no |
+| `profile_education` (0008) | yes | yes | `position`, `institution`, `qualification`, `field_of_study`, `start_year`, `end_year`, `is_current`, `description`, `updated_at` | yes |
+| `profile_experience` (0008) | yes | yes | `position`, `organization`, `title`, `location`, `start_year`, `start_month`, `end_year`, `end_month`, `is_current`, `description`, `updated_at` | yes |
+| `profile_skills` (0008) | yes | yes | no | yes |
+| `profile_achievements` (0008) | yes | yes | `position`, `kind`, `title`, `issuer`, `issued_year`, `issued_month`, `description`, `updated_at` | yes |
 
 No runtime path may change an address (`email`) or its verification
 (`email_verified_at`); an email-change flow needs its own design and
-migration.
+migration. On the profile tables no runtime path may change `id`,
+`account_id` or `created_at`, and the `profiles` row is never deleted by
+the runtime role. The 0008 rows describe grants that take effect only when
+the migration is applied.
 
 Never granted: TRUNCATE, TRIGGER, REFERENCES, any schema privilege beyond
 USAGE, any sequence privilege. The identity column on `account_events` is
@@ -782,9 +885,9 @@ security state must serialise per account in one transaction: session
 creation, password change and reset, suspension and reinstatement,
 deactivation and reactivation, token issuance and consumption, deletion.
 Lock order is always `accounts` row (`SELECT ... FOR NO KEY UPDATE`), then
-`account_passwords`, then `sessions`, then `account_tokens`; never
-token-first or session-first (`registration_intents`, touched only by
-registration, precedes `accounts`). Status and credentials are re-checked after
+`account_passwords`, then `sessions`, then `account_tokens`, then (Step C)
+the profile tables; never token-first or session-first
+(`registration_intents`, touched only by registration, precedes `accounts`). Status and credentials are re-checked after
 the lock: a login verifies the password outside the transaction (the hash
 is slow), then takes the account lock, re-reads the hash and `status`,
 compares, and only then inserts the session; a reset or password change
@@ -820,7 +923,7 @@ never leave the server.
 
 ## Migrations
 
-Seven plain-SQL files under `db/migrations/` plus `journal.json`:
+Eight plain-SQL files under `db/migrations/` plus `journal.json`:
 
 | File | Creates | Runtime grants |
 |---|---|---|
@@ -831,6 +934,11 @@ Seven plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0005_account_tokens.sql` | `account_tokens`, `idx_account_tokens_account_id`, `account_tokens_one_live_per_purpose` | see matrix |
 | `0006_account_events.sql` | `account_events`, `idx_account_events_account_time` | INSERT only |
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
+| `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
+
+Applied state (owner-confirmed, 14 December 2026): 0001 to 0007 are applied
+to the cloud project; 0008 is integrated, reviewed and corrected (see
+"Migration 0008"), and **not applied**.
 
 The email-first correction and the final SQL security review (both
 8 December 2026) were integrated into this unapplied sequence rather than
@@ -848,7 +956,7 @@ off`, then `SET LOCAL search_path = pg_catalog`, `lock_timeout = '15s'`,
 transaction-local settings, and a `DO $txguard$` block that raises if the
 checksum setting is absent, which is the case exactly when `SET LOCAL` ran
 outside a transaction block); its own version and name; a `DO $precheck$`
-block that is byte-identical in all seven files; a `DO $history$` block; the
+block that is byte-identical in all eight files; a `DO $history$` block; the
 DDL (every object schema-qualified); the `GRANT` statements; a
 `DO $postcheck$` block; and finally the single
 `INSERT INTO upliftra.schema_migrations (...) VALUES ('000N', '<name>', :'checksum')`.
@@ -953,16 +1061,87 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction -h 127.0.0.1 -p 5432 -d upliftra
 statement including the history insert, `runtime_role` is interpolated as
 an identifier (`:"runtime_role"`) in the `GRANT` statements and as a
 literal (`:'runtime_role'`) in the precondition, and `checksum` is
-interpolated only as a literal. For the cloud project the same bytes are
-run with the migrator's direct (non-pooler) connection, database
-`postgres`, user `upliftra_migrator` and `runtime_role=upliftra_app`. The
-pooler login `upliftra_app.<project ref>` is a login name used by the API
-only; the role name inside PostgreSQL is `upliftra_app`, which is what the
-`GRANT` must name. No host, project reference, password or certificate
-path appears in any migration file. Before each file after the first,
-compare `SELECT version, name, checksum FROM upliftra.schema_migrations
-ORDER BY version` with `journal.json`; the file repeats that comparison
-itself and refuses to run on any difference.
+interpolated only as a literal. The canonical files are written for the
+migrator's direct (non-pooler) connection, database `postgres`, user
+`upliftra_migrator` and `runtime_role=upliftra_app`; the owner has so far
+applied them through the Supabase SQL Editor instead (see "Execution path"
+below). The pooler login `upliftra_app.<project ref>` is a login name used
+by the API only; the role name inside PostgreSQL is `upliftra_app`, which
+is what the `GRANT` must name. No host, project reference, password or
+certificate path appears in any migration file. Before each file after the
+first, compare `SELECT version, name, checksum FROM
+upliftra.schema_migrations ORDER BY version` with `journal.json`; the file
+repeats that comparison itself and refuses to run on any difference.
+
+**Execution path: canonical files and the SQL Editor form.** The files
+under `db/migrations/` are the *canonical* migrations: the reviewed bytes,
+the bytes `journal.json` digests, and the bytes the history row records.
+They contain psql meta-commands and `:'variable'` interpolation and require
+`current_user = session_user = upliftra_migrator`, so no other client can
+run them as they are. Migrations 0001 to 0007 were applied by the owner
+through the Supabase SQL Editor (owner-confirmed), using a separately
+adapted *execution form* for each file: the psql lines removed, the runtime
+role and the canonical checksum inlined as literals, an explicit
+`BEGIN` / `COMMIT`, and `SET LOCAL ROLE upliftra_migrator` from the
+`postgres` session (the editor's own identity) in place of a direct
+migrator login. Those forms are owner-held, kept outside this repository,
+never linted here and never journaled; the history row still records the
+canonical file's digest, so `upliftra.schema_migrations` compares with
+`journal.json` exactly as the files expect. The offline tests prove nothing
+about an execution form; the owner compares it with the canonical file
+before running it. The same path is approved for 0008: its execution form
+(`0008_supabase_editor_REVIEW_ONLY.sql`, with its own digest and an
+identity block that refuses any session other than `postgres` on database
+`postgres` delegating to `upliftra_migrator`) and the review manifest stay
+outside `db/migrations/`; the lint rejects their `BEGIN`, `COMMIT` and
+`SET LOCAL ROLE` lines, and reports any stray file in the directory, so an
+execution form can never be mistaken for a canonical migration.
+
+**Migration 0008 (profiles).** Beyond the shared shape, 0008 adds a
+migration-specific `DO $schemaguard$` block between the history check and
+the first DDL, and widens its post-conditions to the whole schema:
+
+* Before any change it requires the schema to contain exactly the nine
+  tables, twenty-one indexes and one sequence the first seven files
+  created, by name; no function, trigger, rule or policy; every relation
+  owned by the migrator with row security and forced row security off;
+  table and column ACLs naming only the owner and the runtime role, none
+  grantable; the complete existing privilege matrix of all nine tables,
+  asserted positively and negatively per table and per column; no schema
+  privilege for the Supabase API roles (`anon`, `authenticated`,
+  `service_role`); and no runtime privilege on the identity sequence.
+* It creates the five tables and four unique indexes, then states the
+  intended row-security state explicitly with one
+  `ALTER TABLE upliftra.<table> DISABLE ROW LEVEL SECURITY` per new table,
+  because Supabase can enable row security on a newly created table and
+  the file must not assume the default. These five statements, exactly as
+  written, are the only row-security statements the offline lint permits,
+  in this file only (`PERMITTED_STATEMENTS_BY_FILE` in
+  `tests/db-migrations.test.ts`); the `ROW LEVEL SECURITY` rule otherwise
+  stands, and regression tests prove that enabling, forcing, the same
+  statement on an existing table or in another file, a policy, a role
+  change, `SET ROLE` and transaction control remain forbidden.
+* After the grants it asserts the full matrix for the five new tables and
+  then repeats the whole-schema checks for fourteen tables, thirty indexes
+  and one sequence: row security off everywhere, no policy, the four
+  position indexes valid and unique. Any failure aborts the transaction and
+  leaves no history row.
+
+Static review (14 December 2026, offline, no SQL executed): the preamble
+and precondition block are byte-identical to 0007, the history prefix and
+every privilege assertion match `journal.json` and `RUNTIME_TABLE_GRANTS`,
+and the DDL matches the approved specification. The review found one
+defect, since corrected under owner approval the same day: both
+`DO $schemaguard$` and `DO $postcheck$` declare a record variable `r` and
+also aliased `pg_rewrite` as `r`, which PL/pgSQL rejects at execution as an
+ambiguous column reference (SQLSTATE 42702, `plpgsql.variable_conflict =
+error`). The alias is now `rw` in both blocks (two lines changed, nothing
+else); the journal digest and the digest inlined in the owner-held
+execution form were regenerated from the corrected bytes, which was
+permissible only because 0008 had not been applied anywhere. A regression
+test asserts that no SQL alias in either block shadows a declared
+PL/pgSQL variable. The file remains **not applied**; execution is an
+owner decision after the owner's own review of the corrected files.
 
 **Running without the required options.** The `SET LOCAL` settings, the
 advisory lock (`pg_try_advisory_xact_lock`, released at transaction end)
@@ -1093,9 +1272,16 @@ SELECT m.roleid::regrole AS approved_role, m.member::regrole, r.rolsuper, r.rolc
 SELECT r.rolname, r.rolsuper, r.rolcreaterole FROM pg_roles r
  WHERE r.rolname NOT IN ('upliftra_test_migrator', 'upliftra_test_user')
    AND (pg_has_role(r.oid, 'upliftra_test_migrator'::regrole, 'MEMBER') OR pg_has_role(r.oid, 'upliftra_test_user'::regrole, 'MEMBER'));
--- 8. Collation of the canonical email columns (expect "C")
+-- 8. Collation of the canonical email columns and, once 0008 is applied, the skill key (expect "C")
 SELECT attrelid::regclass, attname, attcollation::regcollation FROM pg_attribute
- WHERE attrelid IN ('upliftra.accounts'::regclass, 'upliftra.account_tokens'::regclass, 'upliftra.registration_intents'::regclass) AND attname = 'email';
+ WHERE (attrelid IN ('upliftra.accounts'::regclass, 'upliftra.account_tokens'::regclass, 'upliftra.registration_intents'::regclass) AND attname = 'email')
+    OR (to_regclass('upliftra.profile_skills') IS NOT NULL AND attrelid = to_regclass('upliftra.profile_skills') AND attname = 'skill_key');
+-- 9. Row security and policies: every table must show false, false; the policy query must return no row
+--    (the owner-executed correction that disabled row security on the nine tables is re-checked here, and
+--    migration 0008 refuses to run and refuses to finish unless both hold for every table in the schema)
+SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class
+ WHERE relnamespace = 'upliftra'::regnamespace AND relkind = 'r' ORDER BY 1;
+SELECT c.relname, p.polname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'upliftra'::regnamespace;
 ```
 
 The cloud project is verified with the same queries over the migrator's
@@ -1166,7 +1352,7 @@ src/
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point
-db/migrations/          0001..0007 plain-SQL migrations + journal.json (authoritative schema)
+db/migrations/          0001..0008 plain-SQL migrations + journal.json (authoritative schema; 0008 not yet applied)
 tests/                  offline node:test + supertest suites
                         (db-schema, db-migrations, errors-database cover Phase 7B3-B;
                         auth-*, email cover Phase 7C)

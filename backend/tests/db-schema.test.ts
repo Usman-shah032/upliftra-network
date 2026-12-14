@@ -10,12 +10,19 @@ import {
   ACCOUNT_ROLE_STATUSES,
   ACCOUNT_STATUSES,
   ACCOUNT_TABLE_NAMES,
+  ACHIEVEMENT_KINDS,
   ADMIN_ROLE_NAMES,
   DATABASE_SCHEMA,
+  DEFAULT_PROFILE_VISIBILITY,
   KNOWN_CONSTRAINTS,
+  PROFILE_RECORD_LIMITS,
+  PROFILE_TEXT_LIMITS,
+  PROFILE_VISIBILITIES,
+  PROFILE_YEAR_RANGE,
   REGISTRATION_INTENT_POLICY,
   RUNTIME_TABLE_GRANTS,
   SESSION_REVOKED_REASONS,
+  SKILL_LEVELS,
   TOKEN_LIFETIMES,
   TOKEN_PURPOSES,
   type AccountTableName,
@@ -50,7 +57,9 @@ interface ExpectedColumn {
 /**
  * The revised data dictionary (report of 7 December 2026, approved on
  * 8 December 2026, plus the email-first registration correction approved the
- * same day: `registration_intents`, `email_verified_at NOT NULL`, password-reset-only tokens).
+ * same day: `registration_intents`, `email_verified_at NOT NULL`, password-reset-only tokens),
+ * extended on 14 December 2026 by the five profile tables of migration 0008
+ * (Phase 7G step B; reviewed, integrated, not yet applied).
  */
 const DICTIONARY: Readonly<Record<AccountTableName, Readonly<Record<string, ExpectedColumn>>>> = {
   schema_migrations: {
@@ -135,6 +144,66 @@ const DICTIONARY: Readonly<Record<AccountTableName, Readonly<Record<string, Expe
     expires_at: { type: 'timestamp with time zone', notNull: true },
     issue_count: { type: 'smallint', notNull: true, default: '1' },
   },
+  profiles: {
+    account_id: { type: 'uuid', notNull: true },
+    headline: { type: 'text', notNull: false },
+    about: { type: 'text', notNull: false },
+    location: { type: 'text', notNull: false },
+    visibility: { type: 'text', notNull: true, default: "'private'" },
+    created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+    updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
+  profile_education: {
+    id: { type: 'uuid', notNull: true, default: 'gen_random_uuid()' },
+    account_id: { type: 'uuid', notNull: true },
+    position: { type: 'smallint', notNull: true },
+    institution: { type: 'text', notNull: true },
+    qualification: { type: 'text', notNull: true },
+    field_of_study: { type: 'text', notNull: false },
+    start_year: { type: 'smallint', notNull: true },
+    end_year: { type: 'smallint', notNull: false },
+    is_current: { type: 'boolean', notNull: true, default: 'false' },
+    description: { type: 'text', notNull: false },
+    created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+    updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
+  profile_experience: {
+    id: { type: 'uuid', notNull: true, default: 'gen_random_uuid()' },
+    account_id: { type: 'uuid', notNull: true },
+    position: { type: 'smallint', notNull: true },
+    organization: { type: 'text', notNull: true },
+    title: { type: 'text', notNull: true },
+    location: { type: 'text', notNull: false },
+    start_year: { type: 'smallint', notNull: true },
+    start_month: { type: 'smallint', notNull: true },
+    end_year: { type: 'smallint', notNull: false },
+    end_month: { type: 'smallint', notNull: false },
+    is_current: { type: 'boolean', notNull: true, default: 'false' },
+    description: { type: 'text', notNull: false },
+    created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+    updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
+  profile_skills: {
+    account_id: { type: 'uuid', notNull: true },
+    skill_key: { type: 'text', notNull: true },
+    skill: { type: 'text', notNull: true },
+    level: { type: 'text', notNull: false },
+    position: { type: 'smallint', notNull: true },
+    created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
+  profile_achievements: {
+    id: { type: 'uuid', notNull: true, default: 'gen_random_uuid()' },
+    account_id: { type: 'uuid', notNull: true },
+    position: { type: 'smallint', notNull: true },
+    kind: { type: 'text', notNull: true },
+    title: { type: 'text', notNull: true },
+    issuer: { type: 'text', notNull: false },
+    issued_year: { type: 'smallint', notNull: false },
+    issued_month: { type: 'smallint', notNull: false },
+    description: { type: 'text', notNull: false },
+    created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+    updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
 }
 
 interface ExpectedKeys {
@@ -197,6 +266,31 @@ const KEYS: Readonly<Record<AccountTableName, ExpectedKeys>> = {
     unique: { registration_intents_email_key: ['email'], registration_intents_token_hash_key: ['token_hash'] },
     indexes: {},
   },
+  profiles: {
+    primaryKey: ['account_id'],
+    foreignKeys: { profiles_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: {},
+  },
+  profile_education: {
+    primaryKey: ['id'],
+    foreignKeys: { profile_education_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: { profile_education_position_key: { columns: ['account_id', 'position'], unique: true } },
+  },
+  profile_experience: {
+    primaryKey: ['id'],
+    foreignKeys: { profile_experience_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: { profile_experience_position_key: { columns: ['account_id', 'position'], unique: true } },
+  },
+  profile_skills: {
+    primaryKey: ['account_id', 'skill_key'],
+    foreignKeys: { profile_skills_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: { profile_skills_position_key: { columns: ['account_id', 'position'], unique: true } },
+  },
+  profile_achievements: {
+    primaryKey: ['id'],
+    foreignKeys: { profile_achievements_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: { profile_achievements_position_key: { columns: ['account_id', 'position'], unique: true } },
+  },
 }
 
 const TABLES: Readonly<Record<AccountTableName, PgTable>> = {
@@ -209,6 +303,11 @@ const TABLES: Readonly<Record<AccountTableName, PgTable>> = {
   account_tokens: schema.accountTokens,
   account_events: schema.accountEvents,
   registration_intents: schema.registrationIntents,
+  profiles: schema.profiles,
+  profile_education: schema.profileEducation,
+  profile_experience: schema.profileExperience,
+  profile_skills: schema.profileSkills,
+  profile_achievements: schema.profileAchievements,
 }
 
 function indexColumnText(column: unknown): string {
@@ -233,7 +332,7 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     assert.equal(offlineGuard().installed, true)
   })
 
-  it('declares exactly the nine approved tables in schema upliftra', () => {
+  it('declares exactly the fourteen approved tables in schema upliftra', () => {
     assert.equal(upliftra.schemaName, DATABASE_SCHEMA)
     const names = Object.values(schema).map((t) => getTableConfig(t).name).sort()
     assert.deepEqual(names, [...ACCOUNT_TABLE_NAMES].sort())
@@ -368,6 +467,53 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     assert.equal(tokens.get('account_tokens_purpose_check'), `purpose IN (${quotedList(TOKEN_PURPOSES)})`)
     const events = checkExpressions(schema.accountEvents)
     assert.equal(events.get('account_events_event_type_check'), `event_type IN (${quotedList(ACCOUNT_EVENT_TYPES)})`)
+    const profiles = checkExpressions(schema.profiles)
+    assert.equal(profiles.get('profiles_visibility_check'), `visibility IN (${quotedList(PROFILE_VISIBILITIES)})`)
+    const skills = checkExpressions(schema.profileSkills)
+    assert.equal(skills.get('profile_skills_level_check'), `level IS NULL OR level IN (${quotedList(SKILL_LEVELS)})`)
+    const achievements = checkExpressions(schema.profileAchievements)
+    assert.equal(achievements.get('profile_achievements_kind_check'), `kind IN (${quotedList(ACHIEVEMENT_KINDS)})`)
+  })
+
+  it('profiles (migration 0008): private by default, lazy, bounded by the approved limits, and the record ceilings are CHECK plus unique index', () => {
+    assert.equal(DEFAULT_PROFILE_VISIBILITY, 'private')
+    assert.deepEqual([...PROFILE_VISIBILITIES], ['private', 'members'])
+    const visibility = getTableConfig(schema.profiles).columns.find((c) => c.name === 'visibility')!
+    assert.equal(render(visibility.default), `'${DEFAULT_PROFILE_VISIBILITY}'`)
+    assert.deepEqual(PROFILE_RECORD_LIMITS, { skills: 50, education: 20, experience: 30, achievements: 30 })
+    for (const [table, limit] of [
+      ['profile_education', PROFILE_RECORD_LIMITS.education],
+      ['profile_experience', PROFILE_RECORD_LIMITS.experience],
+      ['profile_skills', PROFILE_RECORD_LIMITS.skills],
+      ['profile_achievements', PROFILE_RECORD_LIMITS.achievements],
+    ] as const) {
+      assert.equal(checkExpressions(TABLES[table]).get(`${table}_position_check`), `position BETWEEN 0 AND ${limit - 1}`)
+      assert.deepEqual(KEYS[table].indexes[`${table}_position_key`], { columns: ['account_id', 'position'], unique: true })
+    }
+    const profiles = checkExpressions(schema.profiles)
+    assert.ok(profiles.get('profiles_about_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.about}`))
+    assert.ok(profiles.get('profiles_headline_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.headline}`))
+    assert.ok(profiles.get('profiles_location_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.location}`))
+    const education = checkExpressions(schema.profileEducation)
+    assert.ok(education.get('profile_education_institution_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.name}`))
+    assert.ok(education.get('profile_education_description_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.educationDescription}`))
+    assert.equal(education.get('profile_education_start_year_check'), `start_year BETWEEN ${PROFILE_YEAR_RANGE.min} AND ${PROFILE_YEAR_RANGE.max}`)
+    const experience = checkExpressions(schema.profileExperience)
+    assert.ok(experience.get('profile_experience_description_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.experienceDescription}`))
+    assert.equal(experience.get('profile_experience_end_pair_check'), '(end_year IS NULL) = (end_month IS NULL)')
+    assert.equal(experience.get('profile_experience_end_after_start_check'), 'end_year IS NULL OR (end_year * 12 + end_month) >= (start_year * 12 + start_month)')
+    const skills = checkExpressions(schema.profileSkills)
+    assert.ok(skills.get('profile_skills_skill_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.skill}`))
+    assert.ok(skills.get('profile_skills_skill_key_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.skill}`))
+    assert.ok(![...skills.values()].some((e) => /lower\(/.test(e)), 'the canonical skill key is derived in application code (Unicode-aware), never by lower() in SQL')
+    assert.deepEqual(getTableConfig(schema.profileSkills).primaryKeys[0]!.columns.map((c) => c.name), ['account_id', 'skill_key'])
+    const achievements = checkExpressions(schema.profileAchievements)
+    assert.ok(achievements.get('profile_achievements_description_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.achievementDescription}`))
+    assert.equal(achievements.get('profile_achievements_issued_pair_check'), 'issued_month IS NULL OR issued_year IS NOT NULL')
+    // Credential URLs and profile images are deferred: no such column anywhere.
+    for (const table of ['profiles', 'profile_education', 'profile_experience', 'profile_skills', 'profile_achievements'] as const) {
+      for (const column of getTableConfig(TABLES[table]).columns) assert.ok(!/url|image|picture|avatar/.test(column.name), `${table}.${column.name}`)
+    }
   })
 
   it('is email-first: no unverified account state, no email-verification token purpose, registration events exist', () => {
@@ -429,6 +575,32 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
       update: ['token_hash', 'issued_at', 'expires_at', 'issue_count'],
       delete: true,
     })
+    // Profiles: the head row is never deleted by the runtime role (it lives and dies with the account);
+    // child rows may be deleted by their owner through the API; identifiers and creation times are immutable.
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.profiles, { select: true, insert: 'all', update: ['headline', 'about', 'location', 'visibility', 'updated_at'], delete: false })
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.profile_education, {
+      select: true,
+      insert: 'all',
+      update: ['position', 'institution', 'qualification', 'field_of_study', 'start_year', 'end_year', 'is_current', 'description', 'updated_at'],
+      delete: true,
+    })
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.profile_experience, {
+      select: true,
+      insert: 'all',
+      update: ['position', 'organization', 'title', 'location', 'start_year', 'start_month', 'end_year', 'end_month', 'is_current', 'description', 'updated_at'],
+      delete: true,
+    })
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.profile_skills, { select: true, insert: 'all', update: false, delete: true })
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.profile_achievements, {
+      select: true,
+      insert: 'all',
+      update: ['position', 'kind', 'title', 'issuer', 'issued_year', 'issued_month', 'description', 'updated_at'],
+      delete: true,
+    })
+    for (const [table, grant] of Object.entries(RUNTIME_TABLE_GRANTS)) {
+      if (!table.startsWith('profile')) continue
+      if (Array.isArray(grant.update)) for (const immutable of ['id', 'account_id', 'created_at']) assert.ok(!grant.update.includes(immutable), `${table}.${immutable} must never be updatable`)
+    }
     for (const grant of Object.values(RUNTIME_TABLE_GRANTS)) {
       if (Array.isArray(grant.update)) assert.ok(!grant.update.includes('email') && !grant.update.includes('email_verified_at'), 'no runtime path may change an address or its verification')
     }
