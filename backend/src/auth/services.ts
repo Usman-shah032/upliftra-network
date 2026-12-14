@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { REGISTRATION_INTENT_POLICY, SESSION_LIFETIMES, TOKEN_LIFETIMES, type AccountCategory } from '../db/constants.js'
 import type { EmailSender, OutboundEmail } from '../email/types.js'
+import { describeDeliveryFailure } from '../email/resend.js'
 import { passwordResetEmail, registrationEmail, type LinkBuilder } from '../email/templates.js'
 import type { Clock } from '../lib/clock.js'
 import type { Logger } from '../lib/logger.js'
@@ -56,7 +57,7 @@ async function deliver(deps: AuthServiceDependencies, log: Logger, message: Outb
   try {
     await deps.email.send(message)
   } catch (err) {
-    log.warn({ err, operation, provider: deps.email.provider }, 'e-mail delivery failed')
+    log.warn({ err, operation, provider: deps.email.provider, ...describeDeliveryFailure(err) }, 'e-mail delivery failed')
   }
 }
 

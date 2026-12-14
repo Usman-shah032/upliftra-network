@@ -3,22 +3,28 @@ import { fileURLToPath } from 'node:url'
 import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from '../config/env.js'
 
 /**
- * E-mail delivery configuration. Explicit `EMAIL_*` variables only.
+ * E-mail delivery configuration. Explicit `EMAIL_*` and `RESEND_*`
+ * variables only; nothing is read from any other name.
  *
+ * - `resend` (any environment, and the only provider accepted in
+ *   production): the Resend HTTPS API. Needs `EMAIL_FROM`, a bare address
+ *   on the verified sending domain, and the server-only `RESEND_API_KEY`.
  * - `file` (development and test only, and only when named explicitly):
  *   the file-outbox provider. Needs `EMAIL_FROM` and an absolute
  *   `EMAIL_OUTBOX_DIR` that is not inside anything served or built
  *   (`frontend/`, `backend/dist`, `backend/src`, `backend/db`,
  *   `backend/node_modules`).
- * - Production fails closed: no real provider exists in this build, so
- *   `NODE_ENV=production` cannot start until one is approved and added.
- *   An unknown or missing provider is an error in every environment; the
- *   application never silently drops mail.
+ * - An unknown or missing provider is an error in every environment; the
+ *   application never silently drops mail, and never falls back from one
+ *   provider to another.
+ *
+ * Validation messages name the variable and the rule, never the value, so a
+ * mistyped API key cannot reach a log line.
  */
 
-export const EMAIL_ENV_VARIABLES = ['EMAIL_PROVIDER', 'EMAIL_FROM', 'EMAIL_OUTBOX_DIR'] as const
+export const EMAIL_ENV_VARIABLES = ['EMAIL_PROVIDER', 'EMAIL_FROM', 'EMAIL_OUTBOX_DIR', 'RESEND_API_KEY'] as const
 
-export const EMAIL_PROVIDERS = ['file'] as const
+export const EMAIL_PROVIDERS = ['file', 'resend'] as const
 export type EmailProvider = (typeof EMAIL_PROVIDERS)[number]
 
 export interface FileOutboxConfig {
@@ -27,13 +33,23 @@ export interface FileOutboxConfig {
   readonly directory: string
 }
 
-export type EmailConfig = FileOutboxConfig
+export interface ResendConfig {
+  readonly provider: 'resend'
+  readonly from: string
+  readonly apiKey: string
+}
+
+export type EmailConfig = FileOutboxConfig | ResendConfig
 
 const FROM_RULE = 'must be a single bare e-mail address (ASCII, one @, a dot in the domain)'
 const DIRECTORY_RULE = 'must be an absolute path outside frontend/, backend/dist, backend/src, backend/db and backend/node_modules'
 const PROVIDER_RULE = `must be one of ${EMAIL_PROVIDERS.join(', ')} (file is for development and test only)`
+const PRODUCTION_PROVIDER_RULE = 'must be resend in production (the file outbox is for development and test only)'
+const API_KEY_RULE = 'must be a Resend API key: re_ followed by 16 to 250 letters, digits or underscores'
 
 const FROM_PATTERN = /^[\x21-\x3f\x41-\x7e]+@[\x21-\x3f\x41-\x7e]+\.[\x21-\x3f\x41-\x7e]+$/
+/** Shape only (Resend keys look like `re_` + segments of letters and digits); the value is never echoed. */
+const API_KEY_PATTERN = /^re_[A-Za-z0-9_]{16,250}$/
 
 /** Backend root (parent of `src/` and `dist/`), resolved from this module's location. */
 export const BACKEND_ROOT = fileURLToPath(new URL('../../', import.meta.url))
@@ -81,22 +97,28 @@ export function parseEmailEnv(source: EnvSource, nodeEnv: NodeEnv): EmailConfig 
   const issues: EnvIssue[] = []
   const provider = pick(source, 'EMAIL_PROVIDER')
 
-  if (nodeEnv === 'production') {
-    issues.push({
-      variable: 'EMAIL_PROVIDER',
-      message: 'no real e-mail provider is available in this build; production cannot start until one is approved and configured',
-    })
+  if (provider !== 'file' && provider !== 'resend') {
+    const rule = nodeEnv === 'production' ? PRODUCTION_PROVIDER_RULE : PROVIDER_RULE
+    issues.push({ variable: 'EMAIL_PROVIDER', message: provider === undefined ? `is required; ${rule}` : rule })
     throw new EnvValidationError(issues)
   }
-
-  if (provider !== 'file') {
-    issues.push({ variable: 'EMAIL_PROVIDER', message: provider === undefined ? `is required; ${PROVIDER_RULE}` : PROVIDER_RULE })
+  if (provider === 'file' && nodeEnv === 'production') {
+    issues.push({ variable: 'EMAIL_PROVIDER', message: PRODUCTION_PROVIDER_RULE })
     throw new EnvValidationError(issues)
   }
 
   const from = pick(source, 'EMAIL_FROM')
   if (from === undefined || from.length > 254 || !FROM_PATTERN.test(from)) {
     issues.push({ variable: 'EMAIL_FROM', message: from === undefined ? `is required; ${FROM_RULE}` : FROM_RULE })
+  }
+
+  if (provider === 'resend') {
+    const apiKey = pick(source, 'RESEND_API_KEY')
+    if (apiKey === undefined || !API_KEY_PATTERN.test(apiKey)) {
+      issues.push({ variable: 'RESEND_API_KEY', message: apiKey === undefined ? `is required; ${API_KEY_RULE}` : API_KEY_RULE })
+    }
+    if (issues.length > 0) throw new EnvValidationError(issues)
+    return { provider: 'resend', from: from as string, apiKey: apiKey as string }
   }
 
   const directory = pick(source, 'EMAIL_OUTBOX_DIR')

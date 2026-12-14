@@ -68,11 +68,45 @@ describe('parseAuthEnv', () => {
 
 describe('parseEmailEnv', () => {
   const outbox = resolve(BACKEND_ROOT, '.outbox')
+  const apiKey = 're_synthetic_0000_aaaaaaaaaaaaaaaaaaaaaaaa'
 
-  it('requires an explicit provider and fails closed in production', () => {
+  it('requires an explicit provider and refuses the file outbox in production', () => {
     assert.deepEqual(issues(() => parseEmailEnv({}, 'development')), ['EMAIL_PROVIDER'])
+    assert.deepEqual(issues(() => parseEmailEnv({}, 'production')), ['EMAIL_PROVIDER'])
     assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'smtp' }, 'development')), ['EMAIL_PROVIDER'])
     assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'file', EMAIL_FROM: 'no-reply@example.test', EMAIL_OUTBOX_DIR: outbox }, 'production')), ['EMAIL_PROVIDER'])
+  })
+
+  it('accepts resend with a bare sender and a key-shaped RESEND_API_KEY, in every environment', () => {
+    const expected = { provider: 'resend', from: 'no-reply@mail.example.test', apiKey }
+    assert.deepEqual(parseEmailEnv({ EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'no-reply@mail.example.test', RESEND_API_KEY: apiKey }, 'production'), expected)
+    assert.deepEqual(parseEmailEnv({ EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'no-reply@mail.example.test', RESEND_API_KEY: ` ${apiKey} ` }, 'development'), expected)
+    assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'no-reply@mail.example.test' }, 'development')), ['RESEND_API_KEY'])
+    assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'resend', RESEND_API_KEY: apiKey }, 'production')), ['EMAIL_FROM'])
+    for (const bad of ['secret value!', 're_short', 'sk_live_000000000000000000', `${apiKey} extra`, 're_' + 'x'.repeat(251)]) {
+      assert.deepEqual(issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'no-reply@mail.example.test', RESEND_API_KEY: bad }, 'test')), ['RESEND_API_KEY'])
+    }
+    assert.deepEqual(
+      issues(() => parseEmailEnv({ EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'Upliftra Network <no-reply@mail.example.test>', RESEND_API_KEY: apiKey }, 'test')),
+      ['EMAIL_FROM'],
+      'the display name is added by the provider, never configured',
+    )
+  })
+
+  it('never includes the API key or the sender in a validation message', () => {
+    for (const source of [
+      { EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'bad sender', RESEND_API_KEY: 're_leaky_value_0000000000000000' },
+      { EMAIL_PROVIDER: 'resend', EMAIL_FROM: 'no-reply@mail.example.test', RESEND_API_KEY: 're_leaky!value' },
+    ]) {
+      try {
+        parseEmailEnv(source, 'production')
+      } catch (error) {
+        assert.ok(error instanceof EnvValidationError)
+        assert.ok(!error.message.includes('leaky') && !error.message.includes('bad sender'))
+        continue
+      }
+      assert.fail('expected an error')
+    }
   })
 
   it('accepts the file outbox with a bare address and an allowed absolute directory', () => {

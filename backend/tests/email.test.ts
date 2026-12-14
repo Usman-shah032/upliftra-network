@@ -8,6 +8,7 @@ import { generateToken } from '../src/auth/tokens.js'
 import { createFakeEmailSender } from '../src/email/fake.js'
 import { createFileOutboxEmailSender, renderMessage } from '../src/email/fileOutbox.js'
 import { createEmailSender } from '../src/email/index.js'
+import { EMAIL_COLORS, EMAIL_TAGLINE, escapeHtml, renderEmailHtml } from '../src/email/html.js'
 import { createLinkBuilder, passwordResetEmail, registrationEmail } from '../src/email/templates.js'
 import { createManualClock } from '../src/lib/clock.js'
 import { TEST_EPOCH, TEST_ORIGIN } from './helpers.js'
@@ -32,9 +33,40 @@ describe('templates and links', () => {
     assert.equal(reset.kind, 'password_reset')
     assert.match(reset.text, /30 minutes/)
     for (const message of [registration, reset]) {
-      assert.doesNotMatch(message.text, /IP|user agent|browser|requested by/i)
+      // The random token inside the link is excluded: the check is about the copy.
+      assert.doesNotMatch(message.text.replace(/#t=[A-Za-z0-9_-]+/g, '#t='), /IP|user agent|browser|requested by/i)
       assert.ok(!message.subject.includes('\n'))
+      assert.ok(message.text.includes(EMAIL_TAGLINE))
     }
+  })
+
+  it('render a self-contained branded HTML alternative with the link as button and fallback, escaped', () => {
+    const link = `${TEST_ORIGIN}${AUTH_LINK_PATHS.registrationComplete}?a=1&b="2"<x>#t=${token}`
+    const registration = registrationEmail('member@example.test', link)
+    const html = registration.html
+    assert.ok(html !== undefined)
+    assert.ok(html.startsWith('<!DOCTYPE html>'))
+    const escaped = escapeHtml(link)
+    assert.ok(escaped.includes('&amp;b=&quot;2&quot;&lt;x&gt;#t='))
+    assert.ok(!html.includes('"2"<x>'), 'raw characters never reach the markup')
+    const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1])
+    assert.deepEqual(hrefs, [escaped, escaped], 'button and fallback link only')
+    assert.ok(html.includes(`>${escaped}</a>`), 'the fallback shows the full link')
+    assert.match(html, /60 minutes and only once/)
+    assert.ok(html.includes(EMAIL_TAGLINE))
+    assert.ok(html.includes(EMAIL_COLORS.navy900) && html.includes(EMAIL_COLORS.brand600))
+    for (const forbidden of [/<img/i, /<script/i, /<link/i, /@import/i, /url\(/i, /src=/i, /\.(png|gif|jpg|svg)/i, /\?utm_/]) {
+      assert.doesNotMatch(html, forbidden)
+    }
+    assert.equal((html.match(/https?:\/\//g) ?? []).length, 3, 'no URL other than the button href, the fallback href and the fallback text')
+    assert.doesNotMatch(html, /requested by|user agent/i)
+
+    const reset = passwordResetEmail('member@example.test', links.passwordReset(token))
+    assert.match(reset.html!, /30 minutes and only once/)
+    assert.ok(reset.html!.includes('Choose a new password'))
+    assert.equal(escapeHtml(`<a href='x'>&</a>`), '&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;')
+    const custom = renderEmailHtml({ title: 'T<', intro: ['I&'], action: { label: 'L>', link: 'https://x.test/#t="' }, expiry: 'E', notice: 'N' })
+    assert.ok(custom.includes('T&lt;') && custom.includes('I&amp;') && custom.includes('L&gt;') && custom.includes('#t=&quot;'))
   })
 })
 
@@ -88,7 +120,7 @@ describe('file outbox', () => {
     assert.match(rendered, /^From: f@example\.test\nTo: a@example\.test Bcc: x\nSubject: Hi there\n/)
   })
 
-  it('requires an absolute directory and is the only configurable provider', () => {
+  it('requires an absolute directory and is selected only by its own configuration', () => {
     assert.throws(() => createFileOutboxEmailSender({ directory: 'relative', from: 'f@example.test', clock: createManualClock(TEST_EPOCH) }), RangeError)
     const sender = createEmailSender({ provider: 'file', from: 'f@example.test', directory: join(root, 'cfg') }, createManualClock(TEST_EPOCH))
     assert.equal(sender.provider, 'file')

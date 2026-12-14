@@ -23,10 +23,10 @@ owner-run step (see "Authentication" below). The frontend does not call
 these endpoints yet.
 
 **Not available yet:** authorization beyond "signed in", password change,
-account deactivation, role approval, retention and purge jobs, a real e-mail
-provider, dashboards. Nothing here should be described as production-ready
-until the live verification has been done and a production e-mail provider
-and finalised legal versions are configured.
+account deactivation, role approval, retention and purge jobs, dashboards.
+A real e-mail provider (Resend, see "E-mail") exists since Phase 7F, but
+nothing here should be described as production-ready until the live
+verification has been done and finalised legal versions are configured.
 
 ## Commands
 
@@ -110,8 +110,9 @@ its default. Summary:
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | 1000-120000 |
 | `LEGAL_TERMS_VERSION` | `2026-12-draft` outside production; **required in production** | 1-64 chars `[A-Za-z0-9._-]`, starting alphanumeric; a value containing `draft` is refused in production |
 | `LEGAL_PRIVACY_VERSION` | same as above | same rule |
-| `EMAIL_PROVIDER` | none | `file` only, and only outside production; production fails closed until a real provider exists |
-| `EMAIL_FROM` | none | bare ASCII address (`local@domain`), required when `EMAIL_PROVIDER=file` |
+| `EMAIL_PROVIDER` | none | `resend` (any environment; the only value accepted in production) or `file` (development and test only); never a fallback between them |
+| `EMAIL_FROM` | none | bare ASCII address (`local@domain`), always required; the display name `Upliftra Network` is added by the server; with `resend` it must be on the verified sending domain |
+| `RESEND_API_KEY` | none | server-only Resend API key, required when `EMAIL_PROVIDER=resend`; shape `re_` + 16-250 letters, digits or underscores; never logged |
 | `EMAIL_OUTBOX_DIR` | none | absolute directory for the file outbox; must not lie inside `frontend/`, `backend/dist`, `backend/src`, `backend/db` or `node_modules`; required when `EMAIL_PROVIDER=file` |
 
 Validation happens once at startup (`src/config/env.ts`, `src/auth/config.ts`,
@@ -283,18 +284,86 @@ shared between processes; multi-instance deployment needs a shared store.
 
 ### E-mail
 
-`src/email/` is a provider-independent interface. Two implementations
-exist: a fake for tests and a **development-only file outbox** that writes
-each message as a text file into `EMAIL_OUTBOX_DIR` (exclusive create,
-never overwritten; on POSIX the directory is created `0700` and files
-`0600`, on Windows those modes are ignored and the directory's own ACL is
-the access control, so keep it in a private location). The outbox is enabled only by
-an explicit `EMAIL_PROVIDER=file` outside production; production refuses to
-start until a real provider is implemented. Message bodies, links and
-tokens are never logged; a delivery failure is logged as a warning with the
-operation name only, and the client still gets the same `202`. Messages
-are handed to the provider only after the database transaction committed.
-`backend/.outbox/` is the suggested location and is Git-ignored.
+`src/email/` is a provider-independent interface (`EmailSender.send` with a
+plain-text body and an optional self-contained HTML alternative). Three
+implementations exist:
+
+* a **fake** for tests (`fake.ts`, records messages in memory, not
+  selectable through configuration);
+* the **development-only file outbox** (`fileOutbox.ts`): each message
+  becomes a text file in `EMAIL_OUTBOX_DIR` (exclusive create, never
+  overwritten; on POSIX the directory is created `0700` and files `0600`,
+  on Windows those modes are ignored and the directory's own ACL is the
+  access control, so keep it in a private location). Enabled only by an
+  explicit `EMAIL_PROVIDER=file` outside production; `backend/.outbox/` is
+  the suggested location and is Git-ignored;
+* the **Resend provider** (`resend.ts`, Phase 7F): real delivery through
+  `POST https://api.resend.com/emails` using Node's built-in `fetch` (no
+  SDK, no dependency), `EMAIL_PROVIDER=resend`, the only provider accepted
+  in production.
+
+Whichever provider is configured, messages are handed to it only after the
+database transaction committed, message bodies, links, addresses and tokens
+are never logged, and a delivery failure is logged as a warning with the
+operation name, the provider label and (for Resend) a closed set of
+diagnostic fields, while the client still gets the same `202`. There is no
+fallback from one provider to another: a Resend failure is a logged failure,
+never a message silently written to the outbox.
+
+**Templates** (`templates.ts`, `html.ts`): registration and password reset
+share one branded layout built from the frontend design tokens (navy header
+with the wordmark and the tagline *Learn. Connect. Grow.*, a single
+brand-blue button, the full link as a fallback, the approved lifetime (60
+minutes for registration, 30 for reset, single use) and a security notice).
+The HTML is table-based, inline-styled and self-contained: no images, web
+fonts, tracking pixels, tracking links or external resources; every
+interpolated value is HTML-escaped; the token stays in the URL fragment
+exactly as in the plain-text body. The plain-text body is always sent as the
+alternative and is the only body the file outbox records.
+
+**Resend provider behaviour.** One request per message, authenticated with
+`Authorization: Bearer <RESEND_API_KEY>`, sender `Upliftra Network
+<EMAIL_FROM>`, recipient, subject, text and html only (no tags, headers or
+attachments). Controls:
+
+* a 10-second timeout per request, after which the request is aborted;
+* redirects are never followed (`redirect: 'error'`; a 3xx answer is a
+  failure);
+* the response body is read up to 64 KiB and must be JSON with a string
+  `id`; anything else is `malformed_response`;
+* every message carries an `Idempotency-Key`, so the **single** retry
+  allowed after a connection failure or a 5xx answer can never produce a
+  duplicate (Resend de-duplicates on the key). Nothing else is retried: a
+  4xx answer (`rejected`, `unauthorized` for 401/403), a 429 (`rate_limited`,
+  with `Retry-After` when sent) and a timeout are reported as they are;
+* the provider logs nothing and throws `EmailDeliveryError` whose fields are
+  a closed vocabulary (`reason`, HTTP `status`, `retryAfterSeconds`,
+  `attempts`, and `accepted`: `no`, or `unknown` for a timeout or a
+  malformed 2xx answer, when Resend may already have queued the message).
+  The API key, the recipient, the body, the links, the request headers and
+  the raw provider response never appear in an error or a log line.
+
+**Owner-run configuration** (never performed from this repository): verify
+the sending domain in the Resend dashboard (DKIM and the sending records;
+receiving is not needed), keep **open and click tracking disabled** for the
+domain so links are not rewritten, create an API key with sending
+permission only, then set `EMAIL_PROVIDER=resend`,
+`EMAIL_FROM=no-reply@mail.upliftranetwork.com` and `RESEND_API_KEY` in
+`backend/.env` (see `.env.example`) and restart the server; the startup line
+reports `emailProvider: "resend"` and nothing else about the configuration.
+
+**Limitations.** Acceptance by the Resend API (`200` with an `id`) means the
+message was queued; it does not guarantee delivery to the inbox (bounces,
+spam filtering and provider-side delays are only visible in the Resend
+dashboard). Delivery happens after the transaction committed, so a failure
+cannot undo the issued token: the client still receives `202`, the attempt
+is logged, and the person recovers by requesting a new link (registration:
+after the 60-second cooldown, within the 5-link budget; password reset: a
+new request supersedes the previous token). A timeout or malformed answer
+leaves the outcome unknown; the next request issues a fresh token and a
+fresh message, which is safe because the earlier link is replaced. The
+offline tests exercise the provider through an injected transport only; the
+real endpoint is contacted solely by the owner-run live verification.
 
 ### What the offline tests do and do not prove
 
