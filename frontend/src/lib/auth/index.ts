@@ -3,4 +3,15 @@ export { useAuth } from './useAuth.ts'
 export type { AuthContextValue } from './context.ts'
 export { ApiError, NetworkError, authApi, isAbortError } from './api.ts'
 export { describeAuthError, fieldErrorsFrom, type FieldErrors } from './errors.ts'
-export type { AuthAccount, AuthSession, AuthenticatedUser, AccountCategory } from './types.ts'
+export { findRoleRequest, hasCapability, type MemberCapability } from './guards.ts'
+export type {
+  AuthAccount,
+  AuthAuthorization,
+  AuthSession,
+  AuthenticatedUser,
+  AccountCategory,
+  AccountRoleName,
+  AccountRoleStatus,
+  Capability,
+  RoleRequest,
+} from './types.ts'

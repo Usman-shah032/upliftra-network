@@ -11,11 +11,13 @@ This repository contains the public website and a minimal API skeleton.
 | Area | Status |
 |---|---|
 | Public pages (Home, Opportunities, Mentors, Learning, Events, About, 404) | Implemented with static content |
-| Authentication pages (login, register, forgot/reset password, verify email) | **Visual only** – forms do not submit anywhere yet |
-| Backend API | Foundation only: `GET /health`, validated configuration, CORS policy, JSON error contract, automated tests. No data or account endpoints (see `backend/README.md`) |
-| Database, sessions, role-based portals, AI features | **Not implemented** |
+| Authentication (e-mail-first registration, login with cookie sessions, logout, password reset) | Implemented end to end (`/api/v1/auth`, Phase 7C); see `backend/README.md` → "Authentication" |
+| Member profile (editor at `/portal/profile`, API under `/api/v1/profile`) | Implemented (Phase 7G steps B–D); profile pictures deferred; profiles are private to their owner, no discovery yet |
+| Portal dashboard (`/portal`) and capability-gated mentor / recruiter shells | Implemented (Phase 7G step D); mentorship, recruitment, learning and activity modules are shown as planned, with no data |
+| Backend API | Express 5 with validated configuration, CORS policy, JSON error contract, authentication, authorization and profile endpoints, automated tests (see `backend/README.md`) |
+| Role approval workflows, mentorship, recruitment, learning, AI features | **Not implemented** |
 
-Do not treat authentication, database or AI functionality as operational. See `docs/PHASE-0-ANALYSIS-2026-11-24.md` for the full audit and roadmap.
+Do not treat mentorship, recruitment, learning or AI functionality as operational. See `docs/PHASE-0-ANALYSIS-2026-11-24.md` for the full audit and roadmap.
 
 ## Technology stack
 
@@ -42,14 +44,16 @@ Do not treat authentication, database or AI functionality as operational. See `d
 ├── frontend/                 React application
 │   ├── public/               Static assets (favicon, hero video)
 │   └── src/
-│       ├── app/router.tsx    Route definitions
-│       ├── components/       landing/ (homepage sections), layout/ (Navbar, Footer), ui/, feedback/, navigation/
+│       ├── app/router.tsx    Route definitions; app/guards.tsx holds the auth and capability guards
+│       ├── components/       landing/ (homepage sections), layout/ (Navbar, Footer), ui/, feedback/, navigation/, profile/ (editor sections)
 │       ├── config/site.ts    Brand copy, navigation, external links
 │       ├── data/             Static content (events) until an API exists
 │       ├── hooks/            usePageMeta, useNow
 │       ├── layouts/          Root, Public, Auth, Portal, Error layouts
-│       ├── pages/            public/, auth/, portal/
+│       ├── lib/              api/ (JSON client), auth/ (session state), profile/ (profile state, contracts, forms)
+│       ├── pages/            public/, auth/, portal/ (dashboard, profile editor, mentor and recruiter shells)
 │       └── styles/index.css  Tailwind import, @theme tokens, base styles
+│   └── tests/                Frontend offline unit tests (node:test)
 ├── backend/
 │   ├── src/                  Express app factory, server lifecycle, middleware (see backend/README.md)
 │   └── tests/                Backend test suites (node:test)
@@ -112,6 +116,8 @@ Other frontend commands (run inside `frontend/`):
 | `npm run dev` | Development server |
 | `npm run lint` | ESLint |
 | `npx tsc -b` | TypeScript check without emitting |
+| `npx tsc -p tests/tsconfig.json` | TypeScript check of the offline tests |
+| `node --test "tests/**/*.test.ts"` | Offline unit tests (no server, network or database) |
 | `npm run build` | Type-check then production build to `frontend/dist/` |
 | `npm run preview` | Serve the production build locally |
 

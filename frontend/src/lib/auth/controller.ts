@@ -1,6 +1,6 @@
 import { ApiError, isAbortError, type AuthApi } from './api.ts'
 import { authReducer, createSequence, initialAuthState, type AuthAction, type AuthState } from './state.ts'
-import { AUTH_ERROR_CODES, type AuthenticatedUser, type LoginInput } from './types.ts'
+import { AUTH_ERROR_CODES, type AuthAccount, type AuthenticatedUser, type LoginInput } from './types.ts'
 
 /**
  * The authentication state machine without React: it owns the state, talks
@@ -18,6 +18,12 @@ export type AuthController = {
   logoutAll(): Promise<void>
   /** Applies a 401 noticed elsewhere, or a reset that revoked every session. */
   markSignedOut(): void
+  /**
+   * Replaces the account summary after a change made through another API
+   * (the profile editor saving a display name). Only applies while the same
+   * account is signed in; never touches the session or authorization.
+   */
+  updateAccount(patch: Partial<Pick<AuthAccount, 'displayName'>>): void
   /** Cancels any request in flight; later answers are ignored. */
   dispose(): void
 }
@@ -70,7 +76,7 @@ export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_
     try {
       const user = await api.me(controller.signal)
       if (!sequence.isCurrent(ticket)) return
-      dispatch({ type: 'signed_in', account: user.account, session: user.session })
+      dispatch({ type: 'signed_in', account: user.account, session: user.session, authorization: user.authorization })
     } catch (error) {
       if (isAbortError(error) || !sequence.isCurrent(ticket)) return
       if (error instanceof ApiError && error.code === AUTH_ERROR_CODES.authenticationRequired) {
@@ -97,7 +103,7 @@ export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_
       throw error
     }
     if (sequence.isCurrent(ticket)) {
-      dispatch({ type: 'signed_in', account: user.account, session: user.session })
+      dispatch({ type: 'signed_in', account: user.account, session: user.session, authorization: user.authorization })
     }
     return user
   }
@@ -134,6 +140,10 @@ export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_
       cancelRestore()
       sequence.next()
       dispatch({ type: 'signed_out' })
+    },
+    updateAccount(patch) {
+      if (state.status !== 'authenticated') return
+      dispatch({ type: 'account_updated', account: { ...state.account, ...patch } })
     },
     dispose() {
       cancelRestore()

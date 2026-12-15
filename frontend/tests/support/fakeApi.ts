@@ -17,6 +17,7 @@ export const sampleUser: AuthenticatedUser = {
     createdAt: '2026-12-11T09:00:00.000Z',
     expiresAt: '2026-12-12T09:00:00.000Z',
   },
+  authorization: { capabilities: [], roleRequests: [] },
 }
 
 export const unauthenticated = () => new ApiError(401, 'AUTHENTICATION_REQUIRED', 'Sign in to continue.')

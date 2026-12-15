@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 
 type ModalProps = {
@@ -17,10 +17,13 @@ const sizeClasses = {
   lg: 'max-w-2xl',
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 /**
- * Overlay dialog. Escape and the overlay close it and body scroll is locked
- * while open. Focus trapping and focus restoration are not implemented yet;
- * add them before this component is used on a page.
+ * Overlay dialog. Escape and the overlay close it, body scroll is locked
+ * while open, focus moves into the panel when it opens, stays inside it
+ * (Tab wraps) and returns to the element that had it when it closes.
  */
 function Modal({
   open,
@@ -34,15 +37,41 @@ function Modal({
   const baseId = useId()
   const titleId = `${baseId}-title`
   const descriptionId = `${baseId}-description`
+  const panelRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) {
       return
     }
 
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const panel = panelRef.current
+    const focusable = () => Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
+    // The first control that is not the close button, so a confirm dialog
+    // opens on "Cancel" rather than on the corner icon.
+    const initial = focusable().find((element) => element.getAttribute('aria-label') !== 'Close dialog') ?? focusable()[0]
+    initial?.focus()
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onClose()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const elements = focusable()
+      if (elements.length === 0) {
+        event.preventDefault()
+        return
+      }
+      const first = elements[0]!
+      const last = elements[elements.length - 1]!
+      const active = document.activeElement
+      if (event.shiftKey && (active === first || !panel?.contains(active))) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && (active === last || !panel?.contains(active))) {
+        event.preventDefault()
+        first.focus()
       }
     }
 
@@ -54,6 +83,7 @@ function Modal({
     return () => {
       document.body.style.overflow = originalOverflow
       window.removeEventListener('keydown', handleKeyDown)
+      previouslyFocused?.focus()
     }
   }, [open, onClose])
 
@@ -76,6 +106,7 @@ function Modal({
       />
 
       <div
+        ref={panelRef}
         className={[
           'relative z-10 w-full rounded-card border border-line bg-surface shadow-float',
           'max-h-[90vh] overflow-y-auto',

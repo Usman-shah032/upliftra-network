@@ -7,7 +7,7 @@ import AuthLayout, { AuthLayoutFallback } from '../layouts/AuthLayout'
 import PortalLayout, { PortalLayoutFallback } from '../layouts/PortalLayout'
 import ErrorLayout from '../layouts/ErrorLayout'
 import NotFoundPage from '../pages/public/NotFoundPage'
-import { RedirectIfAuthenticated, RequireAuth } from './guards'
+import { PortalProfile, RedirectIfAuthenticated, RequireAuth, RequireCapability } from './guards'
 
 /*
  * Route modules are loaded on demand through React Router's `lazy` so the
@@ -33,6 +33,7 @@ function lazyFrom<M extends Record<K, ComponentType>, K extends string>(
 
 const authPages = () => import('./routes/auth')
 const infoPages = () => import('./routes/info')
+const portalPages = () => import('./routes/portal')
 
 export const router = createBrowserRouter([
   {
@@ -89,14 +90,31 @@ export const router = createBrowserRouter([
       {
         element: <PortalLayout />,
         HydrateFallback: PortalLayoutFallback,
-        // The portal page is now loaded on demand, so a failed download
+        // The portal pages are loaded on demand, so a failed download
         // needs the same branded recovery page as the other groups.
         errorElement: <ErrorLayout />,
         children: [
           {
             element: <RequireAuth />,
             children: [
-              { path: '/portal', lazy: lazyPage(() => import('../pages/portal/PortalHomePage')) },
+              {
+                // One profile state for every portal page of the session.
+                element: <PortalProfile />,
+                children: [
+                  { path: '/portal', lazy: lazyFrom(portalPages, 'PortalHomePage') },
+                  { path: '/portal/profile', lazy: lazyFrom(portalPages, 'ProfilePage') },
+                  {
+                    // Capability-gated areas: the guard decides from the
+                    // backend's authorization, never from the category.
+                    element: <RequireCapability capability="mentor:access" areaLabel="the mentor portal" />,
+                    children: [{ path: '/portal/mentor', lazy: lazyFrom(portalPages, 'MentorPortalPage') }],
+                  },
+                  {
+                    element: <RequireCapability capability="recruiter:access" areaLabel="the recruiter portal" />,
+                    children: [{ path: '/portal/recruiter', lazy: lazyFrom(portalPages, 'RecruiterPortalPage') }],
+                  },
+                ],
+              },
             ],
           },
         ],

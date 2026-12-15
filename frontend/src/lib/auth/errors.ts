@@ -62,6 +62,8 @@ export function describeAuthError(error: unknown, shownFields: readonly string[]
       return 'This account is not active. If you think this is a mistake, contact Upliftra Network.'
     case AUTH_ERROR_CODES.authenticationRequired:
       return 'Your session has ended. Please sign in again.'
+    case AUTH_ERROR_CODES.forbidden:
+      return 'Your account does not have access to this.'
     case AUTH_ERROR_CODES.registrationTokenInvalid:
       return 'This link is no longer valid. It may have expired, been used already, or been replaced by a newer link.'
     case AUTH_ERROR_CODES.resetTokenInvalid:

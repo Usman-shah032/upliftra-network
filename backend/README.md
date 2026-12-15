@@ -15,10 +15,14 @@ correction of 8 December 2026 added `registration_intents` and removed the
 unverified-account state. Migrations 0001 to 0007 have since been applied
 by the owner to the cloud project (owner-confirmed; see "Migrations" for
 the execution path). Phase 7G step B (14 December 2026) added migration
-0008, the five profile tables, applied by the owner on 15 December 2026
-(owner-confirmed; see "Migrations", "Applied state"). Phase 7G step C
-(15 December 2026) added the profile management API under
-`/api/v1/profile` (see "Profiles").
+0008, the five profile tables, applied by the owner on 14 December 2026
+(15:23:36 UTC in the Supabase migration history; the final RLS correction
+was owner-verified on 15 December 2026, Pakistan time; see "Migrations",
+"Applied state"). Phase 7G step C (15 December 2026) added the profile
+management API under `/api/v1/profile` (see "Profiles"). Phase 7G step D
+(15 December 2026) added the frontend profile editor, the personalised
+portal dashboard and the capability-gated portal routes (see
+`frontend/README.md`); no backend behaviour changed in step D.
 
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
@@ -690,7 +694,7 @@ stacks are never printed.
 Status: migrations 0001 to 0008 (the nine account tables and the five
 profile tables) have been applied by the owner to the cloud project through
 the Supabase SQL Editor (owner-confirmed; 0001 to 0007 earlier, 0008 on
-15 December 2026; see "Migrations", "Applied state"). Applying a migration
+14 December 2026; see "Migrations", "Applied state"). Applying a migration
 is an owner-executed step with its own approval. The SQL under `db/migrations/` is
 authoritative; the Drizzle modules under `src/db/schema/` are a typed mirror
 that the offline tests compare with the SQL text. Textual agreement is
@@ -707,8 +711,10 @@ correction outside the migrations (owner-confirmed). Migration 0008 therefore
 does not assume the default: it refuses to run if any table in the schema has
 row security or a policy, states the intended state explicitly for the five
 tables it creates, and verifies all fourteen afterwards (see "Migration 0008").
-The same thing happened again after 0008 (owner-observed, 15 December 2026):
-once the migration had run, row security was enabled on the five newly
+The same thing happened again after 0008 (owner-observed on 14 December
+2026, when the migration was applied; the correction was verified by the
+owner on 15 December 2026, Pakistan time): once the migration had run, row
+security was enabled on the five newly
 created profile tables despite the five explicit `DISABLE ROW LEVEL
 SECURITY` statements in the file. The owner executed a guarded corrective
 transaction affecting only those five tables, outside the migrations, and
@@ -738,7 +744,7 @@ asserting the intended state rather than assuming it.
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
 
-### Profile schema (Phase 7G step B, migration 0008; applied 15 December 2026)
+### Profile schema (Phase 7G step B, migration 0008; applied 14 December 2026)
 
 The five profile tables belong to the same private schema and derive
 ownership exclusively from `accounts.id` (foreign key, `ON DELETE CASCADE`,
@@ -1074,9 +1080,12 @@ Eight plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
 | `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
 
-Applied state (owner-confirmed, 15 December 2026): 0001 to 0008 are applied
-to the cloud project. The owner applied 0008 manually through the Supabase
-SQL Editor and verified afterwards: fourteen tables, eight history entries,
+Applied state (owner-confirmed): 0001 to 0008 are applied to the cloud
+project. The owner applied 0008 manually through the Supabase SQL Editor on
+14 December 2026 (recorded in the Supabase migration history at
+15:23:36.535508 UTC) and verified afterwards, with the final row-security
+correction verification received on 15 December 2026 (Pakistan time):
+fourteen tables, eight history entries,
 the canonical digest of the file
 (`1fa821b5bb4cafeb87015a08e4cf13f812b41e763ee14f48f82c73115bb92fdd`), every
 table owned by `upliftra_migrator`, and the runtime grants on the five
@@ -1289,7 +1298,7 @@ execution form were regenerated from the corrected bytes, which was
 permissible only because 0008 had not been applied anywhere. A regression
 test asserts that no SQL alias in either block shadows a declared
 PL/pgSQL variable. The corrected file is the one the owner applied on
-15 December 2026 (see "Applied state"); its digest is now immutable.
+14 December 2026 (see "Applied state"); its digest is now immutable.
 
 **Running without the required options.** The `SET LOCAL` settings, the
 advisory lock (`pg_try_advisory_xact_lock`, released at transaction end)

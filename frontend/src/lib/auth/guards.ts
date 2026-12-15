@@ -1,9 +1,11 @@
 import { loginPathFor, safeRedirectPath } from './redirect.ts'
 import type { AuthStatus } from './state.ts'
+import type { AccountRoleName, AuthAuthorization, Capability, RoleRequest } from './types.ts'
 
 /**
- * Route-guard decisions as pure functions, used by the `RequireAuth` and
- * `RedirectIfAuthenticated` route wrappers and tested without React.
+ * Route-guard decisions as pure functions, used by the `RequireAuth`,
+ * `RedirectIfAuthenticated` and `RequireCapability` route wrappers and
+ * tested without React.
  */
 
 export type GuardDecision = { kind: 'wait' } | { kind: 'render' } | { kind: 'unavailable' } | { kind: 'redirect'; to: string }
@@ -42,4 +44,61 @@ export function guardAnonymousOnly(status: AuthStatus, next: string | null): Gua
     case 'unavailable':
       return { kind: 'render' }
   }
+}
+
+/** The member capabilities a person can hold through an approved role request. */
+export const MEMBER_CAPABILITIES = ['mentor:access', 'recruiter:access'] as const
+export type MemberCapability = (typeof MEMBER_CAPABILITIES)[number]
+
+/** Which role request grants which member capability (`backend/src/auth/authorization.ts`). */
+export const CAPABILITY_ROLES: Readonly<Record<MemberCapability, AccountRoleName>> = {
+  'mentor:access': 'mentor',
+  'recruiter:access': 'recruiter',
+}
+
+export type CapabilityDecision =
+  | GuardDecision
+  /** Signed in, but the capabilities are not known yet (right after login): fetch `GET /me` before deciding. */
+  | { kind: 'refresh' }
+  /** Signed in without the capability; `request` is the person's own request for the matching role, if any. */
+  | { kind: 'forbidden'; request: RoleRequest | null }
+
+/**
+ * Capability-gated pages (`/portal/mentor`, `/portal/recruiter`). The
+ * decision is a navigation convenience built on the backend's own answer:
+ * the capability list comes from `GET /me`, is never derived from the
+ * registration category, and every protected API route checks the role
+ * tables again on its own. A person without the capability sees their
+ * actual request status instead of the page.
+ */
+export function guardCapability(
+  status: AuthStatus,
+  authorization: AuthAuthorization | null,
+  capability: MemberCapability,
+  currentPath: string,
+): CapabilityDecision {
+  const base = guardProtected(status, currentPath)
+  if (base.kind !== 'render') return base
+  if (authorization === null) return { kind: 'refresh' }
+  if (hasCapability(authorization, capability)) return { kind: 'render' }
+  return { kind: 'forbidden', request: findRoleRequest(authorization, CAPABILITY_ROLES[capability]) }
+}
+
+export function hasCapability(authorization: AuthAuthorization | null, capability: Capability): boolean {
+  return authorization !== null && authorization.capabilities.includes(capability)
+}
+
+/**
+ * The person's request for a role. The backend keeps one row per role and
+ * account, so at most one matches; the newest is taken defensively should
+ * several ever be reported.
+ */
+export function findRoleRequest(authorization: AuthAuthorization | null, role: AccountRoleName): RoleRequest | null {
+  if (authorization === null) return null
+  let found: RoleRequest | null = null
+  for (const request of authorization.roleRequests) {
+    if (request.role !== role) continue
+    if (found === null || request.requestedAt > found.requestedAt) found = request
+  }
+  return found
 }

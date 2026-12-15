@@ -1,4 +1,4 @@
-import type { AuthAccount, AuthSession } from './types.ts'
+import type { AuthAccount, AuthAuthorization, AuthSession } from './types.ts'
 
 /**
  * Authentication state as a pure reducer, so the transitions can be tested
@@ -6,27 +6,30 @@ import type { AuthAccount, AuthSession } from './types.ts'
  *
  * - `loading`: the first `GET /me` has not answered yet. Protected pages
  *   render nothing but a loading indicator in this state.
- * - `authenticated`: the backend confirmed a live session.
+ * - `authenticated`: the backend confirmed a live session. `authorization`
+ *   is the member's capabilities and role requests from `GET /me`, or
+ *   `null` right after a login until the next `GET /me` answers.
  * - `anonymous`: no session (no cookie, or the backend answered 401).
  * - `unavailable`: the restore could not get an answer (network failure,
  *   5xx, 429). Nothing is known about the session; pages may offer a retry
  *   and sign-in still works.
  */
 export type AuthState =
-  | { status: 'loading'; account: null; session: null }
-  | { status: 'authenticated'; account: AuthAccount; session: AuthSession }
-  | { status: 'anonymous'; account: null; session: null }
-  | { status: 'unavailable'; account: null; session: null }
+  | { status: 'loading'; account: null; session: null; authorization: null }
+  | { status: 'authenticated'; account: AuthAccount; session: AuthSession; authorization: AuthAuthorization | null }
+  | { status: 'anonymous'; account: null; session: null; authorization: null }
+  | { status: 'unavailable'; account: null; session: null; authorization: null }
 
 export type AuthStatus = AuthState['status']
 
 export type AuthAction =
   | { type: 'restore_started' }
-  | { type: 'signed_in'; account: AuthAccount; session: AuthSession }
+  | { type: 'signed_in'; account: AuthAccount; session: AuthSession; authorization: AuthAuthorization | null }
   | { type: 'signed_out' }
   | { type: 'restore_failed' }
+  | { type: 'account_updated'; account: AuthAccount }
 
-export const initialAuthState: AuthState = { status: 'loading', account: null, session: null }
+export const initialAuthState: AuthState = { status: 'loading', account: null, session: null, authorization: null }
 
 export function authReducer(state: AuthState, action: AuthAction): AuthState {
   switch (action.type) {
@@ -35,13 +38,18 @@ export function authReducer(state: AuthState, action: AuthAction): AuthState {
       // its absence is kept on screen while a refresh runs.
       return state.status === 'unavailable' ? initialAuthState : state
     case 'signed_in':
-      return { status: 'authenticated', account: action.account, session: action.session }
+      return { status: 'authenticated', account: action.account, session: action.session, authorization: action.authorization }
     case 'signed_out':
-      return { status: 'anonymous', account: null, session: null }
+      return { status: 'anonymous', account: null, session: null, authorization: null }
     case 'restore_failed':
       // A session that was already confirmed stays confirmed: a transient
       // failure of a background refresh must not sign the person out.
-      return state.status === 'authenticated' ? state : { status: 'unavailable', account: null, session: null }
+      return state.status === 'authenticated' ? state : { status: 'unavailable', account: null, session: null, authorization: null }
+    case 'account_updated':
+      // Account fields changed elsewhere (the profile editor saved a new
+      // display name): the same session, the same authorization, only the
+      // account summary is replaced. Never applies to another account.
+      return state.status === 'authenticated' && state.account.id === action.account.id ? { ...state, account: action.account } : state
   }
 }
 
