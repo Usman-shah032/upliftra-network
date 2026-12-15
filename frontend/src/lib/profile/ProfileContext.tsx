@@ -8,7 +8,7 @@ import { createProfileController } from './controller.ts'
 /**
  * One profile state for the signed-in account. The controller is created
  * per account id: when the account changes or the session ends, the old
- * controller is disposed and its data is gone with it, so nothing private
+ * controller is detached and its data is gone with it, so nothing private
  * ever carries over. Nothing here touches localStorage or sessionStorage.
  */
 
@@ -31,9 +31,14 @@ export function ProfileProvider({ children, api = profileApi }: ProfileProviderP
   )
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState)
 
+  // The cleanup detaches (cancels the read in flight, ignores every late
+  // answer) and the setup loads again. React replays this effect in
+  // development (setup, cleanup, setup) on the same controller, so the
+  // cleanup must be reversible: a permanent dispose here left the profile
+  // loading for ever, with no request behind it.
   useEffect(() => {
     if (accountId !== null) void controller.load()
-    return () => controller.dispose()
+    return () => controller.detach()
   }, [controller, accountId])
 
   const value = useMemo<ProfileContextValue>(

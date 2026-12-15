@@ -36,8 +36,13 @@ import {
  *   or read is discarded when it answers, so an old answer never
  *   overwrites newer data.
  * - A 401 drops the data immediately and reports the ended session.
- * - `reset()` and `dispose()` drop everything; the provider calls them on
- *   logout and on an account change, so no profile outlives its session.
+ * - `detach()` cancels the read in flight and blocks every late answer;
+ *   the next `load()` attaches the controller again. The provider's effect
+ *   calls `detach()` in its cleanup and `load()` in its setup, so React's
+ *   development replay of that effect (setup, cleanup, setup) ends with a
+ *   live read, and a provider that is gone for good (logout, another
+ *   account) leaves a controller that applies nothing and reports nothing.
+ * - `reset()` drops everything and returns to `idle`.
  */
 export type ProfileController = {
   getState(): ProfileState
@@ -59,8 +64,13 @@ export type ProfileController = {
   removeAchievement(id: string): Promise<void>
   /** Drops everything and returns to `idle`; later answers are ignored. */
   reset(): void
-  /** Cancels any read in flight; later answers are ignored. */
-  dispose(): void
+  /**
+   * Cancels any read in flight and ignores every answer that is still on
+   * its way, reads and writes alike; a read that was cancelled before it
+   * answered leaves `idle`, never `loading`. Reversible: the next `load()`
+   * attaches the controller again.
+   */
+  detach(): void
 }
 
 export type ProfileControllerOptions = {
@@ -87,7 +97,10 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
   const listeners = new Set<() => void>()
   const sequence = createSequence()
   let loadController: AbortController | null = null
-  let disposed = false
+  // Set by detach(), cleared by load(). While set, nothing that answers is
+  // applied or reported: the provider that owned this controller is gone,
+  // or is between a cleanup and the setup that follows it.
+  let detached = false
 
   function dispatch(action: ProfileAction) {
     const next = profileReducer(state, action)
@@ -109,7 +122,7 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
   }
 
   async function load() {
-    if (disposed) return
+    detached = false
     cancelLoad()
     const controller = new AbortController()
     loadController = controller
@@ -138,11 +151,14 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
    * on. On a 401 the session is reported as ended.
    */
   async function write<T>(call: () => Promise<T>, apply: (result: T) => ProfileAction | null, removedId?: { id: string; type: ProfileAction['type'] }): Promise<T> {
-    if (disposed) throw new Error('The profile controller was disposed.')
+    if (detached) throw new Error('The profile controller is detached.')
     let result: T
     try {
       result = await call()
     } catch (error) {
+      // A detached controller reports nothing: a 401 that answers after a
+      // logout must not end the session that may have started since.
+      if (detached) throw error
       if (isSessionEnded(error)) sessionEnded()
       else if (removedId !== undefined && isRecordNotFound(error)) {
         dispatch({ type: removedId.type, id: removedId.id } as ProfileAction)
@@ -150,7 +166,7 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
       }
       throw error
     }
-    if (disposed) return result
+    if (detached) return result
     sequence.next()
     const action = apply(result)
     if (action !== null) dispatch(action)
@@ -159,7 +175,7 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
 
   async function writeAndRefresh<T>(call: () => Promise<T>, apply: (result: T) => ProfileAction | null, removedId?: { id: string; type: ProfileAction['type'] }): Promise<T> {
     const result = await write(call, apply, removedId)
-    if (!disposed) void load()
+    if (!detached) void load()
     return result
   }
 
@@ -193,10 +209,12 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
       sequence.next()
       dispatch({ type: 'reset' })
     },
-    dispose() {
-      disposed = true
+    detach() {
+      detached = true
       cancelLoad()
       sequence.next()
+      // The cancelled read will never answer, so `loading` would be a lie.
+      if (state.status === 'loading') dispatch({ type: 'reset' })
     },
   }
 }

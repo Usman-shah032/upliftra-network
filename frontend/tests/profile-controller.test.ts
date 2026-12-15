@@ -320,12 +320,12 @@ describe('profile controller: isolation on logout and account change', () => {
     assert.equal(profile.getState().data, null)
   })
 
-  it('dispose() ignores a late answer and refuses further work', async () => {
+  it('detach() ignores a late answer and refuses further work until the next load', async () => {
     const slow = deferred<typeof fullProfile>()
     const { api, calls } = createFakeProfileApi({ get: () => slow.promise, updateHead: async () => fullProfile })
     const profile = createProfileController(api)
     const pending = profile.load()
-    profile.dispose()
+    profile.detach()
     slow.resolve(fullProfile)
     await pending
     assert.notEqual(profile.getState().status, 'ready')
@@ -336,7 +336,7 @@ describe('profile controller: isolation on logout and account change', () => {
   it('a new controller for another account starts from nothing', async () => {
     const first = createProfileController(createFakeProfileApi({ get: async () => fullProfile }).api)
     await first.load()
-    first.dispose()
+    first.detach()
     const second = createProfileController(createFakeProfileApi({ get: async () => emptyProfile }).api)
     assert.equal(second.getState().status, 'idle')
     assert.equal(second.getState().data, null)
