@@ -8,6 +8,8 @@ import { createDatabase, DATABASE_TIMEOUTS, type DatabaseHandle } from './db/poo
 import { createEmailSender, parseEmailEnv, type EmailConfig } from './email/index.js'
 import { systemClock } from './lib/clock.js'
 import { createLogger } from './lib/logger.js'
+import { createProfileModule } from './profile/module.js'
+import { DrizzleProfileStore } from './profile/store.drizzle.js'
 import { startServer } from './server.js'
 
 /**
@@ -88,8 +90,9 @@ async function main(): Promise<void> {
     cookieSecure: config.auth.cookieSecure,
     clock: systemClock,
   })
+  const profile = createProfileModule({ store: new DrizzleProfileStore(database.orm), clock: systemClock })
 
-  const app = createApp({ config: config.app, logger, database, auth })
+  const app = createApp({ config: config.app, logger, database, auth, profile })
 
   let running
   try {

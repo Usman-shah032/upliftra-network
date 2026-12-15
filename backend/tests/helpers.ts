@@ -16,8 +16,10 @@ import { requireJson } from '../src/middleware/requireJson.js'
 import type { ReadinessDependency } from '../src/modules/readiness/router.js'
 import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.js'
 import { createManualClock, type ManualClock } from '../src/lib/clock.js'
+import { createProfileModule, type ProfileModule } from '../src/profile/module.js'
 import { createFakeHasher, type FakeHasher } from './support/fake-hasher.js'
 import { MemoryAuthStore } from './support/memory-auth-store.js'
+import { MemoryProfileStore } from './support/memory-profile-store.js'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
 
@@ -122,6 +124,8 @@ export interface TestAppOptions {
   readonly database?: ReadinessDependency
   /** Authentication module; omitted means no `/api/v1/auth` routes. */
   readonly auth?: AuthModule
+  /** Profile module; omitted means no `/api/v1/profile` routes. */
+  readonly profile?: ProfileModule
 }
 
 export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestAppOptions = {}): TestApp {
@@ -131,6 +135,7 @@ export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestA
     logger: logs.logger,
     database: options.database,
     auth: options.auth,
+    profile: options.profile,
     configureTestRoutes: testRoutes,
   })
   return { app, logs }
@@ -149,12 +154,16 @@ export interface AuthHarness extends TestApp {
   readonly hasher: FakeHasher
   readonly clock: ManualClock
   readonly module: AuthModule
+  /** Profile side of the same harness: shares the account map and the clock. */
+  readonly profileStore: MemoryProfileStore
+  readonly profile: ProfileModule
 }
 
 export interface AuthHarnessOptions {
   readonly cookieSecure?: boolean
   readonly appOrigin?: string
   readonly limiters?: Parameters<typeof createAuthModule>[0]['limiters']
+  readonly profileLimiters?: Parameters<typeof createProfileModule>[0]['limiters']
 }
 
 export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness {
@@ -173,8 +182,10 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
     cookieSecure: options.cookieSecure ?? false,
     limiters: options.limiters,
   })
-  const base = createTestApp({ appOrigin }, { auth: module })
-  return { ...base, store, email, hasher, clock, module }
+  const profileStore = new MemoryProfileStore(store, clock)
+  const profile = createProfileModule({ store: profileStore, clock, limiters: options.profileLimiters })
+  const base = createTestApp({ appOrigin }, { auth: module, profile })
+  return { ...base, store, email, hasher, clock, module, profileStore, profile }
 }
 
 /** Reads the raw token out of the first fake e-mail's link fragment. */

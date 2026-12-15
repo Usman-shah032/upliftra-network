@@ -12,8 +12,8 @@ import {
   type AccountStatus,
   type AdminRoleName,
 } from '../db/constants.js'
+import { classifyThrown, withRetry } from '../db/retry.js'
 import { accountEvents, accountPasswords, accountRoles, accountTokens, accounts, adminRoles, registrationIntents, sessions, type Schema } from '../db/schema/index.js'
-import { classifyDatabaseError } from '../lib/errors.js'
 import type { AdminRoleRecord, AuthorizationRecords, MemberRoleRecord } from './authorization.js'
 import type {
   AccountEventInput,
@@ -134,33 +134,12 @@ function insertEvent(tx: Tx | Db, event: AccountEventInput): Promise<unknown> {
   })
 }
 
-/**
- * Drizzle wraps every driver failure in a `DrizzleQueryError` whose `cause`
- * is the pg error carrying the SQLSTATE and constraint name. The classifier
- * only recognises the pg error itself, so the (bounded) cause chain is
- * walked until something classifies.
- */
-function classifyThrown(error: unknown): ReturnType<typeof classifyDatabaseError> {
-  let current: unknown = error
-  for (let depth = 0; depth < 5 && current !== undefined && current !== null; depth += 1) {
-    const classified = classifyDatabaseError(current)
-    if (classified) return classified
-    current = typeof current === 'object' ? (current as { cause?: unknown }).cause : undefined
-  }
-  return undefined
-}
-
 export class DrizzleAuthStore implements AuthStore {
   constructor(private readonly db: Db) {}
 
-  /** One retry for 40001 / 40P01, which PostgreSQL asks the client to repeat. */
-  private async withRetry<T>(run: () => Promise<T>): Promise<T> {
-    try {
-      return await run()
-    } catch (error) {
-      if (classifyThrown(error)?.retryable) return await run()
-      throw error
-    }
+  /** One retry for 40001 / 40P01 (`db/retry.ts`, shared with the profile store). */
+  private withRetry<T>(run: () => Promise<T>): Promise<T> {
+    return withRetry(run)
   }
 
   async findAccountByEmail(email: string): Promise<AccountLookup | undefined> {

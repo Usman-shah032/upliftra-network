@@ -119,7 +119,7 @@ export const REGISTRATION_INTENT_POLICY = {
 } as const
 
 /* ------------------------------------------------------------------------ */
-/* Profiles (Phase 7G step B; migration 0008, not yet applied)               */
+/* Profiles (Phase 7G step B; migration 0008, applied 15 December 2026)      */
 /* ------------------------------------------------------------------------ */
 
 /** Stored metadata only: no read path discloses a profile to another member in Phase 7G. */

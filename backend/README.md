@@ -15,7 +15,10 @@ correction of 8 December 2026 added `registration_intents` and removed the
 unverified-account state. Migrations 0001 to 0007 have since been applied
 by the owner to the cloud project (owner-confirmed; see "Migrations" for
 the execution path). Phase 7G step B (14 December 2026) added migration
-0008, the five profile tables: reviewed and integrated here, **not applied**.
+0008, the five profile tables, applied by the owner on 15 December 2026
+(owner-confirmed; see "Migrations", "Applied state"). Phase 7G step C
+(15 December 2026) added the profile management API under
+`/api/v1/profile` (see "Profiles").
 
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
@@ -27,9 +30,8 @@ outside this repository, and nothing the offline tests prove). The
 frontend integrates these endpoints.
 
 **Not available yet:** password change, account deactivation, role
-approval endpoints, profile APIs (Phase 7G step C; the profile schema
-exists as migration 0008, not yet applied), retention and purge jobs,
-dashboards.
+approval endpoints, profile pictures, public or member-visible profiles,
+discovery, retention and purge jobs, dashboards.
 Capability-based authorization exists since Phase 7G step A (see
 "Authorization"), but no route other than `GET /me` uses it yet.
 A real e-mail provider (Resend, see "E-mail") exists since Phase 7F, but
@@ -191,6 +193,7 @@ administrator credentials never go in either file: the API cannot use them.
 | `GET /health` | Liveness: `200 { "success": true, "message": "Upliftra Network API is running." }`. It proves the process serves HTTP and nothing more; it never touches the database. |
 | `GET /ready` | Readiness: one bounded `SELECT 1` through the managed pool. `200 {"status":"ready","checks":{"database":"ok"}}` on success; `503` with the standard error body and code `NOT_READY` when the check fails, times out (2 s), the server is shutting down, or no database is attached. Both responses carry `Cache-Control: no-store` and never include host, user, version, SQL or exception text. |
 | `/api/v1/auth/*` | Authentication (Phase 7C); see the table in "Authentication" below. |
+| `/api/v1/profile/*` | The signed-in member's own profile (Phase 7G step C); see the table in "Profiles" below. |
 | `/api/v1/*` | Every other path returns the JSON 404 below. |
 
 Startup does not query the database. An unreachable database therefore
@@ -433,6 +436,130 @@ authentication flows and Resend delivery against the cloud project
 (owner-confirmed, recorded outside this repository); that verification is
 separate from, and never replaced by, the offline results.
 
+## Profiles (Phase 7G step C)
+
+`/api/v1/profile` serves the signed-in member's own profile and nothing
+else: every route requires an authenticated **active** account, the account
+acted on is always the session's, and no route reads an account identifier
+from the path, query or body. The module mirrors the authentication layout
+(`src/profile/` for types, validation, rules, store interface, Drizzle
+store, services and completion; `src/modules/profile/router.ts` for HTTP)
+and reuses the authentication middleware, trusted-origin check, rate-limit
+and error conventions. Nothing is written at registration and no backfill
+exists: an account without a `profiles` row reads as an empty private
+profile, and the row is created by the first write of a head field.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /api/v1/profile/me` | The whole profile: head, education, experience, skills, achievements and the computed completion. Read-only; creates nothing. |
+| `PATCH /api/v1/profile/me` | Changes any of `displayName`, `headline`, `about`, `location`, `visibility`; at least one. The display name is updated in `accounts` (its only home) and the head fields in `profiles`, in one transaction. Answers like `GET`. |
+| `POST /api/v1/profile/me/education` | Adds an education record at the next position; `201 { education }`. |
+| `PATCH /api/v1/profile/me/education/:id` | Partial update of the member's own record; `200 { education }`. |
+| `DELETE /api/v1/profile/me/education/:id` | Deletes it and closes the gap in the positions; `204`. |
+| `POST`, `PATCH`, `DELETE` `/api/v1/profile/me/experience[/:id]` | Same for experience (`{ experience }`). |
+| `PUT /api/v1/profile/me/skills` | Replaces the whole skill list atomically; `200 { skills }`. |
+| `POST`, `PATCH`, `DELETE` `/api/v1/profile/me/achievements[/:id]` | Same for achievements (`{ achievement }`). |
+
+Every response carries `Cache-Control: no-store`. `GET` runs the reads
+limiter (120 per minute per client), resolves the session and requires it.
+Every state-changing route, the body-less `DELETE` included, runs in order:
+trusted-origin check (403 `ORIGIN_NOT_TRUSTED`), writes limiter (60 per
+minute per client, 429 with `Retry-After`), session resolution,
+authentication requirement (401 `AUTHENTICATION_REQUIRED`), then, where a
+body exists, the JSON requirement (415) and strict validation (400
+`VALIDATION_FAILED`, one fixed value-free rule per failing field). Because
+the session lookup only resolves active accounts, a suspended or deactivated
+account is answered 401 before any handler; the store re-checks
+`status = 'active'` under the account lock as well and the service maps
+that refusal to 403 `ACCOUNT_INACTIVE`.
+
+**Response contract.** `GET` and `PATCH /me` return
+`{ profile, education, experience, skills, achievements, completion }`:
+`profile` is `{ displayName, headline, about, location, visibility,
+updatedAt }` (`updatedAt` is `null` until the row exists; `visibility` is
+`private` or `members`); the lists are ordered by `position`; child records
+carry `id`, `position`, their content fields, `createdAt` and `updatedAt`
+as ISO-8601 strings; a skill is `{ skill, level, position }` (the canonical
+key is internal). No response contains an e-mail address, status, category,
+role, capability, legal version, session or account identifier.
+
+**Validation.** Bodies are `strictObject`s: an unknown field, and therefore
+any protected account field (`email`, `category`, `status`, `id`, roles,
+legal acceptance) or any server-side field (`position`, `skillKey`,
+`accountId`), fails with `contains unknown fields`. Text is normalised
+before it is checked (`src/profile/normalize.ts`): NFC, line endings to
+`\n` in multi-line fields, whitespace runs collapsed, ends trimmed, blank
+runs capped at one empty line; control characters, lone surrogates and
+non-characters are refused; limits are counted in code points on the
+normalised value (headline 120, location 120, about 2000, names 160,
+descriptions 1000 / 2000 / 1000, skill 60); an optional field that is empty
+after normalisation is stored as `NULL`. Years are whole numbers from 1900
+to 2100 and months from 1 to 12. Date consistency (`src/profile/rules.ts`)
+is an application rule evaluated against the clock in UTC: nothing starts
+or ends after the current month, an end is never before its start, a
+current record has no end, an experience end needs both year and month, an
+achievement month needs its year. On a partial update these rules run
+inside the write transaction on the merged record, so a patch cannot make
+a stored record inconsistent.
+
+**Writes.** Every write is one transaction that first locks the `accounts`
+row with `FOR NO KEY UPDATE` and re-reads `status` and `display_name`; the
+profile tables follow in the approved lock order and nothing else is
+locked. Positions are server-assigned: an insert takes `count` and
+`max(position) + 1` under the lock and answers `409 PROFILE_LIMIT_REACHED`
+(details `[{ path: <section>, message: "allows at most N records" }]`) at
+the ceiling (education 20, experience 30, skills 50, achievements 30)
+before the constraint would fire; a position CHECK or unique violation that
+still reaches the database is reported as the same 409, never a 500. After
+a deletion the following records move down one at a time in ascending
+order, each single-row update targeting the slot the previous one freed
+(never a bulk decrement, which could collide on the immediate unique
+index). `PUT /me/skills` validates the whole list first (derived key
+non-empty and at most 60 characters; no two labels folding to the same
+key, reported at `skills.<i>.skill`; at most 50 entries, else 409), then
+deletes the account's skills and inserts the list with positions `0..n-1`
+in one transaction; a failure leaves the previous list intact. The skill
+key is `NFKC` → locale-independent lower-case → `NFKC` → whitespace
+collapsed → trimmed, derived once in application code and stored; the
+database never recomputes it with `lower()`. A missing record and another
+member's record answer the same `404 PROFILE_RECORD_NOT_FOUND`; a path
+identifier that is not a UUID answers the same way. Serialization failures
+and deadlocks are retried once (`src/db/retry.ts`, shared with the
+authentication store). No profile write records an `account_events` row.
+
+**Completion** (`src/profile/completion.ts`) is derived on every read and
+never stored. Each section is complete or not; the percentage is the sum of
+the weights of the complete sections, always an integer from 0 to 100, and
+the response lists `sections` (key, weight, complete), `completed` and
+`missing`. The weights are the same for every account category and never
+depend on a role approval, a picture or the mere existence of a `profiles`
+row (an empty row scores like no row); the display name is not a section
+because registration already requires it.
+
+| Section | Weight | Complete when |
+|---|---|---|
+| `headline` | 15 | `headline` is set |
+| `about` | 20 | `about` is set |
+| `location` | 10 | `location` is set |
+| `education` | 15 | at least one education record |
+| `experience` | 15 | at least one experience record |
+| `skills` | 15 | at least three skills |
+| `achievements` | 10 | at least one achievement |
+
+**What the offline tests prove.** `tests/profile-normalize.test.ts`
+(normalisation, key derivation, completion), `profile-validation.test.ts`
+(schemas and rules), `profile-services.test.ts` (date rules, ceilings,
+renumbering, atomicity and isolation over the in-memory store),
+`profile-router.test.ts` (the middleware chain, contracts, origin, rate
+limits, protected fields, cross-account 404s, logging without content) and
+`profile-store-drizzle.test.ts` (the exact SQL, lock clause, parameter
+scoping, `BEGIN`/`COMMIT`/`ROLLBACK`, retry, the privilege audit shared
+with the authentication store in `tests/support/sql-audit.ts`) run without
+a database. As with authentication, they do not prove how PostgreSQL
+executes the statements: locking, constraint behaviour and transaction
+semantics against the applied schema remain owner-run verification, and
+no profile flow has yet been exercised live (pending).
+
 ## Response conventions
 
 - Every response carries `X-Request-Id`, a server-generated UUID. Incoming
@@ -538,7 +665,7 @@ exception text directly.
 | Shutdown | `SHUTDOWN_TIMEOUT_MS` is the single overall deadline. HTTP drain gets the deadline minus a reserve (2 s at most, a quarter of the deadline at most); the pool then gets only what the HTTP phase left, with a hard stop at that remainder, and reports `forced` honestly if it could not drain. Total duration never exceeds the deadline by more than timer scheduling jitter (tested at 150 ms tolerance). Shutdown is deduplicated, and a startup failure after pool creation closes the pool before exit. |
 | Diagnostics | Database errors go through the same safe serializer: `kind: "database"` plus a SQLSTATE from a closed allowlist (authentication, privilege, connection, timeout and shutdown codes). `message`, `detail`, `hint`, `where`, `query`, parameters, pool options and credentials are never logged. |
 | Versions | Supabase runs PostgreSQL 17; the local test server is PostgreSQL 18. Keep SQL and features within PostgreSQL 17. |
-| Schema | Fourteen tables in the private schema `upliftra`, defined by eight plain-SQL migrations under `db/migrations/` (authoritative, owner-executed; 0001 to 0007 applied by the owner through the Supabase SQL Editor, 0008 reviewed and not yet applied) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
+| Schema | Fourteen tables in the private schema `upliftra`, defined by eight plain-SQL migrations under `db/migrations/` (authoritative, owner-executed; 0001 to 0008 applied by the owner through the Supabase SQL Editor) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
 | Diagnostics (schema) | SQLSTATE 23505, 23503, 23514, 40001 and 40P01 are on the allowlist; `classifyDatabaseError()` adds the constraint name and table only when the name is one the migrations created. |
 
 ### Owner-run integration test
@@ -560,12 +687,11 @@ stacks are never printed.
 
 ## Account schema (Phase 7B3-B)
 
-Status: migrations 0001 to 0007 (the nine account tables) have been applied
-by the owner to the cloud project through the Supabase SQL Editor
-(owner-confirmed; see "Migrations", "Execution path"). Migration 0008 (the
-five profile tables, Phase 7G step B) is reviewed and integrated in this
-repository but has **not** been applied anywhere. Applying a migration is an
-owner-executed step with its own approval. The SQL under `db/migrations/` is
+Status: migrations 0001 to 0008 (the nine account tables and the five
+profile tables) have been applied by the owner to the cloud project through
+the Supabase SQL Editor (owner-confirmed; 0001 to 0007 earlier, 0008 on
+15 December 2026; see "Migrations", "Applied state"). Applying a migration
+is an owner-executed step with its own approval. The SQL under `db/migrations/` is
 authoritative; the Drizzle modules under `src/db/schema/` are a typed mirror
 that the offline tests compare with the SQL text. Textual agreement is
 evidence of consistency, not proof of what PostgreSQL creates: that proof is
@@ -581,6 +707,16 @@ correction outside the migrations (owner-confirmed). Migration 0008 therefore
 does not assume the default: it refuses to run if any table in the schema has
 row security or a policy, states the intended state explicitly for the five
 tables it creates, and verifies all fourteen afterwards (see "Migration 0008").
+The same thing happened again after 0008 (owner-observed, 15 December 2026):
+once the migration had run, row security was enabled on the five newly
+created profile tables despite the five explicit `DISABLE ROW LEVEL
+SECURITY` statements in the file. The owner executed a guarded corrective
+transaction affecting only those five tables, outside the migrations, and
+then verified the schema: fourteen tables, zero tables with row security
+enabled, zero with forced row security, zero policies (owner-confirmed). The
+mechanism that re-enables row security has **not** been established; no
+document here may claim that it has, and every later migration must keep
+asserting the intended state rather than assuming it.
 
 | Table | Purpose | Shape |
 |---|---|---|
@@ -602,7 +738,7 @@ tables it creates, and verifies all fourteen afterwards (see "Migration 0008").
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
 
-### Profile schema (Phase 7G step B, migration 0008; not yet applied)
+### Profile schema (Phase 7G step B, migration 0008; applied 15 December 2026)
 
 The five profile tables belong to the same private schema and derive
 ownership exclusively from `accounts.id` (foreign key, `ON DELETE CASCADE`,
@@ -630,7 +766,8 @@ so the derivation lives in one place, in application code, and SQL keeps the
 structural rules only (trimmed, 1 to 60 characters, no control characters,
 no double space, byte-wise uniqueness per account through `COLLATE "C"`).
 
-**Application requirements for Step C (documented, not implemented).**
+**Application requirements, implemented in Step C** (see "Profiles" for
+the endpoints and the offline tests that cover each rule).
 
 * *Deterministic Unicode normalisation of the skill key in application
   code:* NFKC, trim, collapse internal whitespace to one space, then a
@@ -672,7 +809,8 @@ no double space, byte-wise uniqueness per account through `COLLATE "C"`).
   whatever the stored value.
 
 Credential URLs, profile images and profile-edit audit events remain
-deferred; the authentication audit trail (`account_events`) is unchanged.
+deferred; the authentication audit trail (`account_events`) is unchanged by
+Step C, which records no event.
 
 ### Lifecycle, consent, deletion and data minimisation
 
@@ -936,9 +1074,19 @@ Eight plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
 | `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
 
-Applied state (owner-confirmed, 14 December 2026): 0001 to 0007 are applied
-to the cloud project; 0008 is integrated, reviewed and corrected (see
-"Migration 0008"), and **not applied**.
+Applied state (owner-confirmed, 15 December 2026): 0001 to 0008 are applied
+to the cloud project. The owner applied 0008 manually through the Supabase
+SQL Editor and verified afterwards: fourteen tables, eight history entries,
+the canonical digest of the file
+(`1fa821b5bb4cafeb87015a08e4cf13f812b41e763ee14f48f82c73115bb92fdd`), every
+table owned by `upliftra_migrator`, and the runtime grants on the five
+profile tables matching the matrix. Row security was then found enabled on
+the five new tables despite the explicit disabling statements in the file;
+the owner ran a guarded corrective transaction on those five tables only,
+and a final owner-run check confirmed zero tables with row security, zero
+with forced row security and zero policies (see "Account schema"). The
+mechanism is not established. Migrations 0001 to 0008 and their journal
+digests are now immutable; any further change is a new migration.
 
 The email-first correction and the final SQL security review (both
 8 December 2026) were integrated into this unapplied sequence rather than
@@ -1140,8 +1288,8 @@ else); the journal digest and the digest inlined in the owner-held
 execution form were regenerated from the corrected bytes, which was
 permissible only because 0008 had not been applied anywhere. A regression
 test asserts that no SQL alias in either block shadows a declared
-PL/pgSQL variable. The file remains **not applied**; execution is an
-owner decision after the owner's own review of the corrected files.
+PL/pgSQL variable. The corrected file is the one the owner applied on
+15 December 2026 (see "Applied state"); its digest is now immutable.
 
 **Running without the required options.** The `SET LOCAL` settings, the
 advisory lock (`pg_try_advisory_xact_lock`, released at transaction end)
@@ -1328,6 +1476,22 @@ src/
   db/testGuard.ts       fail-closed identity checks for the integration tests
   modules/readiness/    GET /ready
   modules/auth/router.ts /api/v1/auth routes
+  modules/profile/router.ts
+                        /api/v1/profile routes (Phase 7G step C)
+  profile/types.ts      profile records, aggregate, inputs and patches
+  profile/normalize.ts  Unicode normalisation, text checks, skill-key derivation
+  profile/validation.ts zod request schemas and the profile field rules
+  profile/rules.ts      date-consistency rules and patch merging
+  profile/completion.ts pure completion calculation (weights above)
+  profile/contracts.ts  public response shapes
+  profile/errors.ts     PROFILE_RECORD_NOT_FOUND, PROFILE_LIMIT_REACHED
+  profile/policy.ts     profile rate-limit rules
+  profile/store.ts      ProfileStore interface and outcome unions
+  profile/store.drizzle.ts
+                        Drizzle implementation: account lock, positions, renumbering
+  profile/services.ts   use cases over the store
+  profile/module.ts     wires store, clock and limiters into one ProfileModule
+  db/retry.ts           classifyThrown and the single retry on 40001 / 40P01
   auth/policy.ts        password, scrypt, hashing-queue and rate-limit policy, cookie name, link paths
   auth/password.ts      NFC policy check, PHC format, scrypt hasher with dummy verification
   auth/blocklist.ts     offline common-password and context blocklist (commonPasswords.ts holds the list)
@@ -1352,11 +1516,11 @@ src/
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point
-db/migrations/          0001..0008 plain-SQL migrations + journal.json (authoritative schema; 0008 not yet applied)
+db/migrations/          0001..0008 plain-SQL migrations + journal.json (authoritative schema; all applied)
 tests/                  offline node:test + supertest suites
                         (db-schema, db-migrations, errors-database cover Phase 7B3-B;
-                        auth-*, email cover Phase 7C)
-tests/support/          offline network guard preloaded by npm test; memory auth store,
-                        fake pg pool and fake hasher for the Phase 7C suites
+                        auth-*, email cover Phase 7C; profile-* cover Phase 7G step C)
+tests/support/          offline network guard preloaded by npm test; memory auth and
+                        profile stores, fake pg pool, fake hasher, shared SQL audit
 tests/integration/      owner-run local database tests (npm run test:db, npm run test:db:schema)
 ```

@@ -95,8 +95,11 @@ export function validationError(details: readonly ErrorDetail[]): AppError {
 /**
  * Parses `req.body` with a schema. Non-object bodies and unknown keys are
  * rejected; each failing field appears once in `details` with its fixed rule.
+ * `rules` maps a field (its full dotted path, or its last segment for
+ * array items such as `skills.3.skill`) to that rule; other modules pass
+ * their own table and get the same error shape.
  */
-export function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
+export function parseBody<S extends z.ZodType>(schema: S, body: unknown, rules: Readonly<Record<string, string>> = FIELD_RULES): z.infer<S> {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw validationError([{ path: 'body', message: 'must be a JSON object' }])
   }
@@ -108,7 +111,8 @@ export function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.infe
     const path = issue.path.length === 0 ? 'body' : issue.path.map(String).join('.')
     if (seen.has(path)) continue
     seen.add(path)
-    const message = issue.code === 'unrecognized_keys' ? 'contains unknown fields' : (FIELD_RULES[path] ?? 'is invalid')
+    const field = path.slice(path.lastIndexOf('.') + 1)
+    const message = issue.code === 'unrecognized_keys' ? 'contains unknown fields' : (rules[path] ?? rules[field] ?? 'is invalid')
     details.push({ path, message })
   }
   throw validationError(details)

@@ -4,6 +4,7 @@ import { API_V1_PREFIX, createApiV1Router } from './api/v1/router.js'
 import type { AuthModule } from './auth/module.js'
 import type { AppConfig } from './config/env.js'
 import type { Logger } from './lib/logger.js'
+import type { ProfileModule } from './profile/module.js'
 import { corsPolicy } from './middleware/corsPolicy.js'
 import { errorHandler } from './middleware/errorHandler.js'
 import { httpLogger } from './middleware/httpLogger.js'
@@ -34,6 +35,8 @@ export interface CreateAppOptions {
    * no `/api/v1/auth` route exists.
    */
   readonly auth?: AuthModule
+  /** Profile module (store, service, limiters); needs `auth`. When absent no `/api/v1/profile` route exists. */
+  readonly profile?: ProfileModule
   /**
    * Test hook: mounts extra routes after the real ones and before the 404 and
    * error handlers, so tests can exercise parsing and error paths without
@@ -56,7 +59,7 @@ export interface CreateAppOptions {
  *  7. JSON 404
  *  8. JSON error handler
  */
-export function createApp({ config, logger, database, auth, configureTestRoutes }: CreateAppOptions): Express {
+export function createApp({ config, logger, database, auth, profile, configureTestRoutes }: CreateAppOptions): Express {
   const app = express()
 
   app.disable('x-powered-by')
@@ -81,7 +84,7 @@ export function createApp({ config, logger, database, auth, configureTestRoutes 
 
   app.use(createHealthRouter())
   app.use(createReadinessRouter(database))
-  app.use(API_V1_PREFIX, createApiV1Router({ auth }))
+  app.use(API_V1_PREFIX, createApiV1Router({ auth, profile }))
   configureTestRoutes?.(app)
 
   app.use(notFound())
