@@ -22,7 +22,12 @@ was owner-verified on 15 December 2026, Pakistan time; see "Migrations",
 management API under `/api/v1/profile` (see "Profiles"). Phase 7G step D
 (15 December 2026) added the frontend profile editor, the personalised
 portal dashboard and the capability-gated portal routes (see
-`frontend/README.md`); no backend behaviour changed in step D.
+`frontend/README.md`); no backend behaviour changed in step D. Phase 7G.2
+(15 December 2026) added profile pictures: migration 0009 (authored, **not
+applied**), an image pipeline on `sharp`, a Supabase Storage client, the
+three picture routes under `/api/v1/profile/me/picture` and the frontend
+picture editor (see "Profile pictures"). No live storage, bucket or
+credential exists yet; the owner's setup steps are listed there.
 
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
@@ -34,8 +39,11 @@ outside this repository, and nothing the offline tests prove). The
 frontend integrates these endpoints.
 
 **Not available yet:** password change, account deactivation, role
-approval endpoints, profile pictures, public or member-visible profiles,
-discovery, retention and purge jobs, dashboards.
+approval endpoints, public or member-visible profiles, discovery,
+retention and purge jobs, dashboards, the orphaned-object reconciliation
+worker (the procedure is owner-operated, see "Profile pictures"). Profile
+pictures exist in code but have never been exercised against live storage
+(migration 0009 unapplied, no bucket, no credential).
 Capability-based authorization exists since Phase 7G step A (see
 "Authorization"), but no route other than `GET /me` uses it yet.
 A real e-mail provider (Resend, see "E-mail") exists since Phase 7F, but
@@ -128,9 +136,13 @@ its default. Summary:
 | `EMAIL_FROM` | none | bare ASCII address (`local@domain`), always required; the display name `Upliftra Network` is added by the server; with `resend` it must be on the verified sending domain |
 | `RESEND_API_KEY` | none | server-only Resend API key, required when `EMAIL_PROVIDER=resend`; shape `re_` + 16-250 letters, digits or underscores; never logged |
 | `EMAIL_OUTBOX_DIR` | none | absolute directory for the file outbox; must not lie inside `frontend/`, `backend/dist`, `backend/src`, `backend/db` or `node_modules`; required when `EMAIL_PROVIDER=file` |
+| `STORAGE_PROVIDER` | `none` outside production; **required (`supabase`) in production** | `none` (every picture route answers 503 `STORAGE_UNAVAILABLE` before any change; refused in production) or `supabase`; never a fallback, no local-file provider |
+| `SUPABASE_STORAGE_URL` | none | exactly `https://<20 lower-case letters>.supabase.co`: no path, port, query, credentials or trailing slash; required when `STORAGE_PROVIDER=supabase` |
+| `SUPABASE_STORAGE_KEY` | none | a Supabase **secret** API key, `sb_secret_` + 20-200 letters, digits, `_` or `-`; legacy JWT service-role keys and `sb_publishable_` keys are refused; sent on the `apikey` header only, never logged; required with `supabase` |
+| `STORAGE_BUCKET` | none | the private bucket name, 3-63 lower-case letters, digits and hyphens, not starting or ending with a hyphen; required with `supabase` |
 
 Validation happens once at startup (`src/config/env.ts`, `src/auth/config.ts`,
-`src/email/config.ts`). Empty values count as unset. An invalid value aborts
+`src/email/config.ts`, `src/storage/config.ts`). Empty values count as unset. An invalid value aborts
 startup with exit code 1 and a log line listing the offending variable names
 and rules, never the values.
 
@@ -234,7 +246,9 @@ without the capability a route demands; the message never names it),
 `ACCOUNT_EXISTS` (409, an account was created for the address while the
 proof was pending; the proof is kept), `ORIGIN_NOT_TRUSTED` (403),
 `RATE_LIMITED` (429 with `Retry-After`), `SERVER_BUSY` (503 with
-`Retry-After`, the hashing queue is full).
+`Retry-After`, the hashing queue is full). The picture upload adds
+`REQUEST_TIMEOUT` (408, the body did not arrive within its deadline) and
+`REQUEST_ABORTED` (400, the client went away mid-body); see "Upload".
 
 E-mail links point at the existing frontend routes
 `/verify-email#t=<token>` (registration) and `/reset-password#t=<token>`
@@ -463,6 +477,9 @@ profile, and the row is created by the first write of a head field.
 | `POST`, `PATCH`, `DELETE` `/api/v1/profile/me/experience[/:id]` | Same for experience (`{ experience }`). |
 | `PUT /api/v1/profile/me/skills` | Replaces the whole skill list atomically; `200 { skills }`. |
 | `POST`, `PATCH`, `DELETE` `/api/v1/profile/me/achievements[/:id]` | Same for achievements (`{ achievement }`). |
+| `PUT /api/v1/profile/me/picture` | Replaces the member's picture: the request body is the image bytes (JPEG, PNG or WebP, at most 5 MiB, `Content-Type` from the allowlist, no `Content-Encoding`); `200 { picture }`. See "Profile pictures" (Phase 7G.2). |
+| `GET /api/v1/profile/me/picture?v=<version>` | The stored 256 × 256 JPEG of the signed-in member, for exactly the current version; `404 PROFILE_PICTURE_NOT_FOUND` otherwise. |
+| `DELETE /api/v1/profile/me/picture` | Removes it; `204`, or `404 PROFILE_PICTURE_NOT_FOUND`. |
 
 Every response carries `Cache-Control: no-store`. `GET` runs the reads
 limiter (120 per minute per client), resolves the session and requires it.
@@ -564,6 +581,230 @@ executes the statements: locking, constraint behaviour and transaction
 semantics against the applied schema remain owner-run verification, and
 no profile flow has yet been exercised live (pending).
 
+### Profile pictures (Phase 7G.2)
+
+One picture per member, stored as a private object in Supabase Storage
+and described by one row in `upliftra.profile_pictures` (migration 0009,
+**authored and offline-verified, not applied**). The bytes never enter
+the database and no storage URL, bucket name, object key or credential
+ever reaches the browser: every avatar loads from the backend route
+above, which streams the bytes with the cookie session.
+
+**Contract.** `GET /profile/me`, `PATCH /profile/me`, `GET /auth/me`,
+`POST /auth/login` and `POST /auth/register/complete` carry
+`picture: { version, updatedAt } | null` (on `profile` and on `account`
+respectively); `PUT /profile/me/picture` answers `{ picture }` with the
+version the backend assigned. `version` is 32 lower-case hexadecimal
+characters (16 random bytes), new on every upload, so an address is never
+reused for different bytes.
+
+**Upload (`PUT /me/picture`).** The route runs, in this order and before
+any byte of the body is read: trusted-origin check (403), the writes
+limiter, the dedicated picture-writes limiter (12 per hour per client
+across `PUT` and `DELETE`, 429 with `Retry-After`), session resolution,
+the authentication requirement (401), the provider check (503
+`STORAGE_UNAVAILABLE` with `Retry-After: 30` while
+`STORAGE_PROVIDER=none`), then the header checks: a `Content-Encoding`
+other than `identity` is refused with 415 `UNSUPPORTED_MEDIA_TYPE`
+(compressed bodies are never inflated), a content type outside
+`image/jpeg`, `image/png`, `image/webp` with the same 415, and an empty
+body with 400 `PROFILE_PICTURE_INVALID`.
+
+Receiving the body and decoding it are admitted separately
+(`src/profile/uploadBody.ts`, `PROFILE_PICTURE_UPLOAD` and
+`PROFILE_PICTURE_PROCESSING` in `src/profile/policy.ts`). The body is
+received only inside a slot of the **upload limiter** (at most 8 bodies
+being buffered at once, 8 more waiting with nothing of theirs read, any
+further request answered 503 `SERVER_BUSY` with `Retry-After: 5` at
+once), so the process never holds more than 8 × 5 MiB of upload bytes.
+Each body has an **absolute deadline of 30 seconds** from the moment
+receiving starts, which incoming bytes never extend: a declared length
+above 5 MiB is refused 413 `PAYLOAD_TOO_LARGE` before a byte is read, a
+body that grows past it is refused 413 as it arrives, a body that ends
+short of its declared length 400 `BAD_REQUEST`, a client that goes away
+400 `REQUEST_ABORTED`, and a body that has not ended by the deadline 408
+`REQUEST_TIMEOUT`. Every refusal settles at once: the slot is released,
+the buffered chunks are dropped and nothing further is buffered. The
+rest of the body is then **discarded, not kept**, until it ends or the
+deadline passes, and the answer is sent only then, so a client that is
+still sending receives it instead of a connection reset; a request whose
+body never ends is destroyed one second after the deadline, which closes
+the connection. The same bounded discard applies to a request the upload
+limiter refused. Only a complete body asks for a slot of the **decoding
+limiter** (at most 2 decodes at once, 4 complete uploads waiting, beyond
+that 503 `SERVER_BUSY` with `Retry-After: 5` without decoding), so a slow
+or stalled sender can hold neither a decoding slot nor a buffer for
+longer than the deadline. `tests/profile-upload-body.test.ts` proves the
+receiver's rules on a stream double and
+`tests/profile-picture-router.test.ts` proves them end to end over raw
+sockets (a slow sender, a refused second upload, the deadline under a
+trickle, a disconnect mid-body, an oversized declaration, a client that
+has already sent it all). The
+pipeline
+(`src/profile/pictureImage.ts`, on `sharp` 0.35.6 with its bundled
+libvips 8.18.8) then: sniffs the container by magic bytes and refuses a
+declared type that does not match them, an unknown container (GIF, SVG,
+BMP, text) and an animated image (an APNG by its `acTL`/`fcTL`/`fdAT`
+chunk, which the decoder alone would not refuse, and an animated WebP by
+the `VP8X` animation flag or an `ANIM`/`ANMF` chunk); reads the header
+with the decoder's 25-million-pixel ceiling in force (an image above it
+is refused by the decoder before its header is reported, and named
+`too_many_pixels` only by matching the decoder's own refusal, never by
+lifting the ceiling) and refuses sides outside 64 to 6000 pixels or more than 25 million
+pixels; decodes one page with `failOn: 'error'`, a 25-million-pixel
+decoder ceiling, at most four channels and no `unlimited` mode; applies
+the EXIF orientation, flattens transparency onto white, converts to
+8-bit sRGB, crops to a centred square and resizes to 256 × 256; and
+encodes a baseline (non-progressive) JPEG (quality 82, 4:2:0, trellis
+quantisation and overshoot deringing; the mozjpeg preset is not used
+because its scan optimisation forces progressive output) with every
+EXIF, ICC and XMP block dropped. A derivative above 512 KiB is refused
+rather than stored. Every refusal is 400 `PROFILE_PICTURE_INVALID` with
+one fixed, value-free rule at `details[0].path = "picture"`; decoder
+messages are never echoed.
+
+**Retrieval (`GET /me/picture?v=`).** Reads limiter, session, then the
+row: a missing row, a version that is not the row's or a malformed
+version answer 404 before storage is touched. The bytes are fetched from
+storage by the backend and sent with `Content-Type: image/jpeg`,
+`Content-Length`, `Cache-Control: private, no-store`,
+`Content-Disposition: inline; filename="profile.jpg"`,
+`X-Content-Type-Options: nosniff` and `Vary: Cookie`; no `ETag` or
+`Last-Modified` is set and conditional request headers never produce a
+304. A row whose object is gone from storage answers 404 and logs
+`profile.picture.missing_object` (without the key, see "Logging"); a storage failure
+answers 503 `STORAGE_UNAVAILABLE` with a JSON body, never partial image
+bytes.
+
+**Storage (`src/storage/`).** `ObjectStorage` has three operations
+(`put`, `get`, `delete`) over one canonical key layout,
+`<account uuid>/<version>.jpg`, which the client refuses to deviate from
+before any request. The Supabase implementation (`supabase.ts`) sends
+the secret key on the `apikey` header only (never `Authorization: Bearer`,
+which is the legacy JWT form), uploads with
+`POST /storage/v1/object/{bucket}/{key}` and `x-upsert: false`, reads
+with `GET /storage/v1/object/authenticated/{bucket}/{key}` and deletes
+with `DELETE /storage/v1/object/{bucket}/{key}` (paths and headers taken
+from the Supabase Storage documentation; **not yet verified against a
+live project**). Every request has a 10-second timeout,
+`redirect: 'error'` and a bounded answer size (16 KiB of JSON, 512 KiB of
+image); failure bodies are discarded without being read (they can echo
+the request); a 2xx upload answer must name a `Key`, otherwise the
+outcome is `malformed_response` with acceptance `unknown`. Failures form
+a closed vocabulary (`unconfigured`, `invalid_key`, `timeout`, `network`,
+`redirect`, `malformed_response`, `unauthorized`, `not_found`,
+`conflict`, `too_large`, `rate_limited`, `rejected`, `unavailable`),
+each with `accepted: 'no' | 'unknown'`, and no `StorageError` message or
+log field ever carries the key, the bucket, the origin or the
+credential; logs record `storage: { reason, accepted, status,
+retryAfterSeconds }` and, where relevant, the object key.
+
+**Consistency.** The object is written first, then the row is replaced
+in one transaction under the account lock (`replacePicture`: lock,
+re-check `status = 'active'`, read the current key, update or insert,
+return the row and the previous key); only after the commit is the
+previous object deleted. The rules, each with a regression test in
+`tests/profile-picture-router.test.ts`:
+
+* a refused upload (`accepted: 'no'`) leaves nothing to clean up;
+* an upload whose outcome is unknown (timeout, unreadable success) is
+  followed by a best-effort delete of the new key and answers 503;
+* a definite transaction failure after the object was stored deletes the
+  new object (`profile.picture.replace.rollback_cleanup`) and leaves the
+  previous picture untouched; an account found inactive under the lock
+  does the same and answers 403 `ACCOUNT_INACTIVE`;
+* an **uncertain commit** (the driver failed at `COMMIT`, reported as
+  `StoreCommitUncertainError`, never retried blindly) is resolved by
+  **one** re-read of the row: if the row read references the new object
+  the commit went through, that row is the answer (nothing is read
+  again, so a replacement racing in afterwards can never turn a commit
+  that went through into a reported failure) and the previous object is
+  **preserved** (its key was lost with the answer); if the old row is
+  still there the error surfaces and the new object is **preserved** and
+  logged at `error` level as `profile.picture.orphan_preserved` with
+  `reference` (`unreferenced`, `referenced` or `unknown` when the re-read
+  failed too); an object is never deleted on a guess, and never while a
+  committed row may still reference it;
+* a removal under an uncertain commit deletes the object only once the
+  row is seen gone, otherwise preserves and logs it;
+* a failed cleanup never fails the request; the event is logged as
+  `profile.picture.cleanup_failed` (warn) with the cleanup it belonged to.
+
+**Orphans accumulate** under the preserving rules above and after failed
+cleanups; nothing deletes them automatically. The reconciliation is an
+**owner-operated procedure** (a worker is deferred): (1) list the
+objects in the bucket (Supabase dashboard, or the Storage API list
+endpoint with the secret key, from the owner's machine); (2) run the
+read-only query `SELECT object_key FROM upliftra.profile_pictures` under
+the owner's own role; (3) an object whose key is in that result is
+referenced and must stay; (4) an object whose key is not in the result
+and whose creation time is older than one hour (so no upload can still be
+in flight) may be deleted; the `orphan_preserved` and `cleanup_failed`
+log events say how many such objects to expect and when, never which
+(no key is logged); (5) a row whose object is missing (the member sees
+404 and the backend logs `profile.picture.missing_object`) is found by
+comparing the query result against the bucket listing and removed by
+the owner with a reviewed `DELETE ... WHERE object_key = ...` so the
+member can upload again. Every step is prepared and reviewed with the
+owner and executed by the owner; nothing here runs it.
+
+**Residual risks.** The storage credential is a long-lived Supabase
+**secret API key**, and a secret key is a **project-wide** credential:
+it bypasses row-level security and reaches every Storage bucket and
+every other resource the project's service role can reach (the
+PostgREST data API included), not only the pictures bucket. Creating a
+separately named key for this backend gives independent rotation and
+revocation; it does **not** narrow what the key can do, and nothing in
+Supabase scopes a secret key to one bucket. A compromise of the backend host therefore exposes the whole
+project through this key until it is revoked, not just the pictures.
+Mitigations: the key is held in the backend environment only, never
+logged, never sent to the browser, and used on the storage client alone
+(the backend reaches the database through its own, least-privileged
+`DATABASE_URL` role, never through this key); the bucket is private;
+the key is rotated in the Supabase dashboard. A credential genuinely limited to
+one bucket would need a different mechanism (a scoped storage token
+minted server-side, or a separate storage account), which is deferred
+and recorded as a decision for the owner. The REST paths and header semantics are
+documented, not live-tested. The bucket's own limits (512 KB file size,
+`image/jpeg` only) are configured by the owner, not by code, and are a
+second line behind the pipeline's. Pictures are served through the
+backend with `no-store`, so each avatar render is one authenticated
+request; there is no CDN and no caching by design in this phase.
+
+**Owner setup for live use** (nothing below has been done). First, and
+**before this backend is started anywhere against the cloud database**,
+apply migration 0009 through the Supabase SQL Editor after review (see
+"Migrations"): `POST /auth/login`, `GET /auth/me`, `GET /profile/me` and
+`PATCH /profile/me` all read `upliftra.profile_pictures` on every call,
+whatever `STORAGE_PROVIDER` is set to, so a backend built from this
+revision answers 500 to every sign-in until the table exists. Then create the private bucket `profile-pictures` with a 512 KB
+file-size limit and `image/jpeg` as the only allowed MIME type; create a
+secret API key (`sb_secret_...`) named for this backend (a project-wide
+credential, see "Residual risks"); set the four
+`STORAGE_*` / `SUPABASE_STORAGE_*` variables in `backend/.env`; then
+exercise upload, retrieval, replacement and removal live and record the
+result. Until then every picture route answers 503 `STORAGE_UNAVAILABLE`.
+
+**What the offline tests prove.** `tests/storage-config.test.ts` (the
+four variables, every rule, no value in any message),
+`storage-supabase.test.ts` (the exact URL, method and headers of each
+request against a recorded fake transport, the status classification,
+discarded failure bodies, the timeout, redirect and network cases, key
+refusal before any request), `profile-picture-image.test.ts` (the real
+decoder on generated fixtures: the three formats, type mismatch, an APNG
+the decoder reports as a plain PNG, a spec-shaped two-frame animated
+WebP, truncated files, every dimension bound, EXIF orientation, metadata
+stripping, flattening, the stored-size ceiling, the installed `sharp`
+version), `profile-picture-router.test.ts` (the middleware order, the
+headers, every consistency rule above over the in-memory stores, the
+logs) and the picture cases of `profile-store-drizzle.test.ts` (the exact
+SQL of `loadPicture`, `replacePicture` and `deletePicture`, the lock, the
+privilege audit, `StoreCommitUncertainError` at `COMMIT`, the single
+retry on a serialization failure) run without a database, without a
+network and without a bucket. They do not prove how Supabase Storage or
+PostgreSQL behave: **no live service was contacted**, and the live checks
+remain pending.
+
 ## Response conventions
 
 - Every response carries `X-Request-Id`, a server-generated UUID. Incoming
@@ -658,6 +899,19 @@ reduces exposure; it cannot guarantee that every future change keeps secrets
 out of logs, so new code must keep logging through `{ err }` and never log
 exception text directly.
 
+**Storage.** Picture operations log under `operation` values prefixed
+`profile.picture.` with safe classifications only: `result` of a
+cleanup, `outcome` of a replacement or removal, `reference` after an
+uncertain commit, `cleanup` (which cleanup failed) and, for a storage
+failure, `storage: { reason, accepted, status, retryAfterSeconds }` from
+the closed vocabulary in `src/storage/types.ts`. **No object key, account
+id or picture version is logged** (an object key embeds both the account
+UUID and the version); the bucket, the project origin, the credential
+and the image bytes are never logged either
+(`tests/profile-picture-router.test.ts` asserts all of it). The
+reconciliation procedure works from the bucket listing and the table,
+not from the log.
+
 ## Database layer
 
 | Topic | Implementation |
@@ -694,7 +948,9 @@ stacks are never printed.
 Status: migrations 0001 to 0008 (the nine account tables and the five
 profile tables) have been applied by the owner to the cloud project through
 the Supabase SQL Editor (owner-confirmed; 0001 to 0007 earlier, 0008 on
-14 December 2026; see "Migrations", "Applied state"). Applying a migration
+14 December 2026; see "Migrations", "Applied state"). Migration 0009
+(`profile_pictures`, Phase 7G.2) is authored and offline-verified but
+**not applied**. Applying a migration
 is an owner-executed step with its own approval. The SQL under `db/migrations/` is
 authoritative; the Drizzle modules under `src/db/schema/` are a typed mirror
 that the offline tests compare with the SQL text. Textual agreement is
@@ -740,6 +996,7 @@ asserting the intended state rather than assuming it.
 | `profile_experience` (0008) | At most 30 per account: `position` (0-29), `organization`, `title` (1-160), `location`, `start_year` and `start_month`, `end_year` and `end_month` (both or neither, not before the start), `is_current`, `description` (1-2000). | Same pattern as education. |
 | `profile_skills` (0008) | At most 50 per account: PK `(account_id, skill_key)` with `skill_key` `COLLATE "C"` (the canonical key the application derives), `skill` (display label, 1-60), `level` (beginner, intermediate, advanced, expert, optional), `position` (0-49). | Runtime role: SELECT, INSERT, DELETE; no UPDATE at all (the list is replaced as a whole). |
 | `profile_achievements` (0008) | At most 30 per account: `position` (0-29), `kind` (qualification, certification, award, publication, other), `title` (1-160), `issuer`, `issued_year` and optional `issued_month`, `description` (1-1000). No credential URL (deferred). | Same pattern as education. |
+| `profile_pictures` (0009, **unapplied**) | Picture metadata, one row per account (`account_id` PK and FK, cascade): `version` (`^[0-9a-f]{32}$`), `object_key` (unique; CHECK `= account_id::text || '/' || version || '.jpg'`), `content_type` (CHECK `= 'image/jpeg'`), `byte_size` (1 to 524288), `width` and `height` (CHECK `= 256`), `created_at`, `updated_at` (`>= created_at`). The bytes live in private object storage, never here. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at`; never `content_type`, `account_id`, `created_at`. |
 
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
@@ -814,9 +1071,10 @@ the endpoints and the offline tests that cover each rule).
   and, in Phase 7G, no read path returns a profile to anyone but its owner
   whatever the stored value.
 
-Credential URLs, profile images and profile-edit audit events remain
-deferred; the authentication audit trail (`account_events`) is unchanged by
-Step C, which records no event.
+Credential URLs and profile-edit audit events remain deferred; profile
+images arrived with Phase 7G.2 (migration 0009, "Profile pictures"). The
+authentication audit trail (`account_events`) is unchanged by Step C and
+by 7G.2, which record no event.
 
 ### Lifecycle, consent, deletion and data minimisation
 
@@ -912,13 +1170,15 @@ in `npm run test:db:schema`:
 | `profile_experience` (0008) | yes | yes | `position`, `organization`, `title`, `location`, `start_year`, `start_month`, `end_year`, `end_month`, `is_current`, `description`, `updated_at` | yes |
 | `profile_skills` (0008) | yes | yes | no | yes |
 | `profile_achievements` (0008) | yes | yes | `position`, `kind`, `title`, `issuer`, `issued_year`, `issued_month`, `description`, `updated_at` | yes |
+| `profile_pictures` (0009, unapplied) | yes | yes | `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at` | yes |
 
 No runtime path may change an address (`email`) or its verification
 (`email_verified_at`); an email-change flow needs its own design and
 migration. On the profile tables no runtime path may change `id`,
 `account_id` or `created_at`, and the `profiles` row is never deleted by
-the runtime role. The 0008 rows describe grants that take effect only when
-the migration is applied.
+the runtime role. The 0008 rows describe grants that took effect when the
+migration was applied; the 0009 row describes grants that take effect only
+when that migration is applied.
 
 Never granted: TRUNCATE, TRIGGER, REFERENCES, any schema privilege beyond
 USAGE, any sequence privilege. The identity column on `account_events` is
@@ -1067,7 +1327,7 @@ never leave the server.
 
 ## Migrations
 
-Eight plain-SQL files under `db/migrations/` plus `journal.json`:
+Nine plain-SQL files under `db/migrations/` plus `journal.json`:
 
 | File | Creates | Runtime grants |
 |---|---|---|
@@ -1079,9 +1339,14 @@ Eight plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0006_account_events.sql` | `account_events`, `idx_account_events_account_time` | INSERT only |
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
 | `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
+| `0009_profile_pictures.sql` | `profile_pictures`, the unique `profile_pictures_object_key_key` index (**authored 15 December 2026, not applied**) | see matrix |
 
 Applied state (owner-confirmed): 0001 to 0008 are applied to the cloud
-project. The owner applied 0008 manually through the Supabase SQL Editor on
+project; 0009 is **not** applied anywhere (no environment has run it, and
+the owner has not been asked to). A backend built from this revision must
+not be started against a database without it: the auth and profile reads
+query `profile_pictures` on every call (see "Profile pictures", "Owner
+setup for live use"). The owner applied 0008 manually through the Supabase SQL Editor on
 14 December 2026 (recorded in the Supabase migration history at
 15:23:36.535508 UTC) and verified afterwards, with the final row-security
 correction verification received on 15 December 2026 (Pakistan time):
@@ -1096,6 +1361,28 @@ and a final owner-run check confirmed zero tables with row security, zero
 with forced row security and zero policies (see "Account schema"). The
 mechanism is not established. Migrations 0001 to 0008 and their journal
 digests are now immutable; any further change is a new migration.
+
+**Migration 0009** (`profile_pictures`, journal digest
+`5f2ade0fc598fca4e10db1e42fe5add4ff20a34cfe17117209290231b06eddff`,
+1513 lines, LF) follows the 0008 pattern exactly: the shared preamble and
+the byte-identical `$precheck$` block; a `$history$` block that requires
+all eight earlier versions with their recorded checksums, refuses a
+history row for 0009 and refuses to run if `upliftra.profile_pictures`
+already exists; a `$schemaguard$` block that re-verifies the 0008
+end state before touching anything (fourteen tables and thirty indexes
+by name, zero tables with row security, zero policies, no procedures,
+triggers or rules, no API-role grants, no sequence privileges, and the
+full fourteen-table privilege matrix); the one `CREATE TABLE`, the one
+`CREATE UNIQUE INDEX`, an explicit `DISABLE ROW LEVEL SECURITY` on the new
+table only, the two `GRANT` statements (table `SELECT, INSERT, DELETE` and
+column-level `UPDATE`); a `$postcheck$` block that verifies fifteen tables
+and thirty-two indexes, the new table's privilege matrix column by column,
+the validity of the unique index and the unchanged 0008 matrix; and the
+history `INSERT` for `'0009'`. It executes no `DROP`, generates no
+rollback (the DOWN section is a reviewed comment, as before) and alters no
+applied migration. `tests/db-migrations.test.ts` checks all of this
+offline, including that 0009's guard reads exactly 0008's declared end
+state and that its matrix lines are 0008's, byte for byte.
 
 The email-first correction and the final SQL security review (both
 8 December 2026) were integrated into this unapplied sequence rather than
@@ -1113,7 +1400,7 @@ off`, then `SET LOCAL search_path = pg_catalog`, `lock_timeout = '15s'`,
 transaction-local settings, and a `DO $txguard$` block that raises if the
 checksum setting is absent, which is the case exactly when `SET LOCAL` ran
 outside a transaction block); its own version and name; a `DO $precheck$`
-block that is byte-identical in all eight files; a `DO $history$` block; the
+block that is byte-identical in all nine files; a `DO $history$` block; the
 DDL (every object schema-qualified); the `GRANT` statements; a
 `DO $postcheck$` block; and finally the single
 `INSERT INTO upliftra.schema_migrations (...) VALUES ('000N', '<name>', :'checksum')`.
@@ -1499,7 +1786,16 @@ src/
   profile/store.drizzle.ts
                         Drizzle implementation: account lock, positions, renumbering
   profile/services.ts   use cases over the store
-  profile/module.ts     wires store, clock and limiters into one ProfileModule
+  profile/module.ts     wires store, clock, limiters, storage and the picture service into one ProfileModule
+  profile/pictureImage.ts
+                        picture pipeline on sharp: sniffing, animation refusal, bounds, decode, 256 x 256 baseline JPEG
+  profile/pictureService.ts
+                        picture use cases: object first, row second, cleanup and orphan-preserving rules
+  storage/types.ts      ObjectStorage interface, StorageError and its closed reason vocabulary
+  storage/config.ts     STORAGE_PROVIDER / SUPABASE_STORAGE_* / STORAGE_BUCKET parsing (names and rules, never values)
+  storage/supabase.ts   Supabase Storage REST client over an injectable transport (apikey header only)
+  storage/none.ts       the explicit "none" provider: every operation refuses as unconfigured
+  storage/index.ts      createObjectStorage(config)
   db/retry.ts           classifyThrown and the single retry on 40001 / 40P01
   auth/policy.ts        password, scrypt, hashing-queue and rate-limit policy, cookie name, link paths
   auth/password.ts      NFC policy check, PHC format, scrypt hasher with dummy verification
@@ -1525,11 +1821,12 @@ src/
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point
-db/migrations/          0001..0008 plain-SQL migrations + journal.json (authoritative schema; all applied)
+db/migrations/          0001..0009 plain-SQL migrations + journal.json (authoritative schema; 0001-0008 applied, 0009 authored and unapplied)
 tests/                  offline node:test + supertest suites
                         (db-schema, db-migrations, errors-database cover Phase 7B3-B;
-                        auth-*, email cover Phase 7C; profile-* cover Phase 7G step C)
+                        auth-*, email cover Phase 7C; profile-* cover Phase 7G step C;
+                        storage-*, profile-picture-* cover Phase 7G.2)
 tests/support/          offline network guard preloaded by npm test; memory auth and
-                        profile stores, fake pg pool, fake hasher, shared SQL audit
+                        profile stores, memory object storage, fake pg pool, fake hasher, shared SQL audit
 tests/integration/      owner-run local database tests (npm run test:db, npm run test:db:schema)
 ```

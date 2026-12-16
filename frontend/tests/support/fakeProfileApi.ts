@@ -1,6 +1,6 @@
 import type { ProfileApi } from '../../src/lib/profile/api.ts'
 import { ApiError } from '../../src/lib/api/client.ts'
-import type { AchievementRecord, EducationRecord, ExperienceRecord, ProfileCompletion, ProfileData, SkillRecord } from '../../src/lib/profile/types.ts'
+import type { AchievementRecord, EducationRecord, ExperienceRecord, ProfileCompletion, ProfileData, ProfilePicture, SkillRecord } from '../../src/lib/profile/types.ts'
 
 /**
  * Synthetic profile data for the offline tests. Nothing here corresponds
@@ -24,7 +24,7 @@ export const emptyCompletion: ProfileCompletion = {
 
 /** A brand-new account: no `profiles` row yet, so `updatedAt` is null and everything is empty. */
 export const emptyProfile: ProfileData = {
-  profile: { displayName: 'Test User', headline: null, about: null, location: null, visibility: 'private', updatedAt: null },
+  profile: { displayName: 'Test User', headline: null, about: null, location: null, visibility: 'private', updatedAt: null, picture: null },
   education: [],
   experience: [],
   skills: [],
@@ -88,6 +88,10 @@ export const fullCompletion: ProfileCompletion = {
   missing: [],
 }
 
+/** A stored picture as the backend summarises it: a version and a timestamp, nothing about storage. */
+export const samplePicture: ProfilePicture = { version: '0123456789abcdef0123456789abcdef', updatedAt: '2026-12-13T09:00:00.000Z' }
+export const replacedPicture: ProfilePicture = { version: 'fedcba9876543210fedcba9876543210', updatedAt: '2026-12-15T10:00:00.000Z' }
+
 /** A profile with every section filled, as the backend would answer it. */
 export const fullProfile: ProfileData = {
   profile: {
@@ -97,6 +101,7 @@ export const fullProfile: ProfileData = {
     location: 'Karachi, Pakistan',
     visibility: 'private',
     updatedAt: '2026-12-13T08:00:00.000Z',
+    picture: samplePicture,
   },
   education: [sampleEducation],
   experience: [sampleExperience],
@@ -124,6 +129,11 @@ export const validationFailed = (details: Array<{ path: string; message: string 
   new ApiError(400, 'VALIDATION_FAILED', 'The request is not valid.', { details })
 export const limitReached = (section: string, limit: number) =>
   new ApiError(409, 'PROFILE_LIMIT_REACHED', 'The limit has been reached.', { details: [{ path: section, message: `allows at most ${limit} records` }] })
+export const pictureNotFound = () => new ApiError(404, 'PROFILE_PICTURE_NOT_FOUND', 'There is no such profile picture.')
+export const pictureInvalid = (message: string) =>
+  new ApiError(400, 'PROFILE_PICTURE_INVALID', 'The picture could not be accepted.', { details: [{ path: 'picture', message }] })
+export const storageUnavailable = (retryAfterSeconds = 30) =>
+  new ApiError(503, 'STORAGE_UNAVAILABLE', 'Profile pictures are temporarily unavailable. Try again later.', { retryAfterSeconds })
 
 type Call = { method: keyof ProfileApi; args: unknown[] }
 
@@ -140,6 +150,8 @@ const METHODS: (keyof ProfileApi)[] = [
   'addAchievement',
   'updateAchievement',
   'removeAchievement',
+  'uploadPicture',
+  'removePicture',
 ]
 
 /**
@@ -273,6 +285,16 @@ export function createStatefulProfileApi(initial: ProfileData) {
     removeAchievement: async (id) => {
       if (!data.achievements.some((entry) => entry.id === id)) throw recordNotFound()
       data = { ...data, achievements: reposition(data.achievements.filter((entry) => entry.id !== id)) }
+    },
+    uploadPicture: async () => {
+      // A fresh version per upload, as the backend assigns one; the bytes are never kept.
+      const picture: ProfilePicture = { version: (counter += 1).toString(16).padStart(32, '0'), updatedAt: now }
+      data = { ...data, profile: { ...data.profile, picture } }
+      return picture
+    },
+    removePicture: async () => {
+      if (data.profile.picture === null) throw pictureNotFound()
+      data = { ...data, profile: { ...data.profile, picture: null } }
     },
   })
   return { ...fake, current: () => data }

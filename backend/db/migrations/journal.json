@@ -47,6 +47,12 @@
       "name": "profiles",
       "file": "0008_profiles.sql",
       "sha256": "1fa821b5bb4cafeb87015a08e4cf13f812b41e763ee14f48f82c73115bb92fdd"
+    },
+    {
+      "version": "0009",
+      "name": "profile_pictures",
+      "file": "0009_profile_pictures.sql",
+      "sha256": "5f2ade0fc598fca4e10db1e42fe5add4ff20a34cfe17117209290231b06eddff"
     }
   ]
 }

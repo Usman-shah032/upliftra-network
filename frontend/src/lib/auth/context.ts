@@ -16,8 +16,8 @@ export type AuthContextValue = AuthState & {
   refresh(): Promise<void>
   /** Applies a 401 noticed by any caller: the session is gone. */
   markSignedOut(): void
-  /** Publishes account fields changed through another API (the profile editor's display name). */
-  updateAccount(patch: Partial<Pick<AuthAccount, 'displayName'>>): void
+  /** Publishes account fields changed through another API (the profile editor's display name or picture). */
+  updateAccount(patch: Partial<Pick<AuthAccount, 'displayName' | 'picture'>>): void
 }
 
 export const AuthContext = createContext<AuthContextValue | null>(null)

@@ -3,6 +3,7 @@ import type { AuthModule } from '../../auth/module.js'
 import { requireJson } from '../../middleware/requireJson.js'
 import { AUTH_PREFIX, createAuthRouter } from '../../modules/auth/router.js'
 import { PROFILE_PREFIX, createProfileRouter } from '../../modules/profile/router.js'
+import { publicPicture } from '../../profile/contracts.js'
 import type { ProfileModule } from '../../profile/module.js'
 
 export const API_V1_PREFIX = '/api/v1'
@@ -27,7 +28,9 @@ export interface ApiV1Options {
  */
 export function createApiV1Router({ auth, profile }: ApiV1Options = {}): Router {
   const router = Router()
-  if (auth) router.use(AUTH_PREFIX, createAuthRouter(auth))
+  if (auth) {
+    router.use(AUTH_PREFIX, createAuthRouter(auth, profile ? { pictures: async (accountId) => publicPicture(await profile.pictures.current(accountId)) } : {}))
+  }
   if (auth && profile) router.use(PROFILE_PREFIX, createProfileRouter(profile, auth))
   router.use(requireJson())
   return router

@@ -20,10 +20,12 @@ export type AuthController = {
   markSignedOut(): void
   /**
    * Replaces the account summary after a change made through another API
-   * (the profile editor saving a display name). Only applies while the same
-   * account is signed in; never touches the session or authorization.
+   * (the profile editor saving a display name or a picture). Only applies
+   * while the same account is signed in; never touches the session or
+   * authorization. The values come from a backend answer, never from a
+   * request the frontend made up.
    */
-  updateAccount(patch: Partial<Pick<AuthAccount, 'displayName'>>): void
+  updateAccount(patch: Partial<Pick<AuthAccount, 'displayName' | 'picture'>>): void
   /** Cancels any request in flight; later answers are ignored. */
   dispose(): void
 }

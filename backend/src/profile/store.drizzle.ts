@@ -2,15 +2,18 @@ import { and, asc, eq, gt, sql } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { ACHIEVEMENT_KINDS, PROFILE_VISIBILITIES, SKILL_LEVELS, type AchievementKind, type ProfileVisibility, type SkillLevel } from '../db/constants.js'
 import { classifyThrown, withRetry } from '../db/retry.js'
-import { accounts, profileAchievements, profileEducation, profileExperience, profileSkills, profiles, type Schema } from '../db/schema/index.js'
+import { accounts, profileAchievements, profileEducation, profileExperience, profilePictures, profileSkills, profiles, type Schema } from '../db/schema/index.js'
 import { mergeAchievement, mergeEducation, mergeExperience } from './rules.js'
-import type {
-  ProfileStore,
-  ProfileUpdateOutcome,
-  RecordCreateOutcome,
-  RecordDeleteOutcome,
-  RecordUpdateOutcome,
-  SkillsReplaceOutcome,
+import {
+  StoreCommitUncertainError,
+  type PictureDeleteOutcome,
+  type PictureReplaceOutcome,
+  type ProfileStore,
+  type ProfileUpdateOutcome,
+  type RecordCreateOutcome,
+  type RecordDeleteOutcome,
+  type RecordUpdateOutcome,
+  type SkillsReplaceOutcome,
 } from './store.js'
 import type {
   AchievementInput,
@@ -26,6 +29,8 @@ import type {
   ProfileAggregate,
   ProfileHeadRecord,
   ProfilePatch,
+  ProfilePictureInput,
+  ProfilePictureRecord,
   SkillInput,
   SkillRecord,
 } from './types.js'
@@ -135,6 +140,18 @@ const ACHIEVEMENT_COLUMNS = {
   updatedAt: profileAchievements.updatedAt,
 }
 
+const PICTURE_COLUMNS = {
+  accountId: profilePictures.accountId,
+  version: profilePictures.version,
+  objectKey: profilePictures.objectKey,
+  contentType: profilePictures.contentType,
+  byteSize: profilePictures.byteSize,
+  width: profilePictures.width,
+  height: profilePictures.height,
+  createdAt: profilePictures.createdAt,
+  updatedAt: profilePictures.updatedAt,
+}
+
 /** Row shapes as Drizzle returns them: vocabularies are plain strings until checked. */
 type ProfileRow = Omit<ProfileHeadRecord, 'visibility'> & { visibility: string }
 type EducationRow = EducationRecord
@@ -147,6 +164,7 @@ const toEducation = (row: EducationRow): EducationRecord => ({ ...row })
 const toExperience = (row: ExperienceRow): ExperienceRecord => ({ ...row })
 const toSkill = (row: SkillRow): SkillRecord => ({ ...row, level: asLevel(row.level) })
 const toAchievement = (row: AchievementRow): AchievementRecord => ({ ...row, kind: asKind(row.kind) })
+const toPicture = (row: ProfilePictureRecord): ProfilePictureRecord => ({ ...row })
 
 type ChildTable = typeof profileEducation | typeof profileExperience | typeof profileAchievements
 
@@ -239,6 +257,28 @@ function headFields(patch: ProfilePatch): Partial<Pick<ProfilePatch, 'headline' 
 
 export class DrizzleProfileStore implements ProfileStore {
   constructor(private readonly db: Db) {}
+
+  /**
+   * A transaction whose commit-phase failure is distinguishable: once the
+   * callback has returned, any failure other than a serialization failure
+   * or deadlock (which PostgreSQL only reports for a transaction it rolled
+   * back) is reported as `StoreCommitUncertainError`, because the COMMIT
+   * may have been applied before the answer was lost. Failures before that
+   * point propagate unchanged and mean a definite rollback.
+   */
+  private async commitGuarded<T>(run: (tx: Tx) => Promise<T>): Promise<T> {
+    let committing = false
+    try {
+      return await this.db.transaction(async (tx) => {
+        const result = await run(tx)
+        committing = true
+        return result
+      })
+    } catch (error) {
+      if (committing && !classifyThrown(error)?.retryable) throw new StoreCommitUncertainError(error)
+      throw error
+    }
+  }
 
   loadProfile(accountId: string): Promise<ProfileAggregate> {
     return readAggregate(this.db, accountId)
@@ -461,6 +501,59 @@ export class DrizzleProfileStore implements ProfileStore {
           .values(skills.map((skill, position) => ({ accountId, skillKey: skill.skillKey, skill: skill.skill, level: skill.level, position })))
           .returning(SKILL_COLUMNS)
         return { kind: 'replaced', skills: rows.map(toSkill).sort((a, b) => a.position - b.position) }
+      }),
+    )
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Picture (migration 0009)                                                */
+  /* ---------------------------------------------------------------------- */
+
+  async loadPicture(accountId: string): Promise<ProfilePictureRecord | undefined> {
+    const [row] = await this.db.select(PICTURE_COLUMNS).from(profilePictures).where(eq(profilePictures.accountId, accountId)).limit(1)
+    return row ? toPicture(row) : undefined
+  }
+
+  replacePicture({ accountId, picture }: { accountId: string; picture: ProfilePictureInput }): Promise<PictureReplaceOutcome> {
+    return withRetry(() =>
+      this.commitGuarded(async (tx): Promise<PictureReplaceOutcome> => {
+        const account = await lockAccount(tx, accountId)
+        if (!account || account.status !== 'active') return { kind: 'account_inactive' }
+        const [current] = await tx.select({ objectKey: profilePictures.objectKey }).from(profilePictures).where(eq(profilePictures.accountId, accountId)).limit(1)
+        if (current) {
+          const [updated] = await tx
+            .update(profilePictures)
+            .set({ version: picture.version, objectKey: picture.objectKey, byteSize: picture.byteSize, width: picture.width, height: picture.height, updatedAt: nowSql })
+            .where(eq(profilePictures.accountId, accountId))
+            .returning(PICTURE_COLUMNS)
+          if (!updated) throw new Error('picture update returned no row')
+          return { kind: 'replaced', record: toPicture(updated), previousObjectKey: current.objectKey }
+        }
+        const [inserted] = await tx
+          .insert(profilePictures)
+          .values({
+            accountId,
+            version: picture.version,
+            objectKey: picture.objectKey,
+            contentType: picture.contentType,
+            byteSize: picture.byteSize,
+            width: picture.width,
+            height: picture.height,
+          })
+          .returning(PICTURE_COLUMNS)
+        if (!inserted) throw new Error('picture insert returned no row')
+        return { kind: 'replaced', record: toPicture(inserted), previousObjectKey: null }
+      }),
+    )
+  }
+
+  deletePicture({ accountId }: { accountId: string }): Promise<PictureDeleteOutcome> {
+    return withRetry(() =>
+      this.commitGuarded(async (tx): Promise<PictureDeleteOutcome> => {
+        const account = await lockAccount(tx, accountId)
+        if (!account || account.status !== 'active') return { kind: 'account_inactive' }
+        const [deleted] = await tx.delete(profilePictures).where(eq(profilePictures.accountId, accountId)).returning({ objectKey: profilePictures.objectKey })
+        return deleted ? { kind: 'deleted', objectKey: deleted.objectKey } : { kind: 'not_found' }
       }),
     )
   }

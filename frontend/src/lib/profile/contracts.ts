@@ -1,3 +1,4 @@
+import { isAccountPicture } from '../auth/api.ts'
 import {
   ACHIEVEMENT_KINDS,
   COMPLETION_SECTION_KEYS,
@@ -11,6 +12,7 @@ import {
   type ProfileCompletion,
   type ProfileData,
   type ProfileHead,
+  type ProfilePicture,
   type SkillRecord,
 } from './types.ts'
 
@@ -49,8 +51,15 @@ export function isProfileHead(value: unknown): value is ProfileHead {
     isNullableString(value['about']) &&
     isNullableString(value['location']) &&
     isProfileVisibility(value['visibility']) &&
-    isNullableString(value['updatedAt'])
+    isNullableString(value['updatedAt']) &&
+    // Absent is read as `null` by the API client (a backend from before the picture field).
+    (value['picture'] === undefined || value['picture'] === null || isAccountPicture(value['picture']))
   )
+}
+
+/** The `{ picture }` answer of `PUT /me/picture`. */
+export function isPictureResponse(value: unknown): value is { picture: ProfilePicture } {
+  return isRecord(value) && isAccountPicture(value['picture'])
 }
 
 function hasRecordBase(value: Rec): boolean {

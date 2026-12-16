@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { Clock } from '../../src/lib/clock.js'
 import { mergeAchievement, mergeEducation, mergeExperience } from '../../src/profile/rules.js'
-import type {
-  ProfileStore,
-  ProfileUpdateOutcome,
-  RecordCreateOutcome,
-  RecordDeleteOutcome,
-  RecordUpdateOutcome,
-  SkillsReplaceOutcome,
+import {
+  StoreCommitUncertainError,
+  type PictureDeleteOutcome,
+  type PictureReplaceOutcome,
+  type ProfileStore,
+  type ProfileUpdateOutcome,
+  type RecordCreateOutcome,
+  type RecordDeleteOutcome,
+  type RecordUpdateOutcome,
+  type SkillsReplaceOutcome,
 } from '../../src/profile/store.js'
 import type {
   AchievementInput,
@@ -23,6 +26,8 @@ import type {
   ProfileAggregate,
   ProfileHeadRecord,
   ProfilePatch,
+  ProfilePictureInput,
+  ProfilePictureRecord,
   SkillInput,
   SkillRecord,
 } from '../../src/profile/types.js'
@@ -53,8 +58,22 @@ export class MemoryProfileStore implements ProfileStore {
   readonly experience: ExperienceRecord[] = []
   readonly skills: SkillRecord[] = []
   readonly achievements: AchievementRecord[] = []
+  readonly pictures = new Map<string, ProfilePictureRecord>()
   /** Test hook: when set, the next write throws this error before changing anything. */
   failNextWith: Error | undefined
+  /** Test hook: when set, the next `loadPicture` throws this error instead of answering. */
+  failNextPictureReadWith: Error | undefined
+  /** Test hook: runs once, right after the next `loadPicture` has taken its answer (a racing writer). */
+  afterNextPictureRead: (() => void) | undefined
+  /** Every `loadPicture` call's account id, in order (for assertions on how many reads a flow needs). */
+  readonly pictureReads: string[] = []
+  /**
+   * Test hook for an ambiguous commit of the next picture write: `applied`
+   * makes the change durable and then throws `StoreCommitUncertainError`
+   * (the commit went through but the answer was lost); `lost` throws the
+   * same error without applying anything (the commit never happened).
+   */
+  uncertainNextCommit: 'applied' | 'lost' | undefined
   /** Every write use case that completed, in order (for atomicity and scoping assertions). */
   readonly writes: string[] = []
 
@@ -272,5 +291,71 @@ export class MemoryProfileStore implements ProfileStore {
     this.skills.splice(0, this.skills.length, ...kept, ...rows)
     this.writes.push('replaceSkills')
     return { kind: 'replaced', skills: rows }
+  }
+
+  /* ---------------------------------------------------------------------- */
+  /* Picture                                                                 */
+  /* ---------------------------------------------------------------------- */
+
+  async loadPicture(accountId: string): Promise<ProfilePictureRecord | undefined> {
+    this.pictureReads.push(accountId)
+    if (this.failNextPictureReadWith) {
+      const error = this.failNextPictureReadWith
+      this.failNextPictureReadWith = undefined
+      throw error
+    }
+    const record = this.pictures.get(accountId)
+    const after = this.afterNextPictureRead
+    this.afterNextPictureRead = undefined
+    after?.()
+    return record
+  }
+
+  /** Applies `change` as one unit, honouring the uncertain-commit hook. */
+  private commit<T>(change: () => T): T {
+    const mode = this.uncertainNextCommit
+    this.uncertainNextCommit = undefined
+    if (mode === 'lost') throw new StoreCommitUncertainError(new Error('simulated lost commit'))
+    const result = change()
+    if (mode === 'applied') throw new StoreCommitUncertainError(new Error('simulated commit with lost answer'))
+    return result
+  }
+
+  async replacePicture({ accountId, picture }: { accountId: string; picture: ProfilePictureInput }): Promise<PictureReplaceOutcome> {
+    this.maybeFail()
+    if (!this.activeAccount(accountId)) return { kind: 'account_inactive' }
+    const existing = this.pictures.get(accountId)
+    for (const other of this.pictures.values()) {
+      if (other.objectKey === picture.objectKey && other.accountId !== accountId) throw new Error('duplicate object key (unique violation)')
+    }
+    const now = this.now()
+    const record: ProfilePictureRecord = {
+      accountId,
+      version: picture.version,
+      objectKey: picture.objectKey,
+      contentType: existing?.contentType ?? picture.contentType,
+      byteSize: picture.byteSize,
+      width: picture.width,
+      height: picture.height,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+    }
+    return this.commit(() => {
+      this.pictures.set(accountId, record)
+      this.writes.push('replacePicture')
+      return { kind: 'replaced', record, previousObjectKey: existing?.objectKey ?? null }
+    })
+  }
+
+  async deletePicture({ accountId }: { accountId: string }): Promise<PictureDeleteOutcome> {
+    this.maybeFail()
+    if (!this.activeAccount(accountId)) return { kind: 'account_inactive' }
+    const existing = this.pictures.get(accountId)
+    return this.commit(() => {
+      if (!existing) return { kind: 'not_found' }
+      this.pictures.delete(accountId)
+      this.writes.push('deletePicture')
+      return { kind: 'deleted', objectKey: existing.objectKey }
+    })
   }
 }

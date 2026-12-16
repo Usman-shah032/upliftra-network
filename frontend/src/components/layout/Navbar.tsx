@@ -5,6 +5,7 @@ import { LogOut, Menu, X } from 'lucide-react'
 import logo from '../../assets/upliftra-logo.png'
 import { primaryNav, site } from '../../config/site'
 import { describeAuthError, useAuth } from '../../lib/auth'
+import { profilePictureUrl } from '../../lib/profile/picture.ts'
 import Avatar from '../ui/Avatar'
 import Button from '../ui/Button'
 import ButtonLink from '../ui/ButtonLink'
@@ -133,7 +134,7 @@ function Navbar() {
                 className={desktopLinkClass}
                 aria-label={`Portal, signed in as ${account.displayName}`}
               >
-                <Avatar name={account.displayName} size="xs" className="mr-2" />
+                <Avatar src={profilePictureUrl(account.picture)} name={account.displayName} size="xs" className="mr-2" />
                 <span className="max-w-40 truncate">{account.displayName}</span>
               </NavLink>
               <Button
@@ -213,7 +214,7 @@ function Navbar() {
             {signedIn ? (
               <div className="mt-4 border-t border-line pt-4">
                 <div className="flex items-center gap-3 px-1">
-                  <Avatar name={account.displayName} size="sm" />
+                  <Avatar src={profilePictureUrl(account.picture)} name={account.displayName} size="sm" />
                   <div className="min-w-0">
                     <p className="truncate text-label text-ink">{account.displayName}</p>
                     <p className="truncate text-caption text-muted">{account.email}</p>

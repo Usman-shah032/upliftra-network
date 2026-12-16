@@ -15,6 +15,8 @@ import {
   DATABASE_SCHEMA,
   DEFAULT_PROFILE_VISIBILITY,
   KNOWN_CONSTRAINTS,
+  PROFILE_PICTURE_LIMITS,
+  PROFILE_PICTURE_VERSION_PATTERN,
   PROFILE_RECORD_LIMITS,
   PROFILE_TEXT_LIMITS,
   PROFILE_VISIBILITIES,
@@ -59,7 +61,8 @@ interface ExpectedColumn {
  * 8 December 2026, plus the email-first registration correction approved the
  * same day: `registration_intents`, `email_verified_at NOT NULL`, password-reset-only tokens),
  * extended on 14 December 2026 by the five profile tables of migration 0008
- * (Phase 7G step B; reviewed, integrated, not yet applied).
+ * (Phase 7G step B; reviewed, integrated, not yet applied) and on 15 December 2026
+ * by the picture-metadata table of migration 0009 (Phase 7G.2; prepared, not applied).
  */
 const DICTIONARY: Readonly<Record<AccountTableName, Readonly<Record<string, ExpectedColumn>>>> = {
   schema_migrations: {
@@ -204,6 +207,17 @@ const DICTIONARY: Readonly<Record<AccountTableName, Readonly<Record<string, Expe
     created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
     updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
   },
+  profile_pictures: {
+    account_id: { type: 'uuid', notNull: true },
+    version: { type: 'text', notNull: true },
+    object_key: { type: 'text', notNull: true },
+    content_type: { type: 'text', notNull: true, default: "'image/jpeg'" },
+    byte_size: { type: 'bigint', notNull: true },
+    width: { type: 'smallint', notNull: true },
+    height: { type: 'smallint', notNull: true },
+    created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+    updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
 }
 
 interface ExpectedKeys {
@@ -291,6 +305,11 @@ const KEYS: Readonly<Record<AccountTableName, ExpectedKeys>> = {
     foreignKeys: { profile_achievements_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
     indexes: { profile_achievements_position_key: { columns: ['account_id', 'position'], unique: true } },
   },
+  profile_pictures: {
+    primaryKey: ['account_id'],
+    foreignKeys: { profile_pictures_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: { profile_pictures_object_key_key: { columns: ['object_key'], unique: true } },
+  },
 }
 
 const TABLES: Readonly<Record<AccountTableName, PgTable>> = {
@@ -308,6 +327,7 @@ const TABLES: Readonly<Record<AccountTableName, PgTable>> = {
   profile_experience: schema.profileExperience,
   profile_skills: schema.profileSkills,
   profile_achievements: schema.profileAchievements,
+  profile_pictures: schema.profilePictures,
 }
 
 function indexColumnText(column: unknown): string {
@@ -332,7 +352,7 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     assert.equal(offlineGuard().installed, true)
   })
 
-  it('declares exactly the fourteen approved tables in schema upliftra', () => {
+  it('declares exactly the fifteen approved tables in schema upliftra', () => {
     assert.equal(upliftra.schemaName, DATABASE_SCHEMA)
     const names = Object.values(schema).map((t) => getTableConfig(t).name).sort()
     assert.deepEqual(names, [...ACCOUNT_TABLE_NAMES].sort())
@@ -510,7 +530,8 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     const achievements = checkExpressions(schema.profileAchievements)
     assert.ok(achievements.get('profile_achievements_description_check')!.includes(`BETWEEN 1 AND ${PROFILE_TEXT_LIMITS.achievementDescription}`))
     assert.equal(achievements.get('profile_achievements_issued_pair_check'), 'issued_month IS NULL OR issued_year IS NOT NULL')
-    // Credential URLs and profile images are deferred: no such column anywhere.
+    // Credential URLs are deferred, and picture bytes never enter the database: the five profile tables carry no
+    // URL or image column; picture metadata lives in profile_pictures (0009), whose object key is not a URL.
     for (const table of ['profiles', 'profile_education', 'profile_experience', 'profile_skills', 'profile_achievements'] as const) {
       for (const column of getTableConfig(TABLES[table]).columns) assert.ok(!/url|image|picture|avatar/.test(column.name), `${table}.${column.name}`)
     }
@@ -595,6 +616,12 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
       select: true,
       insert: 'all',
       update: ['position', 'kind', 'title', 'issuer', 'issued_year', 'issued_month', 'description', 'updated_at'],
+      delete: true,
+    })
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.profile_pictures, {
+      select: true,
+      insert: 'all',
+      update: ['version', 'object_key', 'byte_size', 'width', 'height', 'updated_at'],
       delete: true,
     })
     for (const [table, grant] of Object.entries(RUNTIME_TABLE_GRANTS)) {

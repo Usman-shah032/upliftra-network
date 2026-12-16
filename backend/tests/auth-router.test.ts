@@ -96,7 +96,7 @@ describe('auth router: registration', () => {
     const res = await post('/register/complete', { token, displayName: 'Member One', category: 'recruiter', password: PASSWORD, acceptLegal: true })
     assert.equal(res.status, 201)
     const body = res.body as { account: Record<string, unknown> }
-    assert.deepEqual(Object.keys(body.account).sort(), ['category', 'createdAt', 'displayName', 'email', 'id', 'status'])
+    assert.deepEqual(Object.keys(body.account).sort(), ['category', 'createdAt', 'displayName', 'email', 'id', 'picture', 'status'])
     assert.equal(body.account['email'], EMAIL)
     assert.equal(body.account['createdAt'], TEST_EPOCH.toISOString())
     assert.equal(cookieOf(res), undefined, 'no session cookie on completion')

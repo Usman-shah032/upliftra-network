@@ -156,7 +156,7 @@ describe('profile router: GET and PATCH /me', () => {
     assert.equal(res.headers['cache-control'], 'no-store')
     const body = res.body as ProfileResponse
     assert.deepEqual(Object.keys(body).sort(), ['achievements', 'completion', 'education', 'experience', 'profile', 'skills'])
-    assert.deepEqual(body.profile, { displayName: 'Member One', headline: null, about: null, location: null, visibility: 'private', updatedAt: null })
+    assert.deepEqual(body.profile, { displayName: 'Member One', headline: null, about: null, location: null, visibility: 'private', updatedAt: null, picture: null })
     assert.deepEqual([body.education, body.experience, body.skills, body.achievements], [[], [], [], []])
     assert.equal(body.completion.percent, 0)
     assert.equal(body.completion.sections.length, 7)

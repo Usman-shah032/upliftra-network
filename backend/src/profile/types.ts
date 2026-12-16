@@ -75,6 +75,33 @@ export interface AchievementRecord {
   readonly updatedAt: Date
 }
 
+/**
+ * The stored profile picture of one account (migration 0009): the private
+ * object it names, its immutable random version and the facts of the stored
+ * derivative. The bytes live in object storage, never here.
+ */
+export interface ProfilePictureRecord {
+  readonly accountId: string
+  readonly version: string
+  readonly objectKey: string
+  readonly contentType: string
+  readonly byteSize: number
+  readonly width: number
+  readonly height: number
+  readonly createdAt: Date
+  readonly updatedAt: Date
+}
+
+/** What a replacement writes: the new object (already stored) and its facts. */
+export interface ProfilePictureInput {
+  readonly version: string
+  readonly objectKey: string
+  readonly contentType: string
+  readonly byteSize: number
+  readonly width: number
+  readonly height: number
+}
+
 /** Everything stored for one account. `profile` is absent until the first head write. */
 export interface ProfileAggregate {
   readonly profile: ProfileHeadRecord | undefined

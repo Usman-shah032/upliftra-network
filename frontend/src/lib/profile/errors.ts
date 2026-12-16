@@ -47,14 +47,24 @@ export function isRecordNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.code === PROFILE_ERROR_CODES.recordNotFound
 }
 
+/** True for the 404 of a picture that is already gone. */
+export function isPictureNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.code === PROFILE_ERROR_CODES.pictureNotFound
+}
+
+export const PICTURE_NOT_FOUND_MESSAGE = 'There is no picture to remove any more. Your profile has been refreshed.'
+export const PICTURE_UNAVAILABLE_MESSAGE = 'Profile pictures are temporarily unavailable.'
+
 /**
  * Field-level messages from a `VALIDATION_FAILED` answer, keyed by the
- * backend's field path (`headline`, `startYear`, `skills.2.skill`). The
+ * backend's field path (`headline`, `startYear`, `skills.2.skill`), and
+ * from a `PROFILE_PICTURE_INVALID` answer (always at `picture`). The
  * `body` path (unknown fields, nothing to change) is never a field and is
  * reported at page level instead. The first rule per field wins.
  */
 export function profileFieldErrorsFrom(error: unknown): ProfileFieldErrors {
-  if (!(error instanceof ApiError) || error.code !== PROFILE_ERROR_CODES.validationFailed) return {}
+  if (!(error instanceof ApiError)) return {}
+  if (error.code !== PROFILE_ERROR_CODES.validationFailed && error.code !== PROFILE_ERROR_CODES.pictureInvalid) return {}
   const result: Record<string, string> = {}
   for (const detail of error.details) {
     if (detail.path !== 'body' && !(detail.path in result)) result[detail.path] = capitalise(detail.message)
@@ -91,6 +101,19 @@ export function describeProfileError(error: unknown, shownFields: readonly strin
       const allShown = fields.length > 0 && fields.every((field) => shownFields.includes(field))
       return allShown ? undefined : INVALID_DETAILS_MESSAGE
     }
+    case PROFILE_ERROR_CODES.pictureInvalid: {
+      const fields = Object.keys(profileFieldErrorsFrom(error))
+      const allShown = fields.length > 0 && fields.every((field) => shownFields.includes(field))
+      return allShown ? undefined : 'The image could not be accepted. Choose a JPEG, PNG or WebP photo and try again.'
+    }
+    case PROFILE_ERROR_CODES.pictureNotFound:
+      return PICTURE_NOT_FOUND_MESSAGE
+    case PROFILE_ERROR_CODES.payloadTooLarge:
+      return 'The image is too large to upload. Choose a smaller file.'
+    case PROFILE_ERROR_CODES.unsupportedMediaType:
+      return 'This file type is not accepted. Choose a JPEG, PNG or WebP image.'
+    case PROFILE_ERROR_CODES.storageUnavailable:
+      return `${PICTURE_UNAVAILABLE_MESSAGE} ${retryIn(error.retryAfterSeconds)}`
     case PROFILE_ERROR_CODES.recordNotFound:
       return RECORD_NOT_FOUND_MESSAGE
     case PROFILE_ERROR_CODES.limitReached: {

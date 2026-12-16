@@ -194,7 +194,7 @@ describe('GET /me authorization block', () => {
     assert.equal(me.status, 200)
     const body = me.body as MeBody
     assert.deepEqual(Object.keys(body).sort(), ['account', 'authorization', 'session'])
-    assert.deepEqual(Object.keys(body.account).sort(), ['category', 'createdAt', 'displayName', 'email', 'id', 'status'])
+    assert.deepEqual(Object.keys(body.account).sort(), ['category', 'createdAt', 'displayName', 'email', 'id', 'picture', 'status'])
     assert.deepEqual(Object.keys(body.session).sort(), ['createdAt', 'expiresAt', 'remembered'])
     assert.equal(body.account.id, accountId)
     assert.equal(body.account.category, 'mentor')

@@ -125,33 +125,36 @@ async function toApiError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, UNEXPECTED_RESPONSE_CODE, 'The server returned an unexpected response.', { retryAfterSeconds })
 }
 
+export type BinaryRequest = {
+  method: 'PUT' | 'POST'
+  /** The raw bytes, sent as the whole body with exactly this content type; never wrapped in JSON or multipart. */
+  body: Blob
+  contentType: string
+  signal?: AbortSignal
+}
+
 export type JsonClient = {
   /** Resolves with the parsed JSON body, or `undefined` for a 204. Rejects with `ApiError`, `NetworkError` or the caller's abort. */
   request(path: string, init: JsonRequest): Promise<unknown>
+  /** Sends raw bytes and resolves like `request` (the answer is still JSON). */
+  upload(path: string, init: BinaryRequest): Promise<unknown>
 }
 
 /** A client bound to one base path; `fetchImpl` defaults to the browser's `fetch` looked up at call time, so tests can replace it. */
 export function createJsonClient(baseUrl: string, fetchImpl?: FetchLike): JsonClient {
   const doFetch: FetchLike = fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
 
-  async function request(path: string, init: JsonRequest): Promise<unknown> {
-    const headers: Record<string, string> = { Accept: 'application/json' }
-    let body: string | undefined
-    if (init.body !== undefined) {
-      headers['Content-Type'] = 'application/json'
-      body = JSON.stringify(init.body)
-    }
-
+  async function send(path: string, method: string, headers: Record<string, string>, body: BodyInit | undefined, signal: AbortSignal | undefined): Promise<unknown> {
     let response: Response
     try {
       response = await doFetch(`${baseUrl}${path}`, {
-        method: init.method,
+        method,
         headers,
         body,
         credentials: 'same-origin',
         cache: 'no-store',
         redirect: 'error',
-        signal: init.signal,
+        signal,
       })
     } catch (error) {
       if (isAbortError(error)) throw error
@@ -165,5 +168,19 @@ export function createJsonClient(baseUrl: string, fetchImpl?: FetchLike): JsonCl
     return parsed
   }
 
-  return { request }
+  function request(path: string, init: JsonRequest): Promise<unknown> {
+    const headers: Record<string, string> = { Accept: 'application/json' }
+    let body: string | undefined
+    if (init.body !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      body = JSON.stringify(init.body)
+    }
+    return send(path, init.method, headers, body, init.signal)
+  }
+
+  function upload(path: string, init: BinaryRequest): Promise<unknown> {
+    return send(path, init.method, { Accept: 'application/json', 'Content-Type': init.contentType }, init.body, init.signal)
+  }
+
+  return { request, upload }
 }

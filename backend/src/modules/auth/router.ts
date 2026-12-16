@@ -16,11 +16,12 @@ import {
 } from '../../auth/validation.js'
 import { authenticate, requireAuthenticated } from '../../middleware/authenticate.js'
 import { requireJson } from '../../middleware/requireJson.js'
+import type { PublicPicture } from '../../profile/contracts.js'
 
 export const AUTH_PREFIX = '/auth'
 
 /** Public view of an account; never the hash, never legal timestamps or internal flags. */
-export function publicAccount(account: AccountRecord) {
+export function publicAccount(account: AccountRecord, picture: PublicPicture | null = null) {
   return {
     id: account.id,
     email: account.email,
@@ -28,7 +29,17 @@ export function publicAccount(account: AccountRecord) {
     category: account.category,
     status: account.status,
     createdAt: account.createdAt.toISOString(),
+    picture,
   }
+}
+
+export interface AuthRouterOptions {
+  /**
+   * The account's current profile picture summary (`null` when none), read
+   * for `POST /login` and `GET /me` so the browser can show the avatar
+   * without a profile request. Absent when no profile module is mounted.
+   */
+  readonly pictures?: (accountId: string) => Promise<PublicPicture | null>
 }
 
 export function publicSession(session: SessionRecord) {
@@ -53,8 +64,9 @@ export const ACCEPTED_RESPONSE = { accepted: true } as const
  * own authorization (capabilities and role-request statuses), read fresh
  * from the role tables on every call.
  */
-export function createAuthRouter(auth: AuthModule): Router {
+export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = {}): Router {
   const router = Router()
+  const pictureOf = options.pictures ?? (async () => null)
   const origin = trustedOrigin({ appOrigin: auth.appOrigin })
   const attempts = rateLimitByClient(auth.limiters.attemptsPerIp)
   const reads = rateLimitByClient(auth.limiters.readsPerIp)
@@ -101,7 +113,7 @@ export function createAuthRouter(auth: AuthModule): Router {
       userAgent: clientUserAgent(req),
     })
     setSessionCookie(res, result.token, { ...auth.cookies, remembered: result.remembered, maxAgeMs: result.absoluteMs })
-    res.status(200).json({ account: publicAccount(result.account), session: publicSession(result.session) })
+    res.status(200).json({ account: publicAccount(result.account, await pictureOf(result.account.id)), session: publicSession(result.session) })
   })
 
   router.post('/logout', origin, reads, session, requireAuthenticated(), async (req, res) => {
@@ -120,7 +132,7 @@ export function createAuthRouter(auth: AuthModule): Router {
     const current = res.locals.auth as NonNullable<typeof res.locals.auth>
     const granted = await auth.authorization.current(current)
     res.status(200).json({
-      account: publicAccount(current.account),
+      account: publicAccount(current.account, await pictureOf(current.account.id)),
       session: publicSession(current.session),
       authorization: publicAuthorization(granted.capabilities, granted.records),
     })

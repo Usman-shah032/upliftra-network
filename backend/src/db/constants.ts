@@ -1,6 +1,7 @@
 /**
  * Shared vocabularies, limits and privilege declarations for the account
- * schema (Phase 7B3-B) and the profile schema (Phase 7G step B).
+ * schema (Phase 7B3-B), the profile schema (Phase 7G step B) and the
+ * profile-picture metadata table (Phase 7G.2, migration 0009, prepared).
  *
  * The SQL migrations under `backend/db/migrations/` are the authoritative
  * database definitions; the Drizzle modules under `src/db/schema/` are their
@@ -165,6 +166,40 @@ export const PROFILE_TEXT_LIMITS = {
 export const PROFILE_YEAR_RANGE = { min: 1900, max: 2100 } as const
 
 /* ------------------------------------------------------------------------ */
+/* Profile pictures (Phase 7G.2; migration 0009, prepared, NOT applied)      */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Upload and storage limits for the member's profile picture (approved
+ * 15 December 2026). The upload is decoded once, re-encoded as a 256 x 256
+ * JPEG and only that derivative is stored, in a private bucket, under
+ * `<account id>/<version>.jpg`. Dimension, pixel and byte limits are
+ * checked before decoding; they reduce but do not absolutely bound the
+ * decoder's memory, which is why decoding is also admission-controlled.
+ */
+export const PROFILE_PICTURE_LIMITS = {
+  /** Largest accepted upload body (bytes). */
+  maxUploadBytes: 5 * 1024 * 1024,
+  /** Shortest accepted side of the source image (pixels). */
+  minSide: 64,
+  /** Longest accepted side of the source image (pixels). */
+  maxSide: 6000,
+  /** Largest accepted source area (pixels); also the decoder's hard limit. */
+  maxPixels: 25_000_000,
+  /** Side of the stored square derivative (pixels). */
+  outputSide: 256,
+  /** Largest stored object (bytes); also the bucket's configured file-size limit. */
+  maxStoredBytes: 512 * 1024,
+  /** Source formats accepted on upload, by declared type and by magic bytes. */
+  acceptedContentTypes: ['image/jpeg', 'image/png', 'image/webp'],
+  /** The only stored type. */
+  storedContentType: 'image/jpeg',
+} as const
+
+/** `version` of a stored picture: 16 random bytes as 32 lowercase hex characters, immutable per object. */
+export const PROFILE_PICTURE_VERSION_PATTERN = /^[0-9a-f]{32}$/
+
+/* ------------------------------------------------------------------------ */
 /* Migrations                                                                */
 /* ------------------------------------------------------------------------ */
 
@@ -191,6 +226,7 @@ export const MIGRATION_FILES = [
   { version: '0006', name: 'account_events' },
   { version: '0007', name: 'registration_intents' },
   { version: '0008', name: 'profiles' },
+  { version: '0009', name: 'profile_pictures' },
 ] as const
 
 /* ------------------------------------------------------------------------ */
@@ -221,6 +257,7 @@ export const ACCOUNT_TABLE_NAMES = [
   'profile_experience',
   'profile_skills',
   'profile_achievements',
+  'profile_pictures',
 ] as const
 export type AccountTableName = (typeof ACCOUNT_TABLE_NAMES)[number]
 
@@ -265,6 +302,7 @@ export const RUNTIME_TABLE_GRANTS: Readonly<Record<AccountTableName, RuntimeTabl
     update: ['position', 'kind', 'title', 'issuer', 'issued_year', 'issued_month', 'description', 'updated_at'],
     delete: true,
   },
+  profile_pictures: { select: true, insert: 'all', update: ['version', 'object_key', 'byte_size', 'width', 'height', 'updated_at'], delete: true },
 }
 
 /** Privileges never granted to the runtime role on any table. */
@@ -438,6 +476,17 @@ export const KNOWN_CONSTRAINTS = {
   profile_achievements_description_check: { table: 'profile_achievements', kind: 'check' },
   profile_achievements_position_check: { table: 'profile_achievements', kind: 'check' },
   profile_achievements_updated_at_check: { table: 'profile_achievements', kind: 'check' },
+
+  profile_pictures_pkey: { table: 'profile_pictures', kind: 'primary_key' },
+  profile_pictures_account_id_fkey: { table: 'profile_pictures', kind: 'foreign_key' },
+  profile_pictures_object_key_key: { table: 'profile_pictures', kind: 'unique' },
+  profile_pictures_version_check: { table: 'profile_pictures', kind: 'check' },
+  profile_pictures_object_key_check: { table: 'profile_pictures', kind: 'check' },
+  profile_pictures_content_type_check: { table: 'profile_pictures', kind: 'check' },
+  profile_pictures_byte_size_check: { table: 'profile_pictures', kind: 'check' },
+  profile_pictures_width_check: { table: 'profile_pictures', kind: 'check' },
+  profile_pictures_height_check: { table: 'profile_pictures', kind: 'check' },
+  profile_pictures_updated_at_check: { table: 'profile_pictures', kind: 'check' },
 } as const satisfies Record<string, KnownConstraint>
 
 export type KnownConstraintName = keyof typeof KNOWN_CONSTRAINTS

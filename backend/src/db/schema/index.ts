@@ -1,5 +1,5 @@
 /**
- * Typed mirror of the account and profile schema. The SQL migrations are authoritative;
+ * Typed mirror of the account, profile and profile-picture schema. The SQL migrations are authoritative;
  * these modules exist so that application code and the offline tests see the
  * same names, types, nullability, defaults, constraints and indexes.
  */
@@ -13,6 +13,7 @@ export { upliftra } from './namespace.js'
 export { profileAchievements } from './profileAchievements.js'
 export { profileEducation } from './profileEducation.js'
 export { profileExperience } from './profileExperience.js'
+export { profilePictures } from './profilePictures.js'
 export { profileSkills } from './profileSkills.js'
 export { profiles } from './profiles.js'
 export { registrationIntents } from './registrationIntents.js'
@@ -28,6 +29,7 @@ import { adminRoles } from './adminRoles.js'
 import { profileAchievements } from './profileAchievements.js'
 import { profileEducation } from './profileEducation.js'
 import { profileExperience } from './profileExperience.js'
+import { profilePictures } from './profilePictures.js'
 import { profileSkills } from './profileSkills.js'
 import { profiles } from './profiles.js'
 import { registrationIntents } from './registrationIntents.js'
@@ -50,6 +52,7 @@ export const schema = {
   profileExperience,
   profileSkills,
   profileAchievements,
+  profilePictures,
 } as const
 
 export type Schema = typeof schema

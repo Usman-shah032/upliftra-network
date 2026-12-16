@@ -1,5 +1,5 @@
 import { createJsonClient, unexpectedResponse, type FetchLike } from '../api/client.ts'
-import { isAchievementRecord, isEducationRecord, isExperienceRecord, isProfileData, isSkillList } from './contracts.ts'
+import { isAchievementRecord, isEducationRecord, isExperienceRecord, isPictureResponse, isProfileData, isSkillList } from './contracts.ts'
 import type {
   AchievementInput,
   AchievementPatch,
@@ -12,13 +12,16 @@ import type {
   ExperienceRecord,
   ProfileData,
   ProfileHeadPatch,
+  ProfilePicture,
   SkillInput,
   SkillRecord,
 } from './types.ts'
 
 /**
- * Typed client for `/api/v1/profile`: the twelve committed routes, no
- * others. Same-origin relative URLs and the cookie session, through the
+ * Typed client for `/api/v1/profile`: the twelve committed JSON routes
+ * and the two picture mutations (`PUT` and `DELETE /me/picture`), no
+ * others; the picture bytes themselves are loaded by `<img>` from
+ * `GET /me/picture?v=` (see picture.ts), never through this client. Same-origin relative URLs and the cookie session, through the
  * shared JSON client; every answer is checked against the response
  * contract before it is returned. Record identifiers travel in the path
  * exactly as the backend issued them (URL-encoded defensively). No profile
@@ -57,16 +60,25 @@ export type ProfileApi = {
   updateAchievement(id: string, patch: AchievementPatch, signal?: AbortSignal): Promise<AchievementRecord>
   /** `DELETE /me/achievements/:id` → 204 */
   removeAchievement(id: string, signal?: AbortSignal): Promise<void>
+  /**
+   * `PUT /me/picture` with the file's bytes as the whole body and its type
+   * as `Content-Type` → 200 `{ picture }`: the stored version the backend
+   * assigned, which is the only thing ever shown as saved.
+   */
+  uploadPicture(file: Blob, signal?: AbortSignal): Promise<ProfilePicture>
+  /** `DELETE /me/picture` → 204 */
+  removePicture(signal?: AbortSignal): Promise<void>
 }
 
 export function createProfileApi({ fetch: fetchImpl, baseUrl = PROFILE_API_BASE }: ProfileApiOptions = {}): ProfileApi {
-  const { request } = createJsonClient(baseUrl, fetchImpl)
+  const { request, upload } = createJsonClient(baseUrl, fetchImpl)
 
   const idPath = (section: string, id: string) => `/me/${section}/${encodeURIComponent(id)}`
 
   function asProfile(value: unknown): ProfileData {
     if (!isProfileData(value)) throw unexpectedResponse(200)
-    return value
+    // A head without the picture field (a backend from before it) is read as "no picture".
+    return value.profile.picture === undefined ? { ...value, profile: { ...value.profile, picture: null } } : value
   }
 
   function wrapped<T>(value: unknown, key: string, guard: (candidate: unknown) => candidate is T, status: number): T {
@@ -126,6 +138,14 @@ export function createProfileApi({ fetch: fetchImpl, baseUrl = PROFILE_API_BASE 
     },
     async removeAchievement(id, signal) {
       await request(idPath('achievements', id), { method: 'DELETE', signal })
+    },
+    async uploadPicture(file, signal) {
+      const answer = await upload('/me/picture', { method: 'PUT', body: file, contentType: file.type, signal })
+      if (!isPictureResponse(answer)) throw unexpectedResponse(200)
+      return answer.picture
+    },
+    async removePicture(signal) {
+      await request('/me/picture', { method: 'DELETE', signal })
     },
   }
 }

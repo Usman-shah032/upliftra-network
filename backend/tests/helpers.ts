@@ -17,6 +17,7 @@ import type { ReadinessDependency } from '../src/modules/readiness/router.js'
 import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.js'
 import { createManualClock, type ManualClock } from '../src/lib/clock.js'
 import { createProfileModule, type ProfileModule } from '../src/profile/module.js'
+import type { ObjectStorage } from '../src/storage/types.js'
 import { createFakeHasher, type FakeHasher } from './support/fake-hasher.js'
 import { MemoryAuthStore } from './support/memory-auth-store.js'
 import { MemoryProfileStore } from './support/memory-profile-store.js'
@@ -164,6 +165,18 @@ export interface AuthHarnessOptions {
   readonly appOrigin?: string
   readonly limiters?: Parameters<typeof createAuthModule>[0]['limiters']
   readonly profileLimiters?: Parameters<typeof createProfileModule>[0]['limiters']
+  /** Object storage for pictures; omitted means the explicit "none" provider (picture routes answer 503). */
+  readonly storage?: ObjectStorage
+  /** Admission limiter for receiving upload bodies; omitted means the production policy. */
+  readonly pictureUploads?: Parameters<typeof createProfileModule>[0]['uploads']
+  /** Absolute deadline for receiving one upload body (ms); omitted means the production policy. */
+  readonly pictureUploadDeadlineMs?: number
+  /** Admission limiter for picture decoding; omitted means the production policy. */
+  readonly pictureProcessing?: Parameters<typeof createProfileModule>[0]['processing']
+  /** Image pipeline double; omitted means the real sharp pipeline. */
+  readonly processPicture?: Parameters<typeof createProfileModule>[0]['processPicture']
+  /** Deterministic picture version generator for assertions on object keys. */
+  readonly newPictureVersion?: () => string
 }
 
 export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness {
@@ -183,7 +196,17 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
     limiters: options.limiters,
   })
   const profileStore = new MemoryProfileStore(store, clock)
-  const profile = createProfileModule({ store: profileStore, clock, limiters: options.profileLimiters })
+  const profile = createProfileModule({
+    store: profileStore,
+    clock,
+    limiters: options.profileLimiters,
+    storage: options.storage,
+    uploads: options.pictureUploads,
+    uploadDeadlineMs: options.pictureUploadDeadlineMs,
+    processing: options.pictureProcessing,
+    processPicture: options.processPicture,
+    newPictureVersion: options.newPictureVersion,
+  })
   const base = createTestApp({ appOrigin }, { auth: module, profile })
   return { ...base, store, email, hasher, clock, module, profileStore, profile }
 }

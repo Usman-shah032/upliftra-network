@@ -15,6 +15,7 @@ import { usePageMeta } from '../../hooks/usePageMeta'
 import { describeAuthError, useAuth, type RoleRequest } from '../../lib/auth'
 import { dashboardModel, greetingFor, improvementActions, profileCounts, type RoleStanding } from '../../lib/profile/dashboard.ts'
 import { CATEGORY_LABELS, formatDate } from '../../lib/profile/display.ts'
+import { profilePictureUrl } from '../../lib/profile/picture.ts'
 
 const REQUEST_STATUS: Record<RoleRequest['status'], { label: string; variant: 'warning' | 'success' | 'danger' }> = {
   pending: { label: 'Pending review', variant: 'warning' },
@@ -73,7 +74,7 @@ function PortalHomePage() {
           <div className="space-y-6">
             <div className="rounded-card border border-line bg-surface p-5 sm:p-6">
               <div className="flex items-start gap-4">
-                <Avatar name={account.displayName} size="lg" />
+                <Avatar src={profilePictureUrl(account.picture)} name={account.displayName} size="lg" />
                 <div className="min-w-0 flex-1">
                   <p className="text-subheading text-navy-900">{account.displayName}</p>
                   <p className="mt-0.5 truncate text-supporting text-muted">{account.email}</p>

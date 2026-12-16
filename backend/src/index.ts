@@ -11,6 +11,7 @@ import { createLogger } from './lib/logger.js'
 import { createProfileModule } from './profile/module.js'
 import { DrizzleProfileStore } from './profile/store.drizzle.js'
 import { startServer } from './server.js'
+import { createObjectStorage, parseStorageEnv, type StorageConfig } from './storage/index.js'
 
 /**
  * Process entry point: validate configuration from the process environment,
@@ -41,13 +42,14 @@ const SIGNALS: readonly NodeJS.Signals[] =
 /** Extra time allowed for the event loop to drain after shutdown before forcing exit. */
 const EXIT_GRACE_MS = 1_000
 
-function loadConfig(): { app: AppConfig; database: DatabaseConfig; auth: AuthConfig; email: EmailConfig } | undefined {
+function loadConfig(): { app: AppConfig; database: DatabaseConfig; auth: AuthConfig; email: EmailConfig; storage: StorageConfig } | undefined {
   try {
     const app = parseEnv(process.env)
     const database = parseDatabaseEnv(process.env, app.nodeEnv)
     const auth = parseAuthEnv(process.env, app.nodeEnv, app.appOrigin)
     const email = parseEmailEnv(process.env, app.nodeEnv)
-    return { app, database, auth, email }
+    const storage = parseStorageEnv(process.env, app.nodeEnv)
+    return { app, database, auth, email, storage }
   } catch (error) {
     if (error instanceof EnvValidationError) {
       createLogger({ level: 'fatal' }).fatal({ issues: error.issues }, 'invalid environment configuration')
@@ -90,7 +92,10 @@ async function main(): Promise<void> {
     cookieSecure: config.auth.cookieSecure,
     clock: systemClock,
   })
-  const profile = createProfileModule({ store: new DrizzleProfileStore(database.orm), clock: systemClock })
+  // Object storage for profile pictures: built from validated configuration only; no request
+  // is made until a picture route needs one. The "none" provider answers those routes 503.
+  const storage = createObjectStorage(config.storage)
+  const profile = createProfileModule({ store: new DrizzleProfileStore(database.orm), storage, clock: systemClock })
 
   const app = createApp({ config: config.app, logger, database, auth, profile })
 
@@ -117,6 +122,7 @@ async function main(): Promise<void> {
       databaseProfile: config.database.profile,
       databaseSsl: config.database.ssl.mode,
       emailProvider: email.provider,
+      storageProvider: storage.provider,
       cookieSecure: config.auth.cookieSecure,
     },
     'startup complete',

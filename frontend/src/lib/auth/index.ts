@@ -5,6 +5,7 @@ export { ApiError, NetworkError, authApi, isAbortError } from './api.ts'
 export { describeAuthError, fieldErrorsFrom, type FieldErrors } from './errors.ts'
 export { findRoleRequest, hasCapability, type MemberCapability } from './guards.ts'
 export type {
+  AccountPicture,
   AuthAccount,
   AuthAuthorization,
   AuthSession,

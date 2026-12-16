@@ -1,7 +1,7 @@
 import { ApiError, NetworkError, isAbortError } from '../api/client.ts'
 import { createSequence } from '../auth/state.ts'
 import type { ProfileApi } from './api.ts'
-import { isRecordNotFound, isSessionEnded } from './errors.ts'
+import { isPictureNotFound, isRecordNotFound, isSessionEnded } from './errors.ts'
 import { initialProfileState, profileReducer, type ProfileAction, type ProfileFailure, type ProfileState } from './state.ts'
 import {
   PROFILE_ERROR_CODES,
@@ -16,6 +16,7 @@ import {
   type ExperienceRecord,
   type ProfileData,
   type ProfileHeadPatch,
+  type ProfilePicture,
   type SkillInput,
   type SkillRecord,
 } from './types.ts'
@@ -35,6 +36,11 @@ import {
  * - Every read takes a ticket; a read that started before a later change
  *   or read is discarded when it answers, so an old answer never
  *   overwrites newer data.
+ * - A picture change is applied from the backend's answer alone and then
+ *   reported through `onPictureChanged`, so the account summary the
+ *   navigation shows follows the same answer; a read that was already in
+ *   flight when the change was made is discarded when it answers, so an
+ *   older picture can never overwrite a newer one.
  * - A 401 drops the data immediately and reports the ended session.
  * - `detach()` cancels the read in flight and blocks every late answer;
  *   the next `load()` attaches the controller again. The provider's effect
@@ -62,6 +68,10 @@ export type ProfileController = {
   addAchievement(input: AchievementInput): Promise<AchievementRecord>
   updateAchievement(id: string, patch: AchievementPatch): Promise<AchievementRecord>
   removeAchievement(id: string): Promise<void>
+  /** `PUT /me/picture`; publishes and returns the stored version the backend answered with. */
+  uploadPicture(file: Blob): Promise<ProfilePicture>
+  /** `DELETE /me/picture`; a picture that is already gone (404) is cleared locally and the profile re-read before the error is passed on. */
+  removePicture(): Promise<void>
   /** Drops everything and returns to `idle`; later answers are ignored. */
   reset(): void
   /**
@@ -76,6 +86,13 @@ export type ProfileController = {
 export type ProfileControllerOptions = {
   /** Called once when a request answers 401: the session is gone and the caller (the auth state) must know. */
   onSessionEnded?: () => void
+  /**
+   * Called with the picture summary a backend answer carried whenever it
+   * differs from what this controller last reported: after an upload or a
+   * removal, and after a read that found a different picture (changed from
+   * another session). The caller publishes it to the account summary.
+   */
+  onPictureChanged?: (picture: ProfilePicture | null) => void
   /** How long `GET /me` may take before the read counts as failed. */
   loadTimeoutMs?: number
 }
@@ -92,7 +109,12 @@ function classify(error: unknown): ProfileFailure {
   return error.status >= 500 ? 'server' : 'unexpected'
 }
 
-export function createProfileController(api: ProfileApi, { onSessionEnded, loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS }: ProfileControllerOptions = {}): ProfileController {
+const samePicture = (a: ProfilePicture | null, b: ProfilePicture | null) => a === b || (a !== null && b !== null && a.version === b.version && a.updatedAt === b.updatedAt)
+
+export function createProfileController(
+  api: ProfileApi,
+  { onSessionEnded, onPictureChanged, loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS }: ProfileControllerOptions = {},
+): ProfileController {
   let state: ProfileState = initialProfileState
   const listeners = new Set<() => void>()
   const sequence = createSequence()
@@ -101,6 +123,15 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
   // applied or reported: the provider that owned this controller is gone,
   // or is between a cleanup and the setup that follows it.
   let detached = false
+  // The last picture summary reported through onPictureChanged, so the
+  // account summary is told once per change and never of a value it has.
+  let reportedPicture: ProfilePicture | null | undefined
+
+  function reportPicture(picture: ProfilePicture | null) {
+    if (reportedPicture !== undefined && samePicture(reportedPicture, picture)) return
+    reportedPicture = picture
+    onPictureChanged?.(picture)
+  }
 
   function dispatch(action: ProfileAction) {
     const next = profileReducer(state, action)
@@ -133,6 +164,7 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
       const data = await api.get(controller.signal)
       if (!sequence.isCurrent(ticket)) return
       dispatch({ type: 'loaded', data })
+      reportPicture(data.profile.picture)
     } catch (error) {
       if (isAbortError(error) || !sequence.isCurrent(ticket)) return
       if (isSessionEnded(error)) sessionEnded()
@@ -150,7 +182,7 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
    * already removed it) and the profile re-read before the error is passed
    * on. On a 401 the session is reported as ended.
    */
-  async function write<T>(call: () => Promise<T>, apply: (result: T) => ProfileAction | null, removedId?: { id: string; type: ProfileAction['type'] }): Promise<T> {
+  async function write<T>(call: () => Promise<T>, apply: (result: T) => ProfileAction | null, gone?: { matches: (error: unknown) => boolean; action: ProfileAction }): Promise<T> {
     if (detached) throw new Error('The profile controller is detached.')
     let result: T
     try {
@@ -160,8 +192,8 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
       // logout must not end the session that may have started since.
       if (detached) throw error
       if (isSessionEnded(error)) sessionEnded()
-      else if (removedId !== undefined && isRecordNotFound(error)) {
-        dispatch({ type: removedId.type, id: removedId.id } as ProfileAction)
+      else if (gone !== undefined && gone.matches(error)) {
+        dispatch(gone.action)
         void load()
       }
       throw error
@@ -174,8 +206,16 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
   }
 
   async function writeAndRefresh<T>(call: () => Promise<T>, apply: (result: T) => ProfileAction | null, removedId?: { id: string; type: ProfileAction['type'] }): Promise<T> {
-    const result = await write(call, apply, removedId)
+    const gone = removedId === undefined ? undefined : { matches: isRecordNotFound, action: { type: removedId.type, id: removedId.id } as ProfileAction }
+    const result = await write(call, apply, gone)
     if (!detached) void load()
+    return result
+  }
+
+  /** A picture write: applied from the answer, then reported to the account summary. */
+  async function writePicture<T>(call: () => Promise<T>, pictureOf: (result: T) => ProfilePicture | null, gone?: boolean): Promise<T> {
+    const result = await write(call, (value) => ({ type: 'picture_changed', picture: pictureOf(value) }), gone ? { matches: isPictureNotFound, action: { type: 'picture_changed', picture: null } } : undefined)
+    if (!detached) reportPicture(pictureOf(result))
     return result
   }
 
@@ -204,6 +244,8 @@ export function createProfileController(api: ProfileApi, { onSessionEnded, loadT
       writeAndRefresh(() => api.updateAchievement(id, patch), (record) => ({ type: 'achievement_upserted', record }), { id, type: 'achievement_removed' }),
     removeAchievement: (id) =>
       writeAndRefresh(() => api.removeAchievement(id), () => ({ type: 'achievement_removed', id }), { id, type: 'achievement_removed' }),
+    uploadPicture: (file) => writePicture(() => api.uploadPicture(file), (picture) => picture),
+    removePicture: () => writePicture(() => api.removePicture(), () => null, true),
     reset() {
       cancelLoad()
       sequence.next()

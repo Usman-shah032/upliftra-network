@@ -13,6 +13,8 @@ import {
   MIGRATION_ENVIRONMENTS,
   MIGRATION_FILES,
   MIGRATION_LOCK_KEY,
+  PROFILE_PICTURE_LIMITS,
+  PROFILE_PICTURE_VERSION_PATTERN,
   RUNTIME_TABLE_GRANTS,
   type AccountTableName,
 } from '../src/db/constants.js'
@@ -204,6 +206,8 @@ export const ALLOWED_PSQL_SETTINGS = ['\\set ON_ERROR_STOP on', '\\set ON_ERROR_
  * intended state for the five private profile tables it creates, and for nothing else. The
  * `ROW LEVEL SECURITY` rule is otherwise unchanged: enabling, forcing, touching an existing
  * table, a policy, a role change or the same statement in another file remain forbidden.
+ *
+ * 0009: the same statement for the one private picture-metadata table it creates.
  */
 export const PERMITTED_STATEMENTS_BY_FILE: Readonly<Record<string, readonly string[]>> = {
   '0008_profiles.sql': [
@@ -213,6 +217,7 @@ export const PERMITTED_STATEMENTS_BY_FILE: Readonly<Record<string, readonly stri
     'ALTER TABLE upliftra.profile_skills DISABLE ROW LEVEL SECURITY;',
     'ALTER TABLE upliftra.profile_achievements DISABLE ROW LEVEL SECURITY;',
   ],
+  '0009_profile_pictures.sql': ['ALTER TABLE upliftra.profile_pictures DISABLE ROW LEVEL SECURITY;'],
 }
 
 /**
@@ -398,6 +403,7 @@ const MIRROR: Readonly<Record<AccountTableName, PgTable>> = {
   profile_experience: schema.profileExperience,
   profile_skills: schema.profileSkills,
   profile_achievements: schema.profileAchievements,
+  profile_pictures: schema.profilePictures,
 }
 
 function renderDefault(value: unknown): string {
@@ -419,12 +425,12 @@ describe('migration files and journal (offline)', () => {
     assert.equal(offlineGuard().installed, true)
   })
 
-  it('journal lists exactly the eight approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
+  it('journal lists exactly the nine approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
     assert.deepEqual(
       journal.migrations.map(({ version, name }) => ({ version, name })),
       MIGRATION_FILES.map(({ version, name }) => ({ version, name })),
     )
-    assert.equal(journal.migrations.length, 8)
+    assert.equal(journal.migrations.length, 9)
     assert.deepEqual(Object.keys(journal), ['migrations'])
     for (const entry of journal.migrations) assert.deepEqual(Object.keys(entry), ['version', 'name', 'file', 'sha256'])
     // Digests are not frozen here: the shared preamble and precondition block legitimately change every file.
@@ -436,7 +442,7 @@ describe('migration files and journal (offline)', () => {
     assert.deepEqual(validateMigrationSet(journal, directory), [])
     assert.deepEqual(
       [...directory.keys()].sort(),
-      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', '0008_profiles.sql', 'journal.json'],
+      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', '0008_profiles.sql', '0009_profile_pictures.sql', 'journal.json'],
     )
   })
 
@@ -492,7 +498,7 @@ describe('migration files and journal (offline)', () => {
     it('reports a missing journal entry, an unlisted file, a duplicate version and wrong ordering', () => {
       const entries = journal.migrations
       const withoutLast = { migrations: entries.slice(0, -1) }
-      assert.ok(validateMigrationSet(withoutLast, directory).includes('0008_profiles.sql: present in the directory but missing from the journal'))
+      assert.ok(validateMigrationSet(withoutLast, directory).includes('0009_profile_pictures.sql: present in the directory but missing from the journal'))
       const filesWithoutOne = new Map(directory)
       filesWithoutOne.delete('0003_roles.sql')
       assert.ok(validateMigrationSet(journal, filesWithoutOne).includes('0003_roles.sql: file is missing'))
@@ -824,7 +830,7 @@ describe('migration files and journal (offline)', () => {
 
   describe('SQL versus Drizzle mirror (textual comparison; catalog equivalence is proven only by the owner-run verification)', () => {
 
-    it('creates exactly the fourteen approved tables, each in exactly one file, in dependency order', () => {
+    it('creates exactly the fifteen approved tables, each in exactly one file, in dependency order', () => {
       assert.deepEqual([...sqlTables.keys()].sort(), [...ACCOUNT_TABLE_NAMES].sort())
       assert.deepEqual(
         migrations.map((m) => m.tables.map((t) => t.name)),
@@ -837,6 +843,7 @@ describe('migration files and journal (offline)', () => {
           ['account_events'],
           ['registration_intents'],
           ['profiles', 'profile_education', 'profile_experience', 'profile_skills', 'profile_achievements'],
+          ['profile_pictures'],
         ],
       )
       const seen = new Set<string>()
@@ -996,7 +1003,7 @@ describe('migration files and journal (offline)', () => {
     it('uses only PostgreSQL 17 built-ins: gen_random_uuid(), now(), current_user, identity columns, no extensions', () => {
       const text = migrations.map((m) => stripComments(m.text)).join('\n')
       const defaults = new Set(migrations.flatMap((m) => m.tables.flatMap((t) => t.columns.map((c) => c.default).filter((d): d is string => d !== undefined))))
-      assert.deepEqual([...defaults].sort(), ["'active'", "'pending'", "'private'", '1', 'current_user', 'false', 'gen_random_uuid()', 'now()'])
+      assert.deepEqual([...defaults].sort(), ["'active'", "'image/jpeg'", "'pending'", "'private'", '1', 'current_user', 'false', 'gen_random_uuid()', 'now()'])
       assert.ok(!/\bEXTENSION\b/i.test(text))
       assert.ok(!/\bserial\b/i.test(text), 'identity columns instead of serial')
     })
@@ -1021,11 +1028,11 @@ describe('migration files and journal (offline)', () => {
   describe('row security: 0008 states the intended state of its own tables explicitly; nothing else is allowed', () => {
     const profiles = byVersion.get('0008')!
     const permitted = PERMITTED_STATEMENTS_BY_FILE['0008_profiles.sql']!
-    const existingTables = ACCOUNT_TABLE_NAMES.filter((t) => !profiles.tables.some((created) => created.name === t))
+    const existingTables = migrations.filter((m) => m.entry.version < '0008').flatMap((m) => m.tables.map((t) => t.name))
     const grantTargetRule = /\bGRANT\b(?![^\n]*TO :"runtime_role";)/
 
-    it('the allowance names 0008 only and is exactly one DISABLE statement per table 0008 creates, each present exactly once', () => {
-      assert.deepEqual(Object.keys(PERMITTED_STATEMENTS_BY_FILE), ['0008_profiles.sql'])
+    it('the allowance names 0008 and 0009 only and is exactly one DISABLE statement per table 0008 creates, each present exactly once', () => {
+      assert.deepEqual(Object.keys(PERMITTED_STATEMENTS_BY_FILE), ['0008_profiles.sql', '0009_profile_pictures.sql'])
       assert.deepEqual(
         [...permitted],
         profiles.tables.map((t) => `ALTER TABLE upliftra.${t.name} DISABLE ROW LEVEL SECURITY;`),
@@ -1034,11 +1041,11 @@ describe('migration files and journal (offline)', () => {
       assert.equal(existingTables.length, 9)
     })
 
-    it('the five permitted statements are allowed in 0008, and only there: the rule still fires on 0008 without the allowance and the other files carry no such statement', () => {
+    it('the five permitted statements are allowed in 0008, and only there: the rule still fires on 0008 without the allowance and the files without an allowance carry no such statement', () => {
       assert.deepEqual(findForbiddenSql(profiles.text), ['ROW LEVEL SECURITY'])
       assert.deepEqual(findForbiddenSql(profiles.text, permitted), [])
       for (const m of migrations) {
-        if (m.entry.version === '0008') continue
+        if (m.entry.version === '0008' || m.entry.version === '0009') continue
         assert.equal(PERMITTED_STATEMENTS_BY_FILE[m.entry.file], undefined, m.entry.file)
         assert.deepEqual(findForbiddenSql(m.text), [], m.entry.file)
         assert.ok(!/ROW\s+LEVEL\s+SECURITY/i.test(stripComments(m.text)), `${m.entry.file}: no row-security statement at all`)
@@ -1207,6 +1214,152 @@ describe('migration files and journal (offline)', () => {
       assert.ok(!sqlTables.get('profile_skills')!.columns.some((c) => c.name === 'updated_at'), 'skills are replaced as a list, never updated')
       assert.ok(!sqlTables.get('profile_skills')!.checks.some((c) => /lower\(/.test(c.expression)), 'the canonical key is derived in application code, not by lower() in SQL')
       assert.equal(sqlTables.get('profiles')!.columns.find((c) => c.name === 'visibility')!.default, "'private'")
+    })
+  })
+
+  describe('row security and catalog guards of 0009: one picture-metadata table, the post-0008 catalog required before, the post-0009 catalog proven after', () => {
+    const pictures = byVersion.get('0009')!
+    const profiles = byVersion.get('0008')!
+    const permitted = PERMITTED_STATEMENTS_BY_FILE['0009_profile_pictures.sql']!
+    const prior = migrations.filter((m) => m.entry.version < '0009')
+    const priorTables = prior.flatMap((m) => m.tables)
+    const matrixLines = (text: string) => text.split('\n').filter((l) => /^  IF (NOT )?has_(table|column)_privilege\(v_runtime, 'upliftra\./.test(l))
+
+    it('creates exactly profile_pictures, and the allowance is its one DISABLE statement, present once, after the CREATE TABLE, before every GRANT, and the only ALTER', () => {
+      assert.deepEqual(pictures.tables.map((t) => t.name), ['profile_pictures'])
+      assert.deepEqual([...permitted], ['ALTER TABLE upliftra.profile_pictures DISABLE ROW LEVEL SECURITY;'])
+      assert.equal(pictures.lines.filter((l) => l === permitted[0]).length, 1)
+      assert.deepEqual(findForbiddenSql(pictures.text), ['ROW LEVEL SECURITY'])
+      assert.deepEqual(findForbiddenSql(pictures.text, permitted), [])
+      const firstGrant = pictures.lines.findIndex((l) => l.startsWith('GRANT '))
+      const at = pictures.lines.indexOf(permitted[0]!)
+      const created = pictures.lines.indexOf('CREATE TABLE upliftra.profile_pictures (')
+      assert.ok(created >= 0 && created < at && at < firstGrant)
+      assert.deepEqual(statementsOutsideBlocks(pictures.text).filter((s) => /^ALTER\b/i.test(s)), [permitted[0]!.slice(0, -1)])
+      // The allowance is per file and per table: 0009 may not touch any earlier table, and 0008's statements are not allowed in 0009.
+      for (const table of priorTables) {
+        assert.deepEqual(findForbiddenSql(`${pictures.text}ALTER TABLE upliftra.${table.name} DISABLE ROW LEVEL SECURITY;\n`, permitted), ['ROW LEVEL SECURITY'], table.name)
+      }
+      assert.deepEqual(findForbiddenSql(`${pictures.text}${PERMITTED_STATEMENTS_BY_FILE['0008_profiles.sql']![0]}\n`, permitted), ['ROW LEVEL SECURITY'])
+    })
+
+    it('top-level statements of 0009 are exactly: SET LOCAL, five DO blocks, one CREATE TABLE, one CREATE UNIQUE INDEX, one ALTER TABLE, two GRANT and one INSERT', () => {
+      const withoutPsqlSettings = pictures.lines.filter((l) => !(ALLOWED_PSQL_SETTINGS as readonly string[]).includes(l)).join('\n')
+      const statements = stripComments(withoutPsqlSettings)
+        .replace(DOLLAR_BLOCK, 'DO_BLOCK;')
+        .split(';')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+      const counts: Record<string, number> = {}
+      for (const s of statements) {
+        const m = /^(SET LOCAL|DO_BLOCK|CREATE TABLE|CREATE UNIQUE INDEX|ALTER TABLE|GRANT|INSERT INTO)\b/.exec(s)
+        assert.ok(m, `unexpected top-level statement in 0009: ${s.split('\n')[0]}`)
+        counts[m[1]!] = (counts[m[1]!] ?? 0) + 1
+      }
+      assert.deepEqual(counts, { 'SET LOCAL': 7, DO_BLOCK: 5, 'CREATE TABLE': 1, 'CREATE UNIQUE INDEX': 1, 'ALTER TABLE': 1, GRANT: 2, 'INSERT INTO': 1 })
+      assert.deepEqual(
+        pictures.lines.filter((l) => /^DO \$\w+\$$/.test(l)),
+        ['DO $txguard$', 'DO $precheck$', 'DO $history$', 'DO $schemaguard$', 'DO $postcheck$'],
+      )
+      assert.deepEqual(pictures.lines.slice(pictures.lines.findIndex((l) => l.startsWith('-- ===== DOWN')) + 1).filter((l) => l !== ''), [
+        '--   DROP TABLE upliftra.profile_pictures;',
+        "--   DELETE FROM upliftra.schema_migrations WHERE version = '0009';",
+      ])
+    })
+
+    it('the schema guard requires the exact post-0008 catalog (fourteen tables, thirty indexes, one sequence) and the post-conditions prove the post-0009 catalog (fifteen tables, thirty-two indexes), both through the catalog only', () => {
+      const guard = block(pictures.text, 'schemaguard', '0009')
+      const post = pictures.postcheck
+      const priorIndexCount = priorTables.filter((t) => t.primaryKey).length + priorTables.flatMap((t) => t.uniques).length + prior.flatMap((m) => m.indexes).length
+      const newIndexCount = pictures.tables.filter((t) => t.primaryKey).length + pictures.tables.flatMap((t) => t.uniques).length + pictures.indexes.length
+      assert.equal(priorTables.length, 14)
+      assert.equal(priorIndexCount, 30)
+      assert.equal(newIndexCount, 2)
+      for (const [label, b] of [['schemaguard', guard], ['postcheck', post]] as const) {
+        assert.ok(b.includes('AND (relrowsecurity OR relforcerowsecurity OR relowner <> v_owner_oid))'), `${label}: row security and ownership of every relation`)
+        assert.ok(b.includes("FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'upliftra'::regnamespace"), `${label}: no policy`)
+        assert.ok(b.includes("EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'upliftra'::regnamespace)"), `${label}: no routine`)
+        assert.ok(b.includes("WHERE c.relnamespace = 'upliftra'::regnamespace AND NOT t.tgisinternal"), `${label}: no trigger`)
+        assert.ok(b.includes("rolname IN ('anon', 'authenticated', 'service_role')"), `${label}: Supabase API roles hold no schema privilege`)
+        assert.ok(b.includes("has_sequence_privilege(v_runtime, 'upliftra.account_events_id_seq', 'USAGE')"), `${label}: no sequence privilege`)
+        assert.ok(b.includes("AND relkind = 'S') <> 1"), `${label}: exactly one sequence`)
+        assert.ok(!b.includes('migration 0008 refused'), `${label}: messages name 0009`)
+        for (const t of priorTables) assert.ok(b.includes(`'upliftra.${t.name}'`), `${label}: privilege matrix of ${t.name} re-asserted`)
+      }
+      assert.ok(guard.includes(`AND relkind = 'r') <> ${priorTables.length}`), 'guard: fourteen tables before')
+      assert.ok(guard.includes(`AND relkind = 'i') <> ${priorIndexCount}`), 'guard: every existing index accounted for')
+      assert.ok(post.includes(`AND relkind = 'r') <> ${priorTables.length + pictures.tables.length}`), 'postcheck: fifteen tables after')
+      assert.ok(post.includes(`AND relkind = 'i') <> ${priorIndexCount + newIndexCount}`), 'postcheck: every index accounted for')
+      for (const index of prior.flatMap((m) => m.indexes)) assert.ok(guard.includes(`'${index.name}'`) && post.includes(`'${index.name}'`), `both list ${index.name}`)
+      for (const t of priorTables) {
+        assert.ok(guard.includes(`'${t.name}'`) && post.includes(`'${t.name}'`), `both list ${t.name}`)
+        if (t.primaryKey) assert.ok(guard.includes(`'${t.primaryKey.name}'`) && post.includes(`'${t.primaryKey.name}'`), `both list ${t.primaryKey.name}`)
+        for (const u of t.uniques) assert.ok(guard.includes(`'${u.name}'`) && post.includes(`'${u.name}'`), `both list ${u.name}`)
+      }
+      assert.ok(!guard.includes("'profile_pictures'") && !guard.includes("'profile_pictures_pkey'"), 'the guard describes the catalog before 0009')
+      assert.ok(post.includes("'profile_pictures'") && post.includes("'profile_pictures_pkey'") && post.includes("'profile_pictures_object_key_key'"), 'the post-conditions describe the catalog after 0009')
+      assert.ok(post.includes("AND c.relname IN ('profile_pictures_object_key_key') AND i.indisunique AND i.indisvalid AND i.indisready) <> 1"), 'postcheck: the unique object-key index is valid')
+      const guardEnd = pictures.lines.indexOf('END $schemaguard$;')
+      const historyEnd = pictures.lines.indexOf('END $history$;')
+      const firstCreate = pictures.lines.findIndex((l) => l.startsWith('CREATE '))
+      assert.ok(historyEnd < guardEnd && guardEnd < firstCreate, 'guard runs after the history check and before any DDL')
+      assert.ok(!/\b(ALTER|CREATE|GRANT|REVOKE|INSERT|UPDATE|DELETE|DROP)\s/.test(stripComments(guard).replace(/'(?:[^'\n]|'')*'/g, "''")), 'the guard only reads catalogs')
+      // The privilege matrix of the fourteen earlier tables is re-asserted line for line as 0008 left it
+      // (its guard holds the nine authentication tables, its post-conditions those nine plus the five profile tables).
+      const asLeftBy0008 = [...new Set([...matrixLines(block(profiles.text, 'schemaguard', '0008')), ...matrixLines(profiles.postcheck)])].sort()
+      assert.deepEqual([...matrixLines(guard)].sort(), asLeftBy0008)
+      assert.deepEqual(matrixLines(post).filter((l) => !l.includes("'upliftra.profile_pictures'")).sort(), asLeftBy0008)
+      assert.ok(matrixLines(post).some((l) => l.includes("'upliftra.profile_pictures'")))
+    })
+
+    it('no SQL alias in the 0009 guard blocks collides with a declared PL/pgSQL variable (pg_rewrite stays aliased rw)', () => {
+      const rewriteCheck = "OR EXISTS (SELECT 1 FROM pg_rewrite rw JOIN pg_class c ON c.oid = rw.ev_class WHERE c.relnamespace = 'upliftra'::regnamespace) THEN"
+      for (const [label, b] of [['schemaguard', block(pictures.text, 'schemaguard', '0009')], ['postcheck', pictures.postcheck]] as const) {
+        assert.equal(b.split(rewriteCheck).length - 1, 1, `${label}: exactly one pg_rewrite check, aliased rw`)
+        assert.ok(!/\bpg_rewrite r\b/.test(b) && !/\br\.ev_class\b/.test(b), `${label}: no conflicting alias`)
+        const [declarations, body] = b.split('\nBEGIN\n') as [string, string]
+        const variables = [...declarations.matchAll(/^\s+(\w+)\s+(?:text|oid|integer|record|boolean|bigint)\b/gm)].map((m) => m[1]!)
+        assert.ok(variables.includes('r') && variables.includes('v_runtime'), `${label}: declarations parsed`)
+        const code = body.replace(/'(?:[^'\n]|'')*'/g, "''")
+        const aliases = [...code.matchAll(/\b(?:FROM|JOIN)\s+pg_\w+\s+(\w+)\b/g), ...code.matchAll(/\bLATERAL\s+\w+\([^)]*\)\s+(\w+)\b/g)]
+          .map((m) => m[1]!)
+          .filter((alias) => !['ON', 'WHERE', 'CROSS', 'JOIN', 'LOOP'].includes(alias))
+        assert.ok(aliases.length >= 5, `${label}: aliases parsed`)
+        for (const alias of aliases) assert.ok(!variables.includes(alias), `${label}: SQL alias ${alias} shadows a PL/pgSQL variable`)
+      }
+      const post = pictures.postcheck
+      const loopStart = post.indexOf('FOR r IN')
+      const loopEnd = post.indexOf('END LOOP;')
+      assert.ok(loopStart > 0 && loopEnd > loopStart)
+      for (const m of post.matchAll(/\br\.\w+/g)) assert.ok(m.index! > loopStart && m.index! < loopEnd, `postcheck: ${m[0]} outside the FOR r loop`)
+      assert.equal([...block(pictures.text, 'schemaguard', '0009').matchAll(/\br\.\w+/g)].length, 0)
+    })
+
+    it('profile_pictures: one row per account, the object key derived from the row, the stored derivative pinned to JPEG 256 x 256 within the size ceiling, bytes never in the database', () => {
+      const t = sqlTables.get('profile_pictures')!
+      assert.deepEqual(t.columns.map((c) => c.name), ['account_id', 'version', 'object_key', 'content_type', 'byte_size', 'width', 'height', 'created_at', 'updated_at'])
+      assert.deepEqual(t.primaryKey, { name: 'profile_pictures_pkey', columns: ['account_id'] })
+      assert.deepEqual(t.foreignKeys, [{ name: 'profile_pictures_account_id_fkey', columns: ['account_id'], references: 'accounts', foreignColumns: ['id'], onDelete: 'CASCADE' }])
+      const check = (name: string) => t.checks.find((c) => c.name === `profile_pictures_${name}_check`)!.expression
+      assert.equal(check('version'), `version ~ '${PROFILE_PICTURE_VERSION_PATTERN.source}'`)
+      assert.equal(check('object_key'), "object_key = account_id::text || '/' || version || '.jpg'")
+      assert.equal(check('content_type'), `content_type = '${PROFILE_PICTURE_LIMITS.storedContentType}'`)
+      assert.equal(check('byte_size'), `byte_size BETWEEN 1 AND ${PROFILE_PICTURE_LIMITS.maxStoredBytes}`)
+      assert.equal(check('width'), `width = ${PROFILE_PICTURE_LIMITS.outputSide}`)
+      assert.equal(check('height'), `height = ${PROFILE_PICTURE_LIMITS.outputSide}`)
+      assert.equal(check('updated_at'), 'updated_at >= created_at')
+      assert.equal(t.columns.find((c) => c.name === 'content_type')!.default, "'image/jpeg'")
+      assert.equal(t.columns.find((c) => c.name === 'byte_size')!.type, 'bigint')
+      assert.deepEqual(sqlIndexes.filter((i) => i.table === 'profile_pictures'), [{ name: 'profile_pictures_object_key_key', table: 'profile_pictures', unique: true, columns: ['object_key'] }])
+      assert.deepEqual(
+        pictures.grants.map((g) => ({ table: g.table, privileges: g.privileges.map((p) => (p.columns ? `${p.name}(${p.columns.join(',')})` : p.name)) })),
+        [
+          { table: 'profile_pictures', privileges: ['SELECT', 'INSERT', 'DELETE'] },
+          { table: 'profile_pictures', privileges: ['UPDATE(version,object_key,byte_size,width,height,updated_at)'] },
+        ],
+      )
+      assert.ok(!/\bbytea\b/.test(stripComments(pictures.text)), 'no binary column: the image lives in object storage')
+      assert.ok(!/supabase|bucket|https?:/i.test(stripComments(pictures.text).replace(/'(?:[^'\n]|'')*'/g, "''")), 'no storage provider, bucket or URL in executable SQL')
     })
   })
 

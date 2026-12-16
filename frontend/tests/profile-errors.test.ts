@@ -41,7 +41,7 @@ describe('profile error presentation', () => {
     assert.ok(!message.includes('req-123'))
     assert.match(message, /server had a problem/)
     assert.equal(describeProfileError(new ApiError(418, 'TEAPOT', 'short and stout')), GENERIC_ERROR_MESSAGE)
-    assert.equal(describeProfileError(new ApiError(415, 'UNSUPPORTED_MEDIA_TYPE', 'x')), GENERIC_ERROR_MESSAGE)
+    assert.equal(describeProfileError(new ApiError(406, 'NOT_ACCEPTABLE', 'x')), GENERIC_ERROR_MESSAGE)
     assert.equal(describeProfileError(new Error('boom')), GENERIC_ERROR_MESSAGE)
     assert.equal(describeProfileError(new NetworkError()), NETWORK_ERROR_MESSAGE)
   })

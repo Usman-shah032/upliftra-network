@@ -12,6 +12,8 @@ import type {
   ExperienceRecord,
   ProfileAggregate,
   ProfilePatch,
+  ProfilePictureInput,
+  ProfilePictureRecord,
   SkillInput,
   SkillRecord,
 } from './types.js'
@@ -56,6 +58,26 @@ export type RecordDeleteOutcome = { readonly kind: 'deleted' } | { readonly kind
 
 export type SkillsReplaceOutcome = { readonly kind: 'replaced'; readonly skills: readonly SkillRecord[] } | ProfileWriteRefusal
 
+export type PictureReplaceOutcome =
+  | { readonly kind: 'replaced'; readonly record: ProfilePictureRecord; readonly previousObjectKey: string | null }
+  | ProfileWriteRefusal
+
+export type PictureDeleteOutcome = { readonly kind: 'deleted'; readonly objectKey: string } | { readonly kind: 'not_found' } | ProfileWriteRefusal
+
+/**
+ * Thrown by a picture write when the failure happened while committing, so
+ * the transaction may or may not have become durable. Any other failure of
+ * a store method means the transaction was definitely rolled back. The
+ * picture service re-reads the row before deciding whether an object it
+ * just uploaded is referenced; it never deletes on an uncertain outcome.
+ */
+export class StoreCommitUncertainError extends Error {
+  constructor(cause: unknown) {
+    super('transaction outcome uncertain: the failure occurred at commit', { cause })
+    this.name = 'StoreCommitUncertainError'
+  }
+}
+
 export interface ProfileStore {
   /** Read-only; never creates anything. An account without a `profiles` row gets `profile: undefined`. */
   loadProfile(accountId: string): Promise<ProfileAggregate>
@@ -92,4 +114,19 @@ export interface ProfileStore {
 
   /** Deletes every skill of the account and inserts the list with positions 0..n-1, atomically. */
   replaceSkills(input: { readonly accountId: string; readonly skills: readonly SkillInput[] }): Promise<SkillsReplaceOutcome>
+
+  /** Read-only: the account's picture row, or `undefined` when it has none. */
+  loadPicture(accountId: string): Promise<ProfilePictureRecord | undefined>
+
+  /**
+   * Points the account's single picture row at a new, already stored object
+   * (insert on first use, update afterwards) and reports the object key the
+   * row referenced before, which the caller deletes after the commit. Object
+   * storage is never touched inside the transaction. Throws
+   * `StoreCommitUncertainError` when the commit itself failed ambiguously.
+   */
+  replacePicture(input: { readonly accountId: string; readonly picture: ProfilePictureInput }): Promise<PictureReplaceOutcome>
+
+  /** Deletes the row and reports the object key it referenced, which the caller deletes after the commit. */
+  deletePicture(input: { readonly accountId: string }): Promise<PictureDeleteOutcome>
 }

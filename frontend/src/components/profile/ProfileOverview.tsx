@@ -6,6 +6,7 @@ import Button from '../ui/Button'
 import { useAuth } from '../../lib/auth'
 import { CATEGORY_LABELS, VISIBILITY_LABELS, formatDate } from '../../lib/profile/display.ts'
 import { profileCounts } from '../../lib/profile/dashboard.ts'
+import { profilePictureUrl } from '../../lib/profile/picture.ts'
 import type { ProfileData } from '../../lib/profile/types.ts'
 import CompletionCard from './CompletionCard'
 
@@ -25,7 +26,7 @@ function ProfileOverview({ profile, stale, onSelectTab }: ProfileOverviewProps) 
     <div className="space-y-6">
       <div className="rounded-card border border-line bg-surface p-5 sm:p-6">
         <div className="flex items-start gap-4">
-          <Avatar name={profile.profile.displayName} size="xl" />
+          <Avatar src={profilePictureUrl(profile.profile.picture)} name={profile.profile.displayName} size="xl" />
           <div className="min-w-0 flex-1">
             <h2 className="text-heading text-navy-900">{profile.profile.displayName}</h2>
             <p className="mt-1 text-body text-muted">{profile.profile.headline ?? 'No headline yet.'}</p>

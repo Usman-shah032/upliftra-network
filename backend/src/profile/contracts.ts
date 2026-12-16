@@ -1,12 +1,22 @@
 import type { AchievementKind, ProfileVisibility, SkillLevel } from '../db/constants.js'
 import type { ProfileCompletion } from './completion.js'
-import type { AchievementRecord, EducationRecord, ExperienceRecord, ProfileAggregate, SkillRecord } from './types.js'
+import type { AchievementRecord, EducationRecord, ExperienceRecord, ProfileAggregate, ProfilePictureRecord, SkillRecord } from './types.js'
 
 /**
  * Response contracts of `/api/v1/profile`. Every timestamp is ISO-8601.
  * Nothing here carries authentication or administrative data: no e-mail,
  * status, category, roles, legal versions, session or account identifier.
  */
+
+/**
+ * The browser's view of a stored picture: the version to request from
+ * `GET /profile/me/picture?v=<version>` and when it was stored. Never the
+ * object key, the bucket, a URL or any storage detail.
+ */
+export interface PublicPicture {
+  readonly version: string
+  readonly updatedAt: string
+}
 
 export interface PublicProfile {
   readonly displayName: string
@@ -16,6 +26,8 @@ export interface PublicProfile {
   readonly visibility: ProfileVisibility
   /** `null` until the first head write created the row. */
   readonly updatedAt: string | null
+  /** `null` when the member has no picture. */
+  readonly picture: PublicPicture | null
 }
 
 export interface PublicEducation {
@@ -131,7 +143,11 @@ export function publicAchievement(record: AchievementRecord): PublicAchievement 
   }
 }
 
-export function publicProfileResponse(displayName: string, aggregate: ProfileAggregate, completion: ProfileCompletion): ProfileResponse {
+export function publicPicture(record: ProfilePictureRecord | undefined): PublicPicture | null {
+  return record ? { version: record.version, updatedAt: record.updatedAt.toISOString() } : null
+}
+
+export function publicProfileResponse(displayName: string, aggregate: ProfileAggregate, completion: ProfileCompletion, picture?: ProfilePictureRecord): ProfileResponse {
   const head = aggregate.profile
   return {
     profile: {
@@ -141,6 +157,7 @@ export function publicProfileResponse(displayName: string, aggregate: ProfileAgg
       location: head?.location ?? null,
       visibility: head?.visibility ?? 'private',
       updatedAt: head ? head.updatedAt.toISOString() : null,
+      picture: publicPicture(picture),
     },
     education: aggregate.education.map(publicEducation),
     experience: aggregate.experience.map(publicExperience),

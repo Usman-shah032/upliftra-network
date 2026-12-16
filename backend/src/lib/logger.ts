@@ -15,6 +15,7 @@ export const REDACTED_LOG_PATHS: readonly string[] = [
   'req.headers.cookie',
   'req.headers["x-api-key"]',
   'req.headers["proxy-authorization"]',
+  'req.headers.apikey',
   'res.headers["set-cookie"]',
 ]
 

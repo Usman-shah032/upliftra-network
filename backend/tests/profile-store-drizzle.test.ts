@@ -4,6 +4,7 @@ import { drizzle } from 'drizzle-orm/node-postgres'
 import type { Pool } from 'pg'
 import { schema } from '../src/db/schema/index.js'
 import { DrizzleProfileStore } from '../src/profile/store.drizzle.js'
+import { StoreCommitUncertainError } from '../src/profile/store.js'
 import { FakePool } from './support/fake-pg.js'
 import { assertTransaction, auditPrivileges } from './support/sql-audit.js'
 
@@ -325,5 +326,168 @@ describe('DrizzleProfileStore: replaceSkills', () => {
     failing.pool.respond(LOCK, FakePool.pgError('42501'))
     await assert.rejects(failing.store.deleteEducation({ accountId: ACCOUNT_ID, id: RECORD_ID }), (error: { cause?: { code?: string } }) => error.cause?.code === '42501')
     assertTransaction(failing.pool, 'rollback')
+  })
+})
+
+/* ------------------------------------------------------------------------ */
+/* Picture (migration 0009)                                                   */
+/* ------------------------------------------------------------------------ */
+
+const VERSION = '0123456789abcdef0123456789abcdef'
+const PREVIOUS_VERSION = 'fedcba9876543210fedcba9876543210'
+const OBJECT_KEY = `${ACCOUNT_ID}/${VERSION}.jpg`
+const PREVIOUS_KEY = `${ACCOUNT_ID}/${PREVIOUS_VERSION}.jpg`
+/** As the driver returns it: bigint columns arrive as strings. */
+const PICTURE_ROW = [ACCOUNT_ID, VERSION, OBJECT_KEY, 'image/jpeg', '12345', 256, 256, T0, T0]
+const PICTURE_INPUT = { version: VERSION, objectKey: OBJECT_KEY, contentType: 'image/jpeg', byteSize: 12345, width: 256, height: 256 }
+const PICTURE_RECORD = { accountId: ACCOUNT_ID, version: VERSION, objectKey: OBJECT_KEY, contentType: 'image/jpeg', byteSize: 12345, width: 256, height: 256, createdAt: T0, updatedAt: T0 }
+const PICTURE_COLUMN_LIST = '"account_id", "version", "object_key", "content_type", "byte_size", "width", "height", "created_at", "updated_at"'
+const CURRENT_KEY = /^select "object_key" from "upliftra"\."profile_pictures" where "upliftra"\."profile_pictures"\."account_id" = \$1 limit \$2$/
+
+describe('DrizzleProfileStore: loadPicture', () => {
+  it('reads the single row by account id outside any transaction and maps the bigint size to a number', async () => {
+    const { pool, store } = harness()
+    pool.respond(/from "upliftra"\."profile_pictures"/, { rows: [PICTURE_ROW] })
+    assert.deepEqual(await store.loadPicture(ACCOUNT_ID), PICTURE_RECORD)
+    const [text] = pool.texts()
+    assert.equal(text, `select ${PICTURE_COLUMN_LIST} from "upliftra"."profile_pictures" where "upliftra"."profile_pictures"."account_id" = $1 limit $2`)
+    assert.deepEqual(pool.queries[0]!.values, [ACCOUNT_ID, 1])
+    assert.equal(pool.queries[0]!.client, 'pool')
+    auditPrivileges(pool.queries)
+    assert.equal(await harness().store.loadPicture(ACCOUNT_ID), undefined)
+  })
+})
+
+describe('DrizzleProfileStore: replacePicture', () => {
+  it('first picture: locks the account, finds no current row, inserts the row with the given content type, returns it, commits', async () => {
+    const { pool, store } = harness()
+    pool.respond(LOCK, { rows: [ACTIVE] })
+    pool.respond(/^insert into "upliftra"\."profile_pictures"/, { rows: [PICTURE_ROW] })
+    const outcome = await store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT })
+    assert.deepEqual(outcome, { kind: 'replaced', record: PICTURE_RECORD, previousObjectKey: null })
+    const texts = pool.texts()
+    assert.equal(texts[0], 'begin')
+    assert.match(texts[1]!, LOCK)
+    assert.match(texts[2]!, CURRENT_KEY)
+    assert.equal(
+      texts[3],
+      `insert into "upliftra"."profile_pictures" (${PICTURE_COLUMN_LIST}) values ($1, $2, $3, $4, $5, $6, $7, default, default) returning ${PICTURE_COLUMN_LIST}`,
+    )
+    assert.deepEqual(pool.queries[3]!.values, [ACCOUNT_ID, VERSION, OBJECT_KEY, 'image/jpeg', 12345, 256, 256])
+    assert.equal(texts[4], 'commit')
+    assert.equal(texts.length, 5)
+    assertTransaction(pool, 'commit')
+    auditPrivileges(pool.queries)
+  })
+
+  it('replacement: updates version, key, facts and updated_at on the existing row (never content_type, account_id or created_at) and reports the previous key', async () => {
+    const { pool, store } = harness()
+    pool.respond(LOCK, { rows: [ACTIVE] })
+    pool.respond(CURRENT_KEY, { rows: [[PREVIOUS_KEY]] })
+    pool.respond(/^update "upliftra"\."profile_pictures"/, { rows: [PICTURE_ROW] })
+    const outcome = await store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT })
+    assert.deepEqual(outcome, { kind: 'replaced', record: PICTURE_RECORD, previousObjectKey: PREVIOUS_KEY })
+    const texts = pool.texts()
+    assert.equal(
+      texts[3],
+      `update "upliftra"."profile_pictures" set "version" = $1, "object_key" = $2, "byte_size" = $3, "width" = $4, "height" = $5, "updated_at" = now() where "upliftra"."profile_pictures"."account_id" = $6 returning ${PICTURE_COLUMN_LIST}`,
+    )
+    assert.deepEqual(pool.queries[3]!.values, [VERSION, OBJECT_KEY, 12345, 256, 256, ACCOUNT_ID])
+    assert.ok(!texts.some((t) => t.startsWith('insert')))
+    assert.equal(texts.at(-1), 'commit')
+    assertTransaction(pool, 'commit')
+    auditPrivileges(pool.queries)
+  })
+
+  it('refuses a non-active or vanished account under the lock without reading or writing the picture row', async () => {
+    const suspended = harness()
+    suspended.pool.respond(LOCK, { rows: [[ACCOUNT_ID, 'suspended', 'Member One']] })
+    assert.deepEqual(await suspended.store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT }), { kind: 'account_inactive' })
+    assert.equal(suspended.pool.texts().filter((t) => t.includes('profile_pictures')).length, 0)
+    assertTransaction(suspended.pool, 'commit')
+    const gone = harness()
+    assert.deepEqual(await gone.store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT }), { kind: 'account_inactive' })
+    const deleting = harness()
+    deleting.pool.respond(LOCK, { rows: [[ACCOUNT_ID, 'deleting', 'Member One']] })
+    assert.deepEqual(await deleting.store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT }), { kind: 'account_inactive' })
+  })
+
+  it('a failure before the commit (a unique violation on the object key, say) propagates as itself: a definite rollback', async () => {
+    const { pool, store } = harness()
+    pool.respond(LOCK, { rows: [ACTIVE] })
+    pool.respond(/^insert into "upliftra"\."profile_pictures"/, FakePool.pgError('23505', 'profile_pictures_object_key_key'))
+    await assert.rejects(
+      store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT }),
+      (error: unknown) => !(error instanceof StoreCommitUncertainError) && error instanceof Error,
+    )
+    assertTransaction(pool, 'rollback')
+    assert.equal(pool.texts().filter((t) => t === 'begin').length, 1, 'a unique violation is not retried')
+  })
+
+  it('a failure at COMMIT is reported as StoreCommitUncertainError with the driver failure as its cause', async () => {
+    const { pool, store } = harness()
+    pool.respond(LOCK, { rows: [ACTIVE] })
+    pool.respond(/^insert into "upliftra"\."profile_pictures"/, { rows: [PICTURE_ROW] })
+    const lostConnection = FakePool.pgError('08006')
+    pool.respond(/^commit$/, lostConnection)
+    await assert.rejects(store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT }), (error: unknown) => {
+      assert.ok(error instanceof StoreCommitUncertainError)
+      assert.equal(error.name, 'StoreCommitUncertainError')
+      let cause: unknown = error.cause
+      for (let depth = 0; depth < 5 && cause !== lostConnection && typeof cause === 'object' && cause !== null; depth += 1) cause = (cause as { cause?: unknown }).cause
+      assert.equal(cause, lostConnection, 'the driver failure is kept as the cause')
+      return true
+    })
+    assert.equal(pool.texts().filter((t) => t === 'begin').length, 1, 'an uncertain commit is never retried blindly')
+    assert.ok(pool.texts().includes('commit'))
+    const plain = harness()
+    plain.pool.respond(LOCK, { rows: [ACTIVE] })
+    plain.pool.respond(/^insert into "upliftra"\."profile_pictures"/, { rows: [PICTURE_ROW] })
+    plain.pool.respond(/^commit$/, new Error('socket hang up'))
+    await assert.rejects(plain.store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT }), (error: unknown) => error instanceof StoreCommitUncertainError)
+  })
+
+  it('a serialization failure at COMMIT, which PostgreSQL only reports for a rolled-back transaction, is retried once like any other', async () => {
+    const { pool, store } = harness()
+    pool.respond(LOCK, { rows: [ACTIVE] })
+    pool.respond(/^insert into "upliftra"\."profile_pictures"/, { rows: [PICTURE_ROW] })
+    let commits = 0
+    pool.respond(/^commit$/, () => (commits++ === 0 ? FakePool.pgError('40001') : { rows: [] }))
+    const outcome = await store.replacePicture({ accountId: ACCOUNT_ID, picture: PICTURE_INPUT })
+    assert.equal(outcome.kind, 'replaced')
+    assert.equal(pool.texts().filter((t) => t === 'begin').length, 2)
+    assert.equal(commits, 2)
+    auditPrivileges(pool.queries)
+  })
+})
+
+describe('DrizzleProfileStore: deletePicture', () => {
+  it('locks the account, deletes the row and reports the object key it referenced, in one committed transaction', async () => {
+    const { pool, store } = harness()
+    pool.respond(LOCK, { rows: [ACTIVE] })
+    pool.respond(/^delete from "upliftra"\."profile_pictures"/, { rows: [[OBJECT_KEY]] })
+    assert.deepEqual(await store.deletePicture({ accountId: ACCOUNT_ID }), { kind: 'deleted', objectKey: OBJECT_KEY })
+    const texts = pool.texts()
+    assert.deepEqual([texts[0], texts.at(-1)], ['begin', 'commit'])
+    assert.match(texts[1]!, LOCK)
+    assert.equal(texts[2], 'delete from "upliftra"."profile_pictures" where "upliftra"."profile_pictures"."account_id" = $1 returning "object_key"')
+    assert.deepEqual(pool.queries[2]!.values, [ACCOUNT_ID])
+    assertTransaction(pool, 'commit')
+    auditPrivileges(pool.queries)
+  })
+
+  it('reports not_found when there is no row, refuses an inactive account, and wraps a commit failure as uncertain', async () => {
+    const none = harness()
+    none.pool.respond(LOCK, { rows: [ACTIVE] })
+    assert.deepEqual(await none.store.deletePicture({ accountId: ACCOUNT_ID }), { kind: 'not_found' })
+    const inactive = harness()
+    inactive.pool.respond(LOCK, { rows: [[ACCOUNT_ID, 'suspended', 'Member One']] })
+    assert.deepEqual(await inactive.store.deletePicture({ accountId: ACCOUNT_ID }), { kind: 'account_inactive' })
+    assert.ok(!inactive.pool.texts().some((t) => t.startsWith('delete')))
+    const uncertain = harness()
+    uncertain.pool.respond(LOCK, { rows: [ACTIVE] })
+    uncertain.pool.respond(/^delete from "upliftra"\."profile_pictures"/, { rows: [[OBJECT_KEY]] })
+    uncertain.pool.respond(/^commit$/, FakePool.pgError('57P01'))
+    await assert.rejects(uncertain.store.deletePicture({ accountId: ACCOUNT_ID }), (error: unknown) => error instanceof StoreCommitUncertainError)
   })
 })

@@ -1,3 +1,5 @@
+import type { AccountPicture as ProfilePicture } from '../auth/types.ts'
+
 /**
  * Types of the profile API contract (`backend/src/modules/profile/router.ts`,
  * `backend/src/profile/contracts.ts`, documented in backend/README.md →
@@ -48,6 +50,31 @@ export const PROFILE_YEAR_RANGE = { min: 1900, max: 2100 } as const
 export const COMPLETION_SKILLS_THRESHOLD = 3
 
 /* ------------------------------------------------------------------------ */
+/* Profile picture                                                           */
+/* ------------------------------------------------------------------------ */
+
+/** Source types the upload route accepts, by declared type and by content (backend `PROFILE_PICTURE_LIMITS.acceptedContentTypes`). */
+export const PICTURE_ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
+export type PictureAcceptedType = (typeof PICTURE_ACCEPTED_TYPES)[number]
+
+/** The upload limits the backend enforces (`PROFILE_PICTURE_LIMITS`); the editor checks them first so most refusals never leave the browser. */
+export const PROFILE_PICTURE_LIMITS = {
+  /** Largest accepted upload (bytes); the backend answers `413 PAYLOAD_TOO_LARGE` above it. */
+  maxUploadBytes: 5 * 1024 * 1024,
+  /** Shortest accepted side of the source image (pixels). */
+  minSide: 64,
+  /** Longest accepted side of the source image (pixels). */
+  maxSide: 6000,
+  /** Largest accepted source area (pixels). */
+  maxPixels: 25_000_000,
+  /** Side of the stored square (pixels): what every avatar shows. */
+  outputSide: 256,
+} as const
+
+/** The stored picture as every answer summarises it; the same shape the account carries. */
+export type { ProfilePicture }
+
+/* ------------------------------------------------------------------------ */
 /* Responses                                                                 */
 /* ------------------------------------------------------------------------ */
 
@@ -59,6 +86,8 @@ export type ProfileHead = {
   visibility: ProfileVisibility
   /** ISO-8601, or `null` until the first head write created the row. */
   updatedAt: string | null
+  /** `null` while the member has no picture. */
+  picture: ProfilePicture | null
 }
 
 export type EducationRecord = {
@@ -226,4 +255,14 @@ export const PROFILE_ERROR_CODES = {
   limitReached: 'PROFILE_LIMIT_REACHED',
   rateLimited: 'RATE_LIMITED',
   serverBusy: 'SERVER_BUSY',
+  /** `PUT /me/picture`: the bytes are not an acceptable image; `details[0]` names the fixed rule at path `picture`. */
+  pictureInvalid: 'PROFILE_PICTURE_INVALID',
+  /** `GET`/`DELETE /me/picture`: no stored picture (or not this version). */
+  pictureNotFound: 'PROFILE_PICTURE_NOT_FOUND',
+  /** Any picture route while the backend has no object storage or it does not answer; carries `Retry-After`. */
+  storageUnavailable: 'STORAGE_UNAVAILABLE',
+  /** `PUT /me/picture` above the upload ceiling. */
+  payloadTooLarge: 'PAYLOAD_TOO_LARGE',
+  /** `PUT /me/picture` with a content type outside the allowlist or a content-encoded body. */
+  unsupportedMediaType: 'UNSUPPORTED_MEDIA_TYPE',
 } as const

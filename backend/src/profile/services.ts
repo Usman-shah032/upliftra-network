@@ -22,6 +22,7 @@ import type {
   ExperienceRecord,
   ProfileAggregate,
   ProfilePatch,
+  ProfilePictureRecord,
   SkillInput,
   SkillRecord,
 } from './types.js'
@@ -51,6 +52,8 @@ export interface ProfileView {
   readonly displayName: string
   readonly aggregate: ProfileAggregate
   readonly completion: ProfileCompletion
+  /** The stored picture row, when the member has one; it does not count towards completion. */
+  readonly picture: ProfilePictureRecord | undefined
 }
 
 /** A skill as the client submitted it, after schema normalisation and before key derivation. */
@@ -154,14 +157,16 @@ export function createProfileService(deps: ProfileServiceDependencies): ProfileS
   return {
     async get({ account }) {
       const aggregate = await deps.store.loadProfile(account.id)
-      return { displayName: account.displayName, aggregate, completion: computeCompletion(aggregate) }
+      const picture = await deps.store.loadPicture(account.id)
+      return { displayName: account.displayName, aggregate, completion: computeCompletion(aggregate), picture }
     },
 
     async update({ account, patch, log }) {
       const outcome = await deps.store.updateProfile({ accountId: account.id, patch })
       log.info({ operation: 'profile.update', outcome: outcome.kind }, 'profile update handled')
       if (outcome.kind === 'account_inactive') throw accountInactive()
-      return { displayName: outcome.displayName, aggregate: outcome.aggregate, completion: computeCompletion(outcome.aggregate) }
+      const picture = await deps.store.loadPicture(account.id)
+      return { displayName: outcome.displayName, aggregate: outcome.aggregate, completion: computeCompletion(outcome.aggregate), picture }
     },
 
     async addEducation({ account, record, log }) {

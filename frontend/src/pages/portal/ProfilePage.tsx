@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useBlocker, useSearchParams } from 'react-router-dom'
 
-import InfoNotice from '../../components/feedback/InfoNotice'
 import AchievementsSection from '../../components/profile/AchievementsSection'
 import EducationSection from '../../components/profile/EducationSection'
 import ExperienceSection from '../../components/profile/ExperienceSection'
 import PersonalInfoForm from '../../components/profile/PersonalInfoForm'
 import PrivacyForm from '../../components/profile/PrivacyForm'
+import ProfilePictureSection from '../../components/profile/ProfilePictureSection'
 import ProfileOverview from '../../components/profile/ProfileOverview'
 import ProfileStatus from '../../components/profile/ProfileStatus'
 import SkillsEditor from '../../components/profile/SkillsEditor'
@@ -140,7 +140,10 @@ function ProfilePage() {
                       id === 'overview' ? (
                         <ProfileOverview profile={profile} stale={stale} onSelectTab={requestTab} />
                       ) : id === 'personal' ? (
-                        <PersonalInfoForm head={profile.profile} />
+                        <div className="space-y-6">
+                          <ProfilePictureSection head={profile.profile} />
+                          <PersonalInfoForm head={profile.profile} />
+                        </div>
                       ) : id === 'education' ? (
                         <EducationSection records={profile.education} />
                       ) : id === 'experience' ? (
@@ -157,10 +160,6 @@ function ProfilePage() {
               )}
             </ProfileStatus>
           </div>
-
-          <InfoNotice title="Profile pictures" className="mt-8">
-            Profile pictures are not available yet; your initials are shown instead. Picture uploads come in a later phase.
-          </InfoNotice>
         </div>
       </section>
 

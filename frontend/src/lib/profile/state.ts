@@ -1,4 +1,4 @@
-import type { AchievementRecord, EducationRecord, ExperienceRecord, ProfileData, SkillRecord } from './types.ts'
+import type { AchievementRecord, EducationRecord, ExperienceRecord, ProfileData, ProfilePicture, SkillRecord } from './types.ts'
 
 /**
  * Profile state as a pure reducer, mirroring the authentication state.
@@ -35,6 +35,8 @@ export type ProfileAction =
   | { type: 'skills_replaced'; skills: readonly SkillRecord[] }
   | { type: 'achievement_upserted'; record: AchievementRecord }
   | { type: 'achievement_removed'; id: string }
+  /** The picture summary the backend answered with after an upload or a removal (`null`). */
+  | { type: 'picture_changed'; picture: ProfilePicture | null }
   | { type: 'signed_out' }
   | { type: 'reset' }
 
@@ -88,6 +90,12 @@ export function profileReducer(state: ProfileState, action: ProfileAction): Prof
       return withData(state, (data) => {
         const achievements = remove(data.achievements, action.id)
         return achievements === data.achievements ? data : { ...data, achievements }
+      })
+    case 'picture_changed':
+      return withData(state, (data) => {
+        const current = data.profile.picture
+        const same = current === action.picture || (current !== null && action.picture !== null && current.version === action.picture.version && current.updatedAt === action.picture.updatedAt)
+        return same ? data : { ...data, profile: { ...data.profile, picture: action.picture } }
       })
     case 'signed_out':
       return { status: 'signed-out', data: null }

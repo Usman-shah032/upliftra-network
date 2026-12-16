@@ -11,6 +11,18 @@ export type AccountCategory = (typeof ACCOUNT_CATEGORIES)[number]
 
 export type AccountStatus = 'active' | 'suspended' | 'deactivated'
 
+/**
+ * The stored profile picture as the backend summarises it on the account
+ * and on the profile head: the version to request from
+ * `GET /api/v1/profile/me/picture?v=<version>` and when it was stored.
+ * Never an object key, a bucket, a storage URL or the bytes themselves.
+ */
+export type AccountPicture = {
+  version: string
+  /** ISO-8601 timestamp. */
+  updatedAt: string
+}
+
 /** `account` as the backend returns it; never contains a password hash or legal timestamps. */
 export type AuthAccount = {
   id: string
@@ -25,6 +37,8 @@ export type AuthAccount = {
   status: AccountStatus
   /** ISO-8601 timestamp. */
   createdAt: string
+  /** `null` while the member has no picture. */
+  picture: AccountPicture | null
 }
 
 export type AuthSession = {

@@ -3,6 +3,7 @@ import {
   ACCOUNT_ROLE_NAMES,
   ACCOUNT_ROLE_STATUSES,
   CAPABILITIES,
+  type AccountPicture,
   type AuthAuthorization,
   type AuthenticatedUser,
   type Capability,
@@ -52,7 +53,7 @@ export function createAuthApi({ fetch: fetchImpl, baseUrl = AUTH_API_BASE }: Aut
     if (!record || typeof record !== 'object' || !isAccount(record.account) || !isSession(record.session)) {
       throw unexpectedResponse(200)
     }
-    return { account: record.account, session: record.session, authorization: parseAuthorization(record.authorization) }
+    return { account: withPicture(record.account), session: record.session, authorization: parseAuthorization(record.authorization) }
   }
 
   return {
@@ -69,7 +70,7 @@ export function createAuthApi({ fetch: fetchImpl, baseUrl = AUTH_API_BASE }: Aut
         signal,
       })) as { account?: unknown } | undefined
       if (!result || !isAccount(result.account)) throw unexpectedResponse(201)
-      return result.account
+      return withPicture(result.account)
     },
     async login(input, signal) {
       return asUser(await request('/login', { method: 'POST', body: input, signal }))
@@ -92,7 +93,26 @@ export function createAuthApi({ fetch: fetchImpl, baseUrl = AUTH_API_BASE }: Aut
   }
 }
 
-function isAccount(value: unknown): value is AuthenticatedUser['account'] {
+/** The picture summary: exactly a version (32 lower-case hex characters) and a timestamp, or `null`. */
+export function isAccountPicture(value: unknown): value is AccountPicture {
+  if (typeof value !== 'object' || value === null) return false
+  const picture = value as Record<string, unknown>
+  return typeof picture['version'] === 'string' && /^[0-9a-f]{32}$/.test(picture['version']) && typeof picture['updatedAt'] === 'string'
+}
+
+/**
+ * The account with its picture field made explicit. A backend that predates
+ * the picture field (the transition while the two sides are deployed) is
+ * read as "no picture" rather than refused, so a mismatch in deployment
+ * order can never lock everyone out of signing in.
+ */
+export function withPicture<T extends object>(account: T): T & { picture: AccountPicture | null } {
+  const picture = (account as { picture?: AccountPicture | null }).picture ?? null
+  return { ...account, picture }
+}
+
+/** An account answer; `picture` may be absent (read as `null`, see `withPicture`), `null`, or a well-formed summary. */
+export function isAccount(value: unknown): value is AuthenticatedUser['account'] {
   if (typeof value !== 'object' || value === null) return false
   const account = value as Record<string, unknown>
   return (
@@ -101,7 +121,8 @@ function isAccount(value: unknown): value is AuthenticatedUser['account'] {
     typeof account['displayName'] === 'string' &&
     typeof account['category'] === 'string' &&
     typeof account['status'] === 'string' &&
-    typeof account['createdAt'] === 'string'
+    typeof account['createdAt'] === 'string' &&
+    (account['picture'] === undefined || account['picture'] === null || isAccountPicture(account['picture']))
   )
 }
 
