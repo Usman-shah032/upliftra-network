@@ -6,20 +6,26 @@ import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from 
  * Database configuration: explicit `DATABASE_*` variables only, validated
  * against an allowlist of approved runtime identities.
  *
- * Two identities exist today. Each is a complete tuple (host, port, database,
+ * Three identities exist. Each is a complete tuple (host, port, database,
  * user, TLS mode); a partial match is rejected, and no other host, database
  * or user is accepted at runtime:
  *
  * - `cloud`: the Supabase Session Pooler host, port 5432, database
- *   `postgres`, user `upliftra_app.<project-ref>`, verified TLS. This is the
- *   DEVELOPMENT environment (NODE_ENV development). The project reference
- *   is not committed; only its shape is checked.
+ *   `postgres`, user `upliftra_app.<project-ref>`, verified TLS, under
+ *   NODE_ENV development. The project reference is not committed; only its
+ *   shape is checked, which keeps local development unchanged.
+ * - `production`: the SAME Supabase project, which the owner approved on
+ *   16 December 2026 as the permanent production database foundation. It
+ *   is pinned exactly: the pooler host, port 5432, database `postgres`,
+ *   the runtime login `upliftra_app.<project-ref>` and, in addition, a
+ *   project reference listed in `APPROVED_PRODUCTION_PROJECT_REFS` (the
+ *   owner approved the reference on 17 December 2026). A login that merely
+ *   has the right shape is not enough in production. Verified TLS with a
+ *   CA file is mandatory (`disable` is never accepted here).
  * - `local-test`: 127.0.0.1:5432, database `upliftra_test`, user
  *   `upliftra_test_user`. Only for NODE_ENV test, and the only identity for
- *   which `DATABASE_SSL_MODE=disable` is accepted.
- *
- * NODE_ENV production has no approved identity yet and fails closed, so the
- * development project can never be mistaken for a production deployment.
+ *   which `DATABASE_SSL_MODE=disable` is accepted. It is rejected under
+ *   development and production.
  *
  * Validating these values proves the configuration names an approved
  * identity. It does not prove what the server will grant; that is checked
@@ -58,8 +64,46 @@ const AMBIENT_PG_PATTERN = /^PG[A-Z0-9_]*$/
 export const APPROVED_CLOUD_HOSTS: readonly string[] = ['aws-1-ap-northeast-1.pooler.supabase.com']
 export const CLOUD_PORT = 5432
 export const CLOUD_DATABASE = 'postgres'
-/** `upliftra_app.<project-ref>`; Supabase project references are 20 lowercase letters. */
+/** The runtime role name inside PostgreSQL; the pooler login is `<role>.<project-ref>`. */
+export const CLOUD_RUNTIME_ROLE = 'upliftra_app'
+/** Supabase project references are 20 lowercase letters. */
+export const PROJECT_REF_PATTERN = /^[a-z]{20}$/
+/** `upliftra_app.<project-ref>`. */
 export const CLOUD_RUNTIME_USER_PATTERN = /^upliftra_app\.[a-z]{20}$/
+
+/**
+ * The approved production database identity (owner decision, 16 December
+ * 2026): the existing Supabase project, reached through its Session Pooler
+ * with the restricted runtime role. Every field is compared exactly; the
+ * project reference is checked against `APPROVED_PRODUCTION_PROJECT_REFS`.
+ */
+export const PRODUCTION_DATABASE_IDENTITY = {
+  host: 'aws-1-ap-northeast-1.pooler.supabase.com',
+  port: CLOUD_PORT,
+  name: CLOUD_DATABASE,
+  runtimeRole: CLOUD_RUNTIME_ROLE,
+} as const
+
+/**
+ * Project references approved for production: the existing Supabase
+ * project, approved by the owner on 17 December 2026 as the permanent
+ * production database foundation. This list is source code under review,
+ * never an environment variable: a value that merely matches the 20-letter
+ * shape must not unlock production, so any other reference is refused by
+ * name. The reference is not a secret (it is part of the project URL), but
+ * it is the one value that distinguishes the approved project from any
+ * other. Were the list ever empty, NODE_ENV production would fail closed.
+ */
+export const APPROVED_PRODUCTION_PROJECT_REFS: readonly string[] = ['tiklnedqcwijklmzpsfh']
+
+/** The identity allowlist consulted by `parseDatabaseEnv`; tests inject their own. */
+export interface ApprovedIdentities {
+  readonly productionProjectRefs: readonly string[]
+}
+
+export const DEFAULT_APPROVED_IDENTITIES: ApprovedIdentities = {
+  productionProjectRefs: APPROVED_PRODUCTION_PROJECT_REFS,
+}
 
 export const TEST_DATABASE_IDENTITY = {
   host: '127.0.0.1',
@@ -73,7 +117,7 @@ export const DEFAULT_CLOUD_POOL_MAX = 3
 export const DEFAULT_TEST_POOL_MAX = 2
 export const MAX_POOL_MAX = 10
 
-export type DatabaseProfile = 'cloud' | 'local-test'
+export type DatabaseProfile = 'cloud' | 'production' | 'local-test'
 
 export type DatabaseSslConfig =
   | { readonly mode: 'verify-full'; readonly caPath: string }
@@ -145,7 +189,11 @@ export function findAmbientDatabaseVariables(source: EnvSource): string[] {
  * @throws {EnvValidationError} naming each offending variable and its rule;
  * values are never included.
  */
-export function parseDatabaseEnv(source: EnvSource, nodeEnv: NodeEnv): DatabaseConfig {
+export function parseDatabaseEnv(
+  source: EnvSource,
+  nodeEnv: NodeEnv,
+  approved: ApprovedIdentities = DEFAULT_APPROVED_IDENTITIES,
+): DatabaseConfig {
   const issues: EnvIssue[] = []
 
   for (const name of findAmbientDatabaseVariables(source)) {
@@ -172,7 +220,7 @@ export function parseDatabaseEnv(source: EnvSource, nodeEnv: NodeEnv): DatabaseC
   }
 
   const v = result.data
-  const profile = classifyIdentity(v.DATABASE_HOST, v.DATABASE_PORT, v.DATABASE_NAME, v.DATABASE_USER, nodeEnv, issues)
+  const profile = classifyIdentity(v.DATABASE_HOST, v.DATABASE_PORT, v.DATABASE_NAME, v.DATABASE_USER, nodeEnv, approved, issues)
 
   let ssl: DatabaseSslConfig | undefined
   if (v.DATABASE_SSL_MODE === 'verify-full') {
@@ -186,7 +234,7 @@ export function parseDatabaseEnv(source: EnvSource, nodeEnv: NodeEnv): DatabaseC
   } else {
     issues.push({
       variable: 'DATABASE_SSL_MODE',
-      message: 'disable is only accepted for the isolated local test database under NODE_ENV=test',
+      message: 'disable is only accepted for the isolated local test database under NODE_ENV=test; production requires verify-full',
     })
   }
 
@@ -202,8 +250,16 @@ export function parseDatabaseEnv(source: EnvSource, nodeEnv: NodeEnv): DatabaseC
     user: v.DATABASE_USER,
     password: v.DATABASE_PASSWORD,
     ssl,
-    poolMax: v.DATABASE_POOL_MAX ?? (profile === 'cloud' ? DEFAULT_CLOUD_POOL_MAX : DEFAULT_TEST_POOL_MAX),
+    poolMax: v.DATABASE_POOL_MAX ?? (profile === 'local-test' ? DEFAULT_TEST_POOL_MAX : DEFAULT_CLOUD_POOL_MAX),
   }
+}
+
+/** The project reference of a pooler login `upliftra_app.<ref>`, or undefined for any other user. */
+export function projectReferenceOf(user: string): string | undefined {
+  const prefix = `${CLOUD_RUNTIME_ROLE}.`
+  if (!user.startsWith(prefix)) return undefined
+  const ref = user.slice(prefix.length)
+  return PROJECT_REF_PATTERN.test(ref) ? ref : undefined
 }
 
 function classifyIdentity(
@@ -212,6 +268,7 @@ function classifyIdentity(
   name: string,
   user: string,
   nodeEnv: NodeEnv,
+  approved: ApprovedIdentities,
   issues: EnvIssue[],
 ): DatabaseProfile | undefined {
   const t = TEST_DATABASE_IDENTITY
@@ -226,11 +283,29 @@ function classifyIdentity(
   }
 
   if (nodeEnv === 'production') {
-    // The provisioned Supabase project is the DEVELOPMENT environment. No
-    // production database has been approved, so production fails closed
-    // rather than silently reusing development credentials.
-    for (const variable of ['DATABASE_HOST', 'DATABASE_PORT', 'DATABASE_NAME', 'DATABASE_USER'] as const) {
-      issues.push({ variable, message: 'no production database identity has been approved yet; production startup is refused' })
+    // Exact tuple of the approved project only. The local test identity,
+    // any other host, port or database, any role other than the restricted
+    // runtime role, and a runtime login for an unlisted project reference
+    // are all refused by name. Nothing here is derived from a secret.
+    const p = PRODUCTION_DATABASE_IDENTITY
+    const ref = projectReferenceOf(user)
+    const refs = approved.productionProjectRefs.filter((candidate) => PROJECT_REF_PATTERN.test(candidate))
+    const matches = {
+      host: host === p.host,
+      port: port === p.port,
+      name: name === p.name,
+      user: ref !== undefined && refs.includes(ref),
+    }
+    if (matches.host && matches.port && matches.name && matches.user) return 'production'
+    if (refs.length === 0) {
+      issues.push({
+        variable: 'DATABASE_USER',
+        message:
+          'no production project reference is approved yet (APPROVED_PRODUCTION_PROJECT_REFS in src/db/config.ts is empty); production startup is refused',
+      })
+      reportIdentityMismatch(issues, 'production', { ...matches, user: true })
+    } else {
+      reportIdentityMismatch(issues, 'production', matches)
     }
     return undefined
   }

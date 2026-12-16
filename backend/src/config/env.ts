@@ -8,6 +8,12 @@ import { z } from 'zod'
  * other key in the source is ignored. Empty strings are treated as "unset" so a
  * `.env` line such as `PORT=` falls back to the default instead of failing.
  *
+ * `NODE_ENV` is the one variable without a default: every production guard
+ * (https origin, finalised legal versions, real e-mail and storage providers,
+ * the approved database identity, explicit proxy trust) is keyed on it, so a
+ * deployment that forgets it must fail at startup rather than run as a
+ * permissive development server.
+ *
  * Validation errors name the offending variable and the rule it broke. They
  * never include the supplied value, so a mistyped secret cannot leak through a
  * startup log line.
@@ -49,6 +55,7 @@ export interface AppConfig {
    * Express `trust proxy` setting. `false` trusts no proxy; a positive integer
    * trusts that many reverse-proxy hops in front of the server. Trusting every
    * proxy (`true`) is never accepted because it lets any client spoof its IP.
+   * Production must set it explicitly (see `parseEnv`).
    */
   readonly trustProxy: false | number
   /** Upper bound for in-flight requests to finish during graceful shutdown. */
@@ -81,6 +88,9 @@ const HOST_RULE = 'must be a hostname or IP address without spaces'
 const ORIGIN_RULE =
   'must be an exact http(s) origin such as http://localhost:5173 (no path, query, trailing slash or uppercase)'
 const TRUST_PROXY_RULE = 'must be "false" or a non-negative integer hop count ("true" is not accepted)'
+const TRUST_PROXY_PRODUCTION_RULE =
+  'must be set explicitly in production: "false" when clients reach the API directly, or the exact number of trusted reverse-proxy hops'
+const NODE_ENV_REQUIRED_RULE = `is required (${NODE_ENVS.join(', ')}); the server never assumes a mode`
 const SHUTDOWN_RULE = `must be an integer between ${MIN_SHUTDOWN_TIMEOUT_MS} and ${MAX_SHUTDOWN_TIMEOUT_MS}`
 
 export function isExactOrigin(value: string): boolean {
@@ -113,7 +123,7 @@ const trustProxySchema = z.union([
 const shutdownSchema = integerString.pipe(z.number().int().min(MIN_SHUTDOWN_TIMEOUT_MS).max(MAX_SHUTDOWN_TIMEOUT_MS))
 
 const envSchema = z.object({
-  NODE_ENV: z.enum(NODE_ENVS).optional(),
+  NODE_ENV: z.enum(NODE_ENVS),
   PORT: portSchema.optional(),
   HOST: hostSchema.optional(),
   APP_ORIGIN: originSchema.optional(),
@@ -151,7 +161,8 @@ function pickKnown(source: EnvSource): Partial<Record<EnvVariable, string>> {
  * production is missing a value that has no safe default.
  */
 export function parseEnv(source: EnvSource): AppConfig {
-  const result = envSchema.safeParse(pickKnown(source))
+  const picked = pickKnown(source)
+  const result = envSchema.safeParse(picked)
 
   const issues: EnvIssue[] = []
   if (!result.success) {
@@ -160,13 +171,16 @@ export function parseEnv(source: EnvSource): AppConfig {
       const variable = String(issue.path[0] ?? 'unknown')
       if (seen.has(variable)) continue
       seen.add(variable)
-      issues.push({ variable, message: RULES[variable as EnvVariable] ?? 'is invalid' })
+      // NODE_ENV has no default: an absent mode is reported as missing, a
+      // present but unknown one as invalid. Everything else is optional.
+      const missingMode = variable === 'NODE_ENV' && picked.NODE_ENV === undefined
+      issues.push({ variable, message: missingMode ? NODE_ENV_REQUIRED_RULE : (RULES[variable as EnvVariable] ?? 'is invalid') })
     }
     throw new EnvValidationError(issues)
   }
 
   const parsed = result.data
-  const nodeEnv: NodeEnv = parsed.NODE_ENV ?? 'development'
+  const nodeEnv: NodeEnv = parsed.NODE_ENV
 
   let appOrigin = parsed.APP_ORIGIN
   if (appOrigin === undefined) {
@@ -179,6 +193,13 @@ export function parseEnv(source: EnvSource): AppConfig {
     // Production traffic is TLS-only by deployment requirement; a plain-http
     // browser origin would mean the site itself is served without TLS.
     issues.push({ variable: 'APP_ORIGIN', message: 'must be an https origin in production' })
+  }
+
+  if (nodeEnv === 'production' && parsed.TRUST_PROXY === undefined) {
+    // Per-client rate limiting and the audit trail key on `req.ip`. Behind
+    // a reverse proxy with TRUST_PROXY unset every client would share the
+    // proxy's address, so production must state the topology explicitly.
+    issues.push({ variable: 'TRUST_PROXY', message: TRUST_PROXY_PRODUCTION_RULE })
   }
 
   if (issues.length > 0) {

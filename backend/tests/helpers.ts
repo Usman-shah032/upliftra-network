@@ -9,11 +9,12 @@ import { createApp } from '../src/app.js'
 import { createAuthModule, type AuthModule } from '../src/auth/module.js'
 import type { AppConfig } from '../src/config/env.js'
 import type { DatabaseConfig } from '../src/db/config.js'
-import type { PoolClientLike, PoolLike } from '../src/db/pool.js'
+import { READINESS_REQUIRED_CHECKS, type PoolClientLike, type PoolLike, type ReadinessRow } from '../src/db/pool.js'
 import { createLogger, type Logger } from '../src/lib/logger.js'
 import { AppError } from '../src/lib/errors.js'
 import { requireJson } from '../src/middleware/requireJson.js'
 import type { ReadinessDependency } from '../src/modules/readiness/router.js'
+import { createEmailDispatcher, type EmailDispatcher } from '../src/email/dispatcher.js'
 import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.js'
 import { createManualClock, type ManualClock } from '../src/lib/clock.js'
 import { createProfileModule, type ProfileModule } from '../src/profile/module.js'
@@ -121,6 +122,8 @@ export interface TestApp {
 }
 
 export interface TestAppOptions {
+  /** Log capture to build the app on; omitted means a fresh one. */
+  readonly logs?: CapturedLogs
   /** Readiness dependency for `/ready`; omitted means no database is attached. */
   readonly database?: ReadinessDependency
   /** Authentication module; omitted means no `/api/v1/auth` routes. */
@@ -130,7 +133,7 @@ export interface TestAppOptions {
 }
 
 export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestAppOptions = {}): TestApp {
-  const logs = captureLogs()
+  const logs = options.logs ?? captureLogs()
   const app = createApp({
     config: testConfig(overrides),
     logger: logs.logger,
@@ -155,6 +158,8 @@ export interface AuthHarness extends TestApp {
   readonly hasher: FakeHasher
   readonly clock: ManualClock
   readonly module: AuthModule
+  /** The module's background e-mail dispatcher (await `idle()` before asserting on an asynchronous failure). */
+  readonly delivery: EmailDispatcher
   /** Profile side of the same harness: shares the account map and the clock. */
   readonly profileStore: MemoryProfileStore
   readonly profile: ProfileModule
@@ -164,6 +169,8 @@ export interface AuthHarnessOptions {
   readonly cookieSecure?: boolean
   readonly appOrigin?: string
   readonly limiters?: Parameters<typeof createAuthModule>[0]['limiters']
+  /** Dispatcher limits for the harness; omitted means the production limits. */
+  readonly deliveryLimits?: Parameters<typeof createEmailDispatcher>[0]['limits']
   readonly profileLimiters?: Parameters<typeof createProfileModule>[0]['limiters']
   /** Object storage for pictures; omitted means the explicit "none" provider (picture routes answer 503). */
   readonly storage?: ObjectStorage
@@ -185,9 +192,13 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
   const email = createFakeEmailSender()
   const hasher = createFakeHasher()
   const appOrigin = options.appOrigin ?? TEST_ORIGIN
+  const logs = captureLogs()
+  const delivery = createEmailDispatcher({ sender: email, logger: logs.logger, limits: options.deliveryLimits })
   const module = createAuthModule({
     store,
     email,
+    logger: logs.logger,
+    delivery,
     hasher,
     clock,
     appOrigin,
@@ -207,8 +218,8 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
     processPicture: options.processPicture,
     newPictureVersion: options.newPictureVersion,
   })
-  const base = createTestApp({ appOrigin }, { auth: module, profile })
-  return { ...base, store, email, hasher, clock, module, profileStore, profile }
+  const base = createTestApp({ appOrigin }, { logs, auth: module, profile })
+  return { ...base, store, email, hasher, clock, module, delivery, profileStore, profile }
 }
 
 /** Reads the raw token out of the first fake e-mail's link fragment. */
@@ -338,6 +349,20 @@ export interface FakePoolOptions {
   readonly queryDelayMs?: number
   readonly queryError?: Error
   readonly endDelayMs?: number
+  /** Rows the readiness query answers with; defaults to every required table, fully granted. */
+  readonly readinessRows?: readonly ReadinessRow[]
+  /** Raw result for the readiness query (takes precedence over `readinessRows`); for malformed-result cases. */
+  readonly readinessResult?: unknown
+}
+
+/** The catalogue rows of a database on which every migration is applied and granted as the matrix says: one row per required check, all granted. */
+export function healthyReadinessRows(): ReadinessRow[] {
+  return READINESS_REQUIRED_CHECKS.map((check) => ({ name: check.name, privilege: check.privilege, column_name: check.column, granted: true }))
+}
+
+/** Readiness rows as a database without the given table answers them: `granted` NULL for every check on it. */
+export function readinessRowsWithoutTable(table: string): ReadinessRow[] {
+  return healthyReadinessRows().map((row) => (row.name === table && row.privilege !== 'USAGE' ? { ...row, granted: null } : row))
 }
 
 export interface FakeClientRecord {
@@ -377,7 +402,8 @@ export function createFakePool(options: FakePoolOptions = {}): FakePool {
         async query() {
           await wait(options.queryDelayMs)
           if (options.queryError) throw options.queryError
-          return { rows: [{ '?column?': 1 }] }
+          if (options.readinessResult !== undefined) return options.readinessResult
+          return { rows: options.readinessRows ?? healthyReadinessRows() }
         },
         release(err?: Error) {
           record.releases.push(err)

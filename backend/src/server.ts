@@ -7,6 +7,51 @@ export interface CloseResult {
   readonly forced: boolean
 }
 
+/**
+ * Explicit bounds on every HTTP connection, replacing Node's defaults
+ * (5 s keep-alive, 60 s headers, 5 min request, no socket inactivity limit,
+ * 30 s enforcement interval):
+ *
+ * - `keepAliveMs` 65 s: how long an idle keep-alive connection is kept. It
+ *   is deliberately LONGER than the 60 s idle timeout common to load
+ *   balancers and reverse proxies, so the proxy, not this server, closes an
+ *   idle upstream connection and no request lands on a socket this server
+ *   is closing (the usual cause of sporadic 502s). A proxy whose upstream
+ *   idle timeout exceeds 65 s must be lowered, or this value raised.
+ * - `headersMs` 66 s: the whole request head must arrive within this time
+ *   (must exceed `keepAliveMs` so an idle connection is not misreported as
+ *   a slow client). A client that trickles headers gets 408 and is closed.
+ * - `requestMs` 70 s: the entire request, body included, must arrive within
+ *   this time (Node requires it to be at least `headersMs`); the
+ *   profile-picture upload keeps its own stricter 30 s absolute body
+ *   deadline inside it (`src/profile/uploadBody.ts`), so this is the outer
+ *   bound for every other route and a backstop for that one. Far below
+ *   Node's 5 min default, so slow-client protection is tightened, not
+ *   weakened.
+ * - `socketIdleMs` 120 s: no bytes in either direction for this long closes
+ *   the socket. The slowest legitimate exchange (an upload waiting in the
+ *   decoding queue, or a registration waiting on the e-mail provider) stays
+ *   far inside it.
+ * - `connectionsCheckIntervalMs` 5 s: how often Node enforces the headers
+ *   and request timeouts, so a violation is acted on within five seconds of
+ *   the limit instead of up to thirty.
+ */
+export interface HttpServerTimeouts {
+  readonly keepAliveMs: number
+  readonly headersMs: number
+  readonly requestMs: number
+  readonly socketIdleMs: number
+  readonly connectionsCheckIntervalMs: number
+}
+
+export const HTTP_SERVER_TIMEOUTS: HttpServerTimeouts = {
+  keepAliveMs: 65_000,
+  headersMs: 66_000,
+  requestMs: 70_000,
+  socketIdleMs: 120_000,
+  connectionsCheckIntervalMs: 5_000,
+}
+
 export interface StartServerOptions {
   readonly app: Express
   readonly logger: Logger
@@ -15,6 +60,8 @@ export interface StartServerOptions {
   readonly port: number
   /** Overall shutdown deadline: HTTP drain plus resource cleanup. */
   readonly shutdownTimeoutMs: number
+  /** Test hook: shorter connection bounds so enforcement can be observed offline. */
+  readonly timeouts?: Partial<HttpServerTimeouts>
   /**
    * Closes resources owned by the process (the database pool) after the HTTP
    * server has stopped. Receives the time still available inside the overall
@@ -76,8 +123,19 @@ export function startServer({
   port,
   shutdownTimeoutMs,
   closeResources,
+  timeouts,
 }: StartServerOptions): Promise<RunningServer> {
-  const server = createServer(app)
+  const bounds = resolveTimeouts(timeouts)
+  const server = createServer(
+    {
+      keepAliveTimeout: bounds.keepAliveMs,
+      headersTimeout: bounds.headersMs,
+      requestTimeout: bounds.requestMs,
+      connectionsCheckingInterval: bounds.connectionsCheckIntervalMs,
+    },
+    app,
+  )
+  server.timeout = bounds.socketIdleMs
 
   return new Promise<RunningServer>((resolve, reject) => {
     const onError = (error: Error) => {
@@ -89,7 +147,7 @@ export function startServer({
     server.listen(port, host, () => {
       server.off('error', onError)
       const address = server.address() as AddressInfo
-      logger.info({ host: address.address, port: address.port }, 'server listening')
+      logger.info({ host: address.address, port: address.port, timeouts: bounds }, 'server listening')
 
       let pending: Promise<ShutdownResult> | undefined
 
@@ -103,6 +161,17 @@ export function startServer({
       resolve({ server, host: address.address, port: address.port, shutdown })
     })
   })
+}
+
+/** Merges overrides over the defaults and refuses bounds that would disable a limit or break the keep-alive < headers <= request order. */
+export function resolveTimeouts(overrides: Partial<HttpServerTimeouts> | undefined): HttpServerTimeouts {
+  const bounds = { ...HTTP_SERVER_TIMEOUTS, ...overrides }
+  for (const [name, value] of Object.entries(bounds)) {
+    if (!Number.isInteger(value) || value < 1) throw new RangeError(`${name} must be a positive integer of milliseconds`)
+  }
+  if (bounds.headersMs <= bounds.keepAliveMs) throw new RangeError('headersMs must exceed keepAliveMs')
+  if (bounds.requestMs < bounds.headersMs) throw new RangeError('requestMs must be at least headersMs')
+  return bounds
 }
 
 async function performShutdown(

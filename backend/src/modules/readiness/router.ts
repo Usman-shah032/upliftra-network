@@ -16,10 +16,14 @@ export interface ReadinessDependency {
  * Readiness probe: `GET /ready`.
  *
  * - 200 `{ "status": "ready", "checks": { "database": "ok" } }` when one
- *   bounded `SELECT 1` through the managed pool succeeds.
+ *   bounded, read-only catalogue query through the managed pool succeeds
+ *   and every required application table is present in schema `upliftra`
+ *   with the privilege the runtime role needs (`src/db/pool.ts`,
+ *   `READINESS_REQUIRED_TABLES`).
  * - 503 `{ "error": { "code": "NOT_READY", "message": "The service is not
- *   ready.", "requestId": "..." } }` when the check fails, times out, the
- *   server is shutting down, or no database was attached.
+ *   ready.", "requestId": "..." } }` when the check fails, a required table
+ *   is missing or not accessible, the check times out, the server is
+ *   shutting down, or no database was attached.
  *
  * Both carry `Cache-Control: no-store`. The underlying failure is logged
  * through the safe serializer (category and allowlisted code only) and never

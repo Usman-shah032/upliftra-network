@@ -2,10 +2,14 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { EnvValidationError } from '../src/config/env.js'
 import {
+  APPROVED_PRODUCTION_PROJECT_REFS,
   DEFAULT_CLOUD_POOL_MAX,
   DEFAULT_TEST_POOL_MAX,
   findAmbientDatabaseVariables,
   parseDatabaseEnv,
+  PRODUCTION_DATABASE_IDENTITY,
+  projectReferenceOf,
+  type ApprovedIdentities,
 } from '../src/db/config.js'
 import {
   assertTestDatabaseConfig,
@@ -41,9 +45,13 @@ const LOCAL_TEST = {
   DATABASE_SSL_MODE: 'disable',
 }
 
-function failure(source: Record<string, string | undefined>, nodeEnv: 'development' | 'test' | 'production'): EnvValidationError {
+function failure(
+  source: Record<string, string | undefined>,
+  nodeEnv: 'development' | 'test' | 'production',
+  approved?: ApprovedIdentities,
+): EnvValidationError {
   try {
-    parseDatabaseEnv(source, nodeEnv)
+    parseDatabaseEnv(source, nodeEnv, approved)
   } catch (error) {
     if (error instanceof EnvValidationError) return error
     throw error
@@ -68,11 +76,20 @@ describe('parseDatabaseEnv: approved identities', () => {
     })
   })
 
-  it('refuses production until a production identity is approved, even with the development credentials', () => {
+  it('refuses production for a well-formed but unapproved project reference, even for the matching tuple', () => {
     const error = failure(CLOUD, 'production')
-    assert.deepEqual(variables(error), ['DATABASE_HOST', 'DATABASE_NAME', 'DATABASE_PORT', 'DATABASE_USER'])
-    assert.ok(error.issues.every((i) => /no production database identity has been approved/.test(i.message)))
+    assert.deepEqual(variables(error), ['DATABASE_USER'])
+    assert.match(error.issues[0]!.message, /not part of an approved runtime database identity for NODE_ENV=production/)
+    assert.ok(!error.message.includes(SYNTHETIC_REF), 'the supplied reference is never echoed')
     assert.ok(variables(failure(LOCAL_TEST, 'production')).includes('DATABASE_HOST'))
+  })
+
+  it('fails closed with an explicit message if the committed allowlist were empty', () => {
+    const error = failure(CLOUD, 'production', { productionProjectRefs: [] })
+    assert.deepEqual(variables(error), ['DATABASE_USER'])
+    assert.match(error.issues[0]!.message, /no production project reference is approved yet/)
+    assert.match(error.issues[0]!.message, /APPROVED_PRODUCTION_PROJECT_REFS/)
+    assert.ok(!error.message.includes(SYNTHETIC_REF))
   })
 
   it('accepts the isolated local test identity only under NODE_ENV=test', () => {
@@ -101,6 +118,132 @@ describe('parseDatabaseEnv: approved identities', () => {
     for (const DATABASE_POOL_MAX of ['0', '11', 'many', '-1']) {
       assert.deepEqual(variables(failure({ ...LOCAL_TEST, DATABASE_POOL_MAX }, 'test')), ['DATABASE_POOL_MAX'])
     }
+  })
+})
+
+describe('parseDatabaseEnv: the committed production allowlist', () => {
+  /** The reference the owner approved on 17 December 2026 (part of the project URL, not a secret). */
+  const APPROVED_REF = 'tiklnedqcwijklmzpsfh'
+  const PRODUCTION = { ...CLOUD, DATABASE_USER: `upliftra_app.${APPROVED_REF}` }
+
+  it('contains exactly the approved reference, well formed', () => {
+    assert.deepEqual(APPROVED_PRODUCTION_PROJECT_REFS, [APPROVED_REF])
+    assert.equal(projectReferenceOf(PRODUCTION.DATABASE_USER), APPROVED_REF)
+  })
+
+  it('accepts the approved identity under NODE_ENV=production with the default allowlist', () => {
+    const config = parseDatabaseEnv(PRODUCTION, 'production')
+    assert.equal(config.profile, 'production')
+    assert.equal(config.host, PRODUCTION_DATABASE_IDENTITY.host)
+    assert.equal(config.port, PRODUCTION_DATABASE_IDENTITY.port)
+    assert.equal(config.name, PRODUCTION_DATABASE_IDENTITY.name)
+    assert.equal(config.user, `${PRODUCTION_DATABASE_IDENTITY.runtimeRole}.${APPROVED_REF}`)
+    assert.equal(config.ssl.mode, 'verify-full')
+    assert.equal(config.poolMax, 3)
+  })
+
+  it('rejects another syntactically valid reference with the default allowlist, without echoing it', () => {
+    const other = 'zyxwvutsrqponmlkjihg'
+    const error = failure({ ...CLOUD, DATABASE_USER: `upliftra_app.${other}` }, 'production')
+    assert.deepEqual(variables(error), ['DATABASE_USER'])
+    assert.ok(!error.message.includes(other) && !error.message.includes(APPROVED_REF))
+    // One character off the approved reference is just another unapproved reference.
+    const nearMiss = `${APPROVED_REF.slice(0, 19)}${APPROVED_REF.endsWith('a') ? 'b' : 'a'}`
+    assert.deepEqual(variables(failure({ ...CLOUD, DATABASE_USER: `upliftra_app.${nearMiss}` }, 'production')), ['DATABASE_USER'])
+  })
+
+  it('still refuses the approved reference on any other host, port, database, role or TLS mode, and under test', () => {
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_HOST: 'aws-0-us-east-1.pooler.supabase.com' }, 'production')).includes('DATABASE_HOST'))
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_PORT: '6543' }, 'production')).includes('DATABASE_PORT'))
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_NAME: 'upliftra' }, 'production')).includes('DATABASE_NAME'))
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_USER: `postgres.${APPROVED_REF}` }, 'production')).includes('DATABASE_USER'))
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_USER: `upliftra_migrator.${APPROVED_REF}` }, 'production')).includes('DATABASE_USER'))
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_SSL_MODE: 'disable' }, 'production')).includes('DATABASE_SSL_MODE'))
+    assert.ok(variables(failure({ ...PRODUCTION, DATABASE_SSL_CA_PATH: '' }, 'production')).includes('DATABASE_SSL_CA_PATH'))
+    assert.ok(variables(failure(PRODUCTION, 'test')).length > 0)
+    assert.equal(parseDatabaseEnv(PRODUCTION, 'development').profile, 'cloud', 'development still shape-checks the same login')
+  })
+})
+
+describe('parseDatabaseEnv: production identity', () => {
+  const APPROVED: ApprovedIdentities = { productionProjectRefs: [SYNTHETIC_REF] }
+  const OTHER_REF = 'bcdefghijklmnopqrstu'
+
+  it('pins the approved project exactly: pooler host, 5432, postgres and the restricted runtime role', () => {
+    assert.deepEqual(PRODUCTION_DATABASE_IDENTITY, {
+      host: 'aws-1-ap-northeast-1.pooler.supabase.com',
+      port: 5432,
+      name: 'postgres',
+      runtimeRole: 'upliftra_app',
+    })
+    assert.equal(projectReferenceOf(`upliftra_app.${SYNTHETIC_REF}`), SYNTHETIC_REF)
+    for (const user of ['upliftra_app', 'upliftra_app.', 'upliftra_app.ABC', `upliftra_migrator.${SYNTHETIC_REF}`, `postgres.${SYNTHETIC_REF}`, `upliftra_app.${SYNTHETIC_REF}x`]) {
+      assert.equal(projectReferenceOf(user), undefined, user)
+    }
+  })
+
+  it('accepts the approved identity with verified TLS and reports the production profile', () => {
+    const config = parseDatabaseEnv(CLOUD, 'production', APPROVED)
+    assert.deepEqual(config, {
+      profile: 'production',
+      host: CLOUD_HOST,
+      port: 5432,
+      name: 'postgres',
+      user: `upliftra_app.${SYNTHETIC_REF}`,
+      password: 'dummy-cloud-password-111',
+      ssl: { mode: 'verify-full', caPath: CA_PATH },
+      poolMax: DEFAULT_CLOUD_POOL_MAX,
+    })
+    assert.equal(parseDatabaseEnv({ ...CLOUD, DATABASE_POOL_MAX: '5' }, 'production', APPROVED).poolMax, 5)
+  })
+
+  it('refuses a runtime login for any project reference that is not approved, by name and without echoing it', () => {
+    const error = failure({ ...CLOUD, DATABASE_USER: `upliftra_app.${OTHER_REF}` }, 'production', APPROVED)
+    assert.deepEqual(variables(error), ['DATABASE_USER'])
+    assert.match(error.issues[0]!.message, /approved runtime database identity for NODE_ENV=production/)
+    assert.ok(!error.message.includes(OTHER_REF))
+  })
+
+  const rejected: Array<[string, Record<string, string | undefined>, string[]]> = [
+    ['the administrator role', { DATABASE_USER: `postgres.${SYNTHETIC_REF}` }, ['DATABASE_USER']],
+    ['the migration role', { DATABASE_USER: `upliftra_migrator.${SYNTHETIC_REF}` }, ['DATABASE_USER']],
+    ['the service role', { DATABASE_USER: `service_role.${SYNTHETIC_REF}` }, ['DATABASE_USER']],
+    ['the runtime role without a project reference', { DATABASE_USER: 'upliftra_app' }, ['DATABASE_USER']],
+    ['another pooler host', { DATABASE_HOST: 'aws-0-us-east-1.pooler.supabase.com' }, ['DATABASE_HOST']],
+    ['the direct database host', { DATABASE_HOST: `db.${SYNTHETIC_REF}.supabase.co` }, ['DATABASE_HOST']],
+    ['the transaction pooler port', { DATABASE_PORT: '6543' }, ['DATABASE_PORT']],
+    ['another database', { DATABASE_NAME: 'upliftra_test' }, ['DATABASE_NAME']],
+  ]
+  for (const [name, overrides, expected] of rejected) {
+    it(`rejects ${name} in production`, () => {
+      const error = failure({ ...CLOUD, ...overrides }, 'production', APPROVED)
+      assert.deepEqual(variables(error), expected)
+      for (const issue of error.issues) assert.match(issue.message, /approved runtime database identity for NODE_ENV=production/)
+    })
+  }
+
+  it('rejects the local test identity in production on every differing field', () => {
+    const error = failure(LOCAL_TEST, 'production', APPROVED)
+    assert.deepEqual(variables(error), ['DATABASE_HOST', 'DATABASE_NAME', 'DATABASE_SSL_MODE', 'DATABASE_USER'])
+  })
+
+  it('never accepts DATABASE_SSL_MODE=disable in production, even for the approved identity', () => {
+    const error = failure({ ...CLOUD, DATABASE_SSL_MODE: 'disable', DATABASE_SSL_CA_PATH: undefined }, 'production', APPROVED)
+    assert.deepEqual(variables(error), ['DATABASE_SSL_MODE'])
+    assert.match(error.issues[0]!.message, /production requires verify-full/)
+    assert.deepEqual(variables(failure({ ...CLOUD, DATABASE_SSL_CA_PATH: undefined }, 'production', APPROVED)), ['DATABASE_SSL_CA_PATH'])
+  })
+
+  it('ignores malformed entries in the approved list instead of widening the match', () => {
+    const sloppy: ApprovedIdentities = { productionProjectRefs: ['ABCDEFGHIJKLMNOPQRST', 'short', `${SYNTHETIC_REF}x`] }
+    const error = failure(CLOUD, 'production', sloppy)
+    assert.deepEqual(variables(error), ['DATABASE_USER'])
+    assert.match(error.issues[0]!.message, /no production project reference is approved yet/)
+  })
+
+  it('still refuses ambient variables and rejects the approved identity under NODE_ENV=test', () => {
+    assert.ok(variables(failure({ ...CLOUD, PGSSLMODE: 'disable' }, 'production', APPROVED)).includes('PGSSLMODE'))
+    assert.deepEqual(variables(failure(CLOUD, 'test', APPROVED)), ['DATABASE_HOST', 'DATABASE_NAME', 'DATABASE_USER'])
   })
 })
 

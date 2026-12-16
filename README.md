@@ -6,13 +6,18 @@ Brand message: **Learn. Connect. Grow.**
 
 ## Current status
 
-This repository contains the public website and a minimal API skeleton.
+This repository contains the public website and the backend API. The
+backend serves the API only; the built frontend is a static bundle served
+separately (in development by Vite, which proxies `/api` to the backend).
+Production deployment is deferred; the existing Supabase project is the
+approved permanent database foundation (see `backend/README.md`,
+"Production foundation").
 
 | Area | Status |
 |---|---|
 | Public pages (Home, Opportunities, Mentors, Learning, Events, About, 404) | Implemented with static content |
 | Authentication (e-mail-first registration, login with cookie sessions, logout, password reset) | Implemented end to end (`/api/v1/auth`, Phase 7C); see `backend/README.md` → "Authentication" |
-| Member profile (editor at `/portal/profile`, API under `/api/v1/profile`) | Implemented (Phase 7G steps B–D); profile pictures deferred; profiles are private to their owner, no discovery yet |
+| Member profile (editor at `/portal/profile`, API under `/api/v1/profile`) | Implemented (Phase 7G steps B–D); profile pictures implemented and functionally verified (Phase 7G.2, private Supabase Storage); profiles are private to their owner, no discovery yet |
 | Portal dashboard (`/portal`) and capability-gated mentor / recruiter shells | Implemented (Phase 7G step D); mentorship, recruitment, learning and activity modules are shown as planned, with no data |
 | Backend API | Express 5 with validated configuration, CORS policy, JSON error contract, authentication, authorization and profile endpoints, automated tests (see `backend/README.md`) |
 | Role approval workflows, mentorship, recruitment, learning, AI features | **Not implemented** |

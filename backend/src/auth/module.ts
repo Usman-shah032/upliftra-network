@@ -1,6 +1,8 @@
-import type { EmailSender } from '../email/types.js'
+import { createEmailDispatcher, type EmailDispatcher } from '../email/dispatcher.js'
 import { createLinkBuilder } from '../email/templates.js'
+import type { EmailSender } from '../email/types.js'
 import { systemClock, type Clock } from '../lib/clock.js'
+import type { Logger } from '../lib/logger.js'
 import type { CookiePolicy } from './cookies.js'
 import { createScryptHasher, type PasswordHasher } from './password.js'
 import { AUTH_RATE_LIMITS } from './policy.js'
@@ -35,11 +37,17 @@ export interface AuthModule {
   readonly limiters: AuthLimiters
   readonly cookies: CookiePolicy
   readonly appOrigin: string
+  /** Background e-mail delivery; the entry point drains it at shutdown. */
+  readonly delivery: EmailDispatcher
 }
 
 export interface CreateAuthModuleOptions {
   readonly store: AuthStore
   readonly email: EmailSender
+  /** Process logger for the dispatcher's own lines (drain results). */
+  readonly logger: Logger
+  /** Test hook: a dispatcher with other limits; by default one is built over `email` with the production limits. */
+  readonly delivery?: EmailDispatcher
   readonly appOrigin: string
   readonly legal: LegalVersions
   readonly cookieSecure: boolean
@@ -51,10 +59,11 @@ export interface CreateAuthModuleOptions {
 
 export function createAuthModule(options: CreateAuthModuleOptions): AuthModule {
   const clock = options.clock ?? systemClock
+  const delivery = options.delivery ?? createEmailDispatcher({ sender: options.email, logger: options.logger })
   const deps = {
     store: options.store,
     hasher: options.hasher ?? createScryptHasher(),
-    email: options.email,
+    delivery,
     links: createLinkBuilder(options.appOrigin),
     clock,
     legal: options.legal,
@@ -74,5 +83,6 @@ export function createAuthModule(options: CreateAuthModuleOptions): AuthModule {
     },
     cookies: { secure: options.cookieSecure },
     appOrigin: options.appOrigin,
+    delivery,
   }
 }

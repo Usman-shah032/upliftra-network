@@ -1,7 +1,7 @@
 /**
  * Shared vocabularies, limits and privilege declarations for the account
  * schema (Phase 7B3-B), the profile schema (Phase 7G step B) and the
- * profile-picture metadata table (Phase 7G.2, migration 0009, prepared).
+ * profile-picture metadata table (Phase 7G.2, migration 0009, applied).
  *
  * The SQL migrations under `backend/db/migrations/` are the authoritative
  * database definitions; the Drizzle modules under `src/db/schema/` are their
@@ -166,7 +166,7 @@ export const PROFILE_TEXT_LIMITS = {
 export const PROFILE_YEAR_RANGE = { min: 1900, max: 2100 } as const
 
 /* ------------------------------------------------------------------------ */
-/* Profile pictures (Phase 7G.2; migration 0009, prepared, NOT applied)      */
+/* Profile pictures (Phase 7G.2; migration 0009, applied and owner-verified) */
 /* ------------------------------------------------------------------------ */
 
 /**

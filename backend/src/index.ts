@@ -87,6 +87,7 @@ async function main(): Promise<void> {
   const auth = createAuthModule({
     store: new DrizzleAuthStore(database.orm),
     email,
+    logger,
     appOrigin: config.app.appOrigin,
     legal: config.auth.legal,
     cookieSecure: config.auth.cookieSecure,
@@ -107,7 +108,15 @@ async function main(): Promise<void> {
       host: config.app.host,
       port: config.app.port,
       shutdownTimeoutMs: config.app.shutdownTimeoutMs,
-      closeResources: (budgetMs) => database.close(budgetMs),
+      // Runs once the HTTP server has closed, so a request that was still
+      // completing during the drain could hand its e-mail over. From here no
+      // request can arrive: the dispatcher refuses intake, gives queued and
+      // in-flight messages the remaining budget alongside the pool close,
+      // and whatever is left is counted as abandoned (a forced close).
+      closeResources: async (budgetMs) => {
+        const [pool, delivery] = await Promise.all([database.close(budgetMs), auth.delivery.drain(budgetMs)])
+        return { forced: pool.forced || delivery.forced }
+      },
     })
   } catch (error) {
     await database.close(DATABASE_TIMEOUTS.closeMs)
@@ -119,6 +128,7 @@ async function main(): Promise<void> {
       nodeEnv: config.app.nodeEnv,
       appOrigin: config.app.appOrigin,
       logLevel: config.app.logLevel,
+      trustProxy: config.app.trustProxy,
       databaseProfile: config.database.profile,
       databaseSsl: config.database.ssl.mode,
       emailProvider: email.provider,
@@ -127,6 +137,15 @@ async function main(): Promise<void> {
     },
     'startup complete',
   )
+  if (config.app.nodeEnv === 'production' && config.app.trustProxy === false) {
+    // Not an error: a directly exposed backend is a valid topology. Behind a
+    // reverse proxy, though, this setting makes every client share the
+    // proxy's address for rate limiting and the audit trail.
+    logger.warn(
+      { operation: 'startup', trustProxy: false },
+      'TRUST_PROXY=false in production: clients must reach the API directly; behind a reverse proxy set the exact hop count',
+    )
+  }
 
   const stop = (reason: string, exitCode: number): void => {
     void running.shutdown(reason).then((result) => {

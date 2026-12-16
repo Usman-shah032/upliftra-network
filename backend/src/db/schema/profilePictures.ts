@@ -5,7 +5,7 @@ import { upliftra } from './namespace.js'
 
 /**
  * Profile picture metadata, at most one row per account. Mirror of
- * `0009_profile_pictures.sql` (prepared; not applied anywhere). The image
+ * `0009_profile_pictures.sql` (applied and owner-verified). The image
  * bytes never enter the database: the row names the object in the private
  * bucket (`<account id>/<version>.jpg`, enforced by CHECK), its immutable
  * random version, and the facts of the stored derivative (JPEG, 256 x 256,

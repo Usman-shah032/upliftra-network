@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import request from 'supertest'
 import { createDatabaseProbe } from '../src/db/pool.js'
 import { AppError, type ErrorResponseBody } from '../src/lib/errors.js'
-import { captureLogs, createFakePool, createTestApp } from './helpers.js'
+import { captureLogs, createFakePool, createTestApp, healthyReadinessRows, readinessRowsWithoutTable } from './helpers.js'
 
 const NOT_READY = (requestId: string) => ({ error: { code: 'NOT_READY', message: 'The service is not ready.', requestId } })
 
@@ -73,6 +73,39 @@ describe('GET /ready', () => {
     const err = logs.lines().find((l) => l['msg'] === 'readiness check failed')?.['err'] as Record<string, unknown>
     assert.equal(err['kind'], 'app')
     assert.equal(err['code'], 'DATABASE_UNAVAILABLE')
+  })
+
+  it('returns 503 when the database answers but a required table is missing, naming only the table', async () => {
+    const fake = createFakePool({ readinessRows: readinessRowsWithoutTable('profile_pictures') })
+    const probe = createDatabaseProbe(fake.pool, captureLogs().logger, { readinessMs: 500, closeMs: 80 })
+    const { app, logs } = createTestApp({}, { database: probe })
+    const res = await request(app).get('/ready')
+    assert.equal(res.status, 503)
+    assert.deepEqual(res.body, NOT_READY(res.headers['x-request-id']!))
+    assert.ok(!res.text.includes('profile_pictures'), 'the response never says what is missing')
+    const err = logs.lines().find((l) => l['msg'] === 'readiness check failed')?.['err'] as Record<string, unknown>
+    assert.equal(err['kind'], 'unexpected')
+    assert.ok(!('message' in err))
+    assert.deepEqual(fake.clients[0]!.releases, [undefined])
+  })
+
+  it('returns 503 when a privilege is missing, with the same generic body', async () => {
+    const fake = createFakePool({ readinessRows: healthyReadinessRows().map((r) => (r.name === 'accounts' && r.column_name === 'status' ? { ...r, granted: false } : r)) })
+    const probe = createDatabaseProbe(fake.pool, captureLogs().logger, { readinessMs: 500, closeMs: 80 })
+    const { app } = createTestApp({}, { database: probe })
+    const res = await request(app).get('/ready')
+    assert.equal(res.status, 503)
+    assert.deepEqual(res.body, NOT_READY(res.headers['x-request-id']!))
+    assert.ok(!res.text.includes('accounts') && !res.text.includes('UPDATE'))
+  })
+
+  it('returns 200 only when every required table is present and granted', async () => {
+    const fake = createFakePool({ readinessRows: healthyReadinessRows() })
+    const probe = createDatabaseProbe(fake.pool, captureLogs().logger, { readinessMs: 500, closeMs: 80 })
+    const { app } = createTestApp({}, { database: probe })
+    const res = await request(app).get('/ready')
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body, { status: 'ready', checks: { database: 'ok' } })
   })
 
   it('returns 503 once shutdown has begun', async () => {

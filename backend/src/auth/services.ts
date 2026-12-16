@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { REGISTRATION_INTENT_POLICY, SESSION_LIFETIMES, TOKEN_LIFETIMES, type AccountCategory } from '../db/constants.js'
-import type { EmailSender, OutboundEmail } from '../email/types.js'
-import { describeDeliveryFailure } from '../email/resend.js'
+import type { EmailDispatcher } from '../email/dispatcher.js'
+import type { OutboundEmail } from '../email/types.js'
 import { passwordResetEmail, registrationEmail, type LinkBuilder } from '../email/templates.js'
 import type { Clock } from '../lib/clock.js'
 import type { Logger } from '../lib/logger.js'
@@ -15,9 +15,11 @@ import { generateToken, hashToken, type RandomBytes } from './tokens.js'
  * Use-case layer. Each method validates nothing about the HTTP request
  * (the router has already parsed and canonicalised the body); it decides
  * the outcome, performs the slow work (hashing) outside any transaction,
- * calls exactly one store use case, and sends e-mail only after that
- * use case has committed. Methods throw `AppError` for client-visible
- * failures and resolve otherwise.
+ * calls exactly one store use case, and hands e-mail to the bounded
+ * background dispatcher only after that use case has committed, without
+ * waiting for the provider (see `src/email/dispatcher.ts` for why the
+ * provider round trip must stay out of the request path). Methods throw
+ * `AppError` for client-visible failures and resolve otherwise.
  */
 
 export interface LegalVersions {
@@ -28,7 +30,8 @@ export interface LegalVersions {
 export interface AuthServiceDependencies {
   readonly store: AuthStore
   readonly hasher: PasswordHasher
-  readonly email: EmailSender
+  /** Background delivery; `enqueue` returns synchronously and never throws. */
+  readonly delivery: EmailDispatcher
   readonly links: LinkBuilder
   readonly clock: Clock
   readonly legal: LegalVersions
@@ -53,13 +56,14 @@ export interface RegistrationService {
   ): Promise<AccountRecord>
 }
 
-/** Sends after commit; a delivery failure is logged (safely) and never changes the response. */
-async function deliver(deps: AuthServiceDependencies, log: Logger, message: OutboundEmail, operation: string): Promise<void> {
-  try {
-    await deps.email.send(message)
-  } catch (err) {
-    log.warn({ err, operation, provider: deps.email.provider, ...describeDeliveryFailure(err) }, 'e-mail delivery failed')
-  }
+/**
+ * Queues after commit and returns at once. The dispatcher logs every
+ * delivery outcome (sent, failed, dropped) safely; nothing about delivery
+ * ever changes the response, which is already defined as "accepted".
+ */
+function deliver(deps: AuthServiceDependencies, log: Logger, message: OutboundEmail, operation: string): void {
+  const outcome = deps.delivery.enqueue(message, { operation, log })
+  log.info({ operation, delivery: outcome }, 'e-mail handed to delivery')
 }
 
 export function createRegistrationService(deps: AuthServiceDependencies): RegistrationService {
@@ -77,7 +81,7 @@ export function createRegistrationService(deps: AuthServiceDependencies): Regist
       })
       log.info({ operation: 'auth.register.start', outcome }, 'registration start handled')
       if (outcome === 'started' || outcome === 'resent') {
-        await deliver(deps, log, registrationEmail(email, deps.links.registrationComplete(token.raw)), 'auth.register.email')
+        deliver(deps, log, registrationEmail(email, deps.links.registrationComplete(token.raw)), 'auth.register.email')
       }
       return outcome
     },
@@ -270,7 +274,7 @@ export function createPasswordResetService(deps: AuthServiceDependencies): Passw
       })
       log.info({ operation: 'auth.password.forgot', outcome }, 'reset request handled')
       if (outcome === 'issued') {
-        await deliver(deps, log, passwordResetEmail(email, deps.links.passwordReset(token.raw)), 'auth.password.email')
+        deliver(deps, log, passwordResetEmail(email, deps.links.passwordReset(token.raw)), 'auth.password.email')
       }
     },
 

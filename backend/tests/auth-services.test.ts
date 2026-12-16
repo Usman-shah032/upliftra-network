@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { AUTH_ERROR_CODES } from '../src/auth/errors.js'
+import { createAuthModule } from '../src/auth/module.js'
 import { hashToken } from '../src/auth/tokens.js'
+import { createEmailDispatcher } from '../src/email/dispatcher.js'
+import type { EmailSender } from '../src/email/types.js'
 import { REGISTRATION_INTENT_POLICY, SESSION_LIFETIMES, TOKEN_LIFETIMES } from '../src/db/constants.js'
 import { isAppError } from '../src/lib/errors.js'
 import { createAuthHarness, TEST_LEGAL, tokenFromEmail, type AuthHarness } from './helpers.js'
@@ -86,7 +89,8 @@ describe('registration service', () => {
     assert.equal(h.email.sent.length, 0)
     h.email.failNextWith(new Error('smtp exploded with secret-in-message'))
     assert.equal(await h.module.registration.start({ ...ctx(h), email: EMAIL }), 'started')
-    const warning = h.logs.lines().find((line) => line['operation'] === 'auth.register.email')
+    await h.delivery.idle()
+    const warning = h.logs.lines().find((line) => line['operation'] === 'auth.register.email' && line['msg'] === 'e-mail delivery failed')
     assert.ok(warning, 'delivery failure is logged')
     assert.ok(!h.logs.raw().includes('secret-in-message') && !h.logs.raw().includes(EMAIL))
     assert.equal(h.email.sent.length, 0, 'the failed delivery sent nothing')
@@ -154,6 +158,96 @@ describe('registration service', () => {
       409,
     )
     assert.equal(h.store.intents.size, 1)
+  })
+})
+
+describe('registration and recovery never wait for the e-mail provider', () => {
+  /** A provider that never answers: any request that awaited it would hang. */
+  const neverAnswers: EmailSender = { provider: 'stuck', send: () => new Promise<void>(() => undefined) }
+
+  it('answers a registration start promptly even when the provider hangs, with the message queued', async () => {
+    const h = createAuthHarness()
+    const stuck = createEmailDispatcher({ sender: neverAnswers, logger: h.logs.logger })
+    const module = createAuthModule({ store: h.store, email: neverAnswers, logger: h.logs.logger, delivery: stuck, hasher: h.hasher, clock: h.clock, appOrigin: 'http://localhost:5173', legal: TEST_LEGAL, cookieSecure: false })
+    // A provider that never answers: if the request path awaited it, this
+    // call would hang until the runner's timeout.
+    assert.equal(await module.registration.start({ ...ctx(h), email: EMAIL }), 'started')
+    assert.equal(stuck.pending, 1)
+    const handed = h.logs.lines().find((l) => l['msg'] === 'e-mail handed to delivery')
+    assert.equal(handed?.['delivery'], 'queued')
+    assert.equal(handed?.['operation'], 'auth.register.email')
+  })
+
+  it('answers a password-recovery request for a known address as promptly as for an unknown one', async () => {
+    const h = createAuthHarness()
+    await registerMember(h)
+    const stuck = createEmailDispatcher({ sender: neverAnswers, logger: h.logs.logger })
+    const module = createAuthModule({ store: h.store, email: neverAnswers, logger: h.logs.logger, delivery: stuck, hasher: h.hasher, clock: h.clock, appOrigin: 'http://localhost:5173', legal: TEST_LEGAL, cookieSecure: false })
+    for (const email of [EMAIL, 'nobody@example.test']) {
+      await module.passwordReset.forgot({ ...ctx(h), email })
+    }
+    assert.equal(stuck.pending, 1, 'only the known address produced a message, queued rather than awaited')
+  })
+
+  it('recovers from a saturated queue: registration resends after the cooldown, password reset re-issues, within the issuance limits', async () => {
+    const h = createAuthHarness()
+    const open: Array<() => void> = []
+    const sender: EmailSender = {
+      provider: 'controlled',
+      send: () =>
+        new Promise<void>((resolve) => {
+          open.push(resolve)
+        }),
+    }
+    const dispatcher = createEmailDispatcher({ sender, logger: h.logs.logger, limits: { maxConcurrent: 1, maxPending: 1 } })
+    const module = createAuthModule({ store: h.store, email: sender, logger: h.logs.logger, delivery: dispatcher, hasher: h.hasher, clock: h.clock, appOrigin: 'http://localhost:5173', legal: TEST_LEGAL, cookieSecure: false })
+    const handed = () => h.logs.lines().filter((l) => l['msg'] === 'e-mail handed to delivery').map((l) => l['delivery'])
+
+    // Registration: the first message occupies the only slot; the second address is dropped.
+    assert.equal(await module.registration.start({ ...ctx(h), email: 'first@example.test' }), 'started')
+    assert.equal(await module.registration.start({ ...ctx(h), email: EMAIL }), 'started')
+    assert.deepEqual(handed(), ['queued', 'dropped'])
+    // Before the cooldown the store refuses a resend, so nothing is handed over.
+    assert.equal(await module.registration.start({ ...ctx(h), email: EMAIL }), 'rejected_cooldown')
+    assert.deepEqual(handed(), ['queued', 'dropped'])
+    // After the cooldown, with the slot free again, the resend is queued and delivered.
+    open.shift()!()
+    await dispatcher.idle()
+    h.clock.advance(REGISTRATION_INTENT_POLICY.resendCooldownMs)
+    assert.equal(await module.registration.start({ ...ctx(h), email: EMAIL }), 'resent')
+    assert.deepEqual(handed(), ['queued', 'dropped', 'queued'])
+    assert.equal(h.store.intents.size, 2)
+    open.shift()!()
+    await dispatcher.idle()
+
+    // Password reset: another member's message holds the only slot, so this
+    // member's request is dropped; the next request supersedes the dropped
+    // token and is queued once the slot is free (no cooldown applies here;
+    // the per-client rate limit lives in the router).
+    await registerMember(h, 'blocker@example.test')
+    await registerMember(h, 'member@example.test')
+    await module.passwordReset.forgot({ ...ctx(h), email: 'blocker@example.test' })
+    await module.passwordReset.forgot({ ...ctx(h), email: 'member@example.test' })
+    assert.deepEqual(handed().slice(-2), ['queued', 'dropped'])
+    assert.equal(dispatcher.pending, 1, 'the dropped request was not queued')
+    open.shift()!()
+    await dispatcher.idle()
+    await module.passwordReset.forgot({ ...ctx(h), email: 'member@example.test' })
+    assert.equal(handed().at(-1), 'queued', 'a later request is queued once a slot is free, superseding the dropped token')
+    open.shift()!()
+    await dispatcher.idle()
+    assert.ok(!h.logs.raw().includes('member@example.test') && !h.logs.raw().includes('#t='), 'no address or link in the logs')
+  })
+
+  it('records a dropped delivery as handled when the queue is full', async () => {
+    const h = createAuthHarness({ deliveryLimits: { maxConcurrent: 1, maxPending: 1 } })
+    const neverSent = createEmailDispatcher({ sender: neverAnswers, logger: h.logs.logger, limits: { maxConcurrent: 1, maxPending: 1 } })
+    const module = createAuthModule({ store: h.store, email: neverAnswers, logger: h.logs.logger, delivery: neverSent, hasher: h.hasher, clock: h.clock, appOrigin: 'http://localhost:5173', legal: TEST_LEGAL, cookieSecure: false })
+    assert.equal(await module.registration.start({ ...ctx(h), email: EMAIL }), 'started')
+    assert.equal(await module.registration.start({ ...ctx(h), email: 'second@example.test' }), 'started')
+    const outcomes = h.logs.lines().filter((l) => l['msg'] === 'e-mail handed to delivery').map((l) => l['delivery'])
+    assert.deepEqual(outcomes, ['queued', 'dropped'])
+    assert.equal(h.store.intents.size, 2, 'the intent exists; the member can resend after the cooldown')
   })
 })
 

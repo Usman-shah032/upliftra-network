@@ -23,11 +23,22 @@ management API under `/api/v1/profile` (see "Profiles"). Phase 7G step D
 (15 December 2026) added the frontend profile editor, the personalised
 portal dashboard and the capability-gated portal routes (see
 `frontend/README.md`); no backend behaviour changed in step D. Phase 7G.2
-(15 December 2026) added profile pictures: migration 0009 (authored, **not
-applied**), an image pipeline on `sharp`, a Supabase Storage client, the
-three picture routes under `/api/v1/profile/me/picture` and the frontend
-picture editor (see "Profile pictures"). No live storage, bucket or
-credential exists yet; the owner's setup steps are listed there.
+(15-16 December 2026) added profile pictures: migration 0009 (applied by
+the owner and owner-verified, see "Migrations", "Applied state"), an
+image pipeline on `sharp`, a Supabase Storage client, the three picture
+routes under `/api/v1/profile/me/picture` and the frontend picture editor
+(see "Profile pictures"). The private bucket
+`upliftra-user-profile-pictures` exists in the Supabase project and the
+owner has exercised upload, retrieval, replacement and removal live
+(owner-confirmed, recorded outside this repository).
+
+The production foundation hardening of 16-17 December 2026 (offline,
+uncommitted until the owner authorises) pinned the production database
+identity to the existing Supabase project, made `NODE_ENV` and (in
+production) `TRUST_PROXY` explicit, taught the readiness probe to verify
+the application schema, bounded every HTTP connection, moved e-mail
+delivery off the request path into a bounded dispatcher, and corrected
+this documentation. See "Production foundation" below.
 
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
@@ -41,14 +52,44 @@ frontend integrates these endpoints.
 **Not available yet:** password change, account deactivation, role
 approval endpoints, public or member-visible profiles, discovery,
 retention and purge jobs, dashboards, the orphaned-object reconciliation
-worker (the procedure is owner-operated, see "Profile pictures"). Profile
-pictures exist in code but have never been exercised against live storage
-(migration 0009 unapplied, no bucket, no credential).
+worker (the procedure is owner-operated, see "Profile pictures").
 Capability-based authorization exists since Phase 7G step A (see
 "Authorization"), but no route other than `GET /me` uses it yet.
-A real e-mail provider (Resend, see "E-mail") exists since Phase 7F, but
-nothing here should be described as production-ready until the live
-verification has been done and finalised legal versions are configured.
+A real e-mail provider (Resend, see "E-mail") exists since Phase 7F.
+Nothing here should be described as deployed or launched: production
+deployment, hosting, DNS, credential rotation, legal finalisation and the
+public website copy remain owner-controlled tasks that are deferred (see
+"Production foundation").
+
+## Production foundation
+
+Owner decisions of 16 December 2026: the existing Supabase project is the
+**permanent production database foundation** (no separate production
+project; its data, nine applied migrations, fifteen tables, roles, grants
+and private Storage bucket are preserved); Resend stays the e-mail
+provider; local development continues against the same project; hosting,
+infrastructure, deployment, DNS and launch are deferred. Consequences for
+this backend:
+
+* **Production database identity is pinned, not shape-checked.**
+  `NODE_ENV=production` starts only against the exact host, port, database
+  and runtime role of that project AND the project reference listed in
+  `APPROVED_PRODUCTION_PROJECT_REFS` (`src/db/config.ts`). That list is
+  source code, never an environment variable; the owner approved the
+  reference `tiklnedqcwijklmzpsfh` on 17 December 2026 and it is the only
+  entry. Any other reference, however well formed, is refused by name. See
+  "Database variables".
+* `NODE_ENV` has no default and `TRUST_PROXY` must be stated in production
+  (see "Configuration" and "Reverse proxy").
+* `/ready` verifies the required application tables, not just connectivity
+  (see "Endpoints" and "Database layer").
+* Every HTTP connection has explicit bounds (see "Lifecycle").
+* Registration and password-recovery responses no longer wait for the
+  e-mail provider (see "E-mail", "Delivery").
+* The real production data in that project must never be used for
+  destructive or experimental testing: the offline suites run against fakes
+  and the owner-run integration tests target the isolated local database
+  only. Nothing in `npm test` contacts Supabase, Resend or any network.
 
 ## Commands
 
@@ -123,12 +164,12 @@ its default. Summary:
 
 | Variable | Default | Rule |
 |---|---|---|
-| `NODE_ENV` | `development` | `development`, `test` or `production` |
+| `NODE_ENV` | **none; required** | `development`, `test` or `production`; the server never assumes a mode (`npm run dev` and `npm start` read it from `backend/.env`, where `.env.example` sets `development`; `npm test` sets `test` itself) |
 | `PORT` | `5000` | integer 1-65535 |
 | `HOST` | `127.0.0.1` | bind address; loopback by default |
 | `APP_ORIGIN` | `http://localhost:5173` in development/test; **required in production** | exact origin, no credentials, path, query or trailing slash; **must be `https://` in production** |
 | `LOG_LEVEL` | `info` | pino level or `silent` |
-| `TRUST_PROXY` | `false` | `false` or a hop count; `true` is rejected |
+| `TRUST_PROXY` | `false` outside production; **required in production** | `false` (clients reach the API directly) or the exact number of trusted reverse-proxy hops as a positive integer (`0` means `false`); `true` is rejected everywhere. See "Reverse proxy". |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | 1000-120000 |
 | `LEGAL_TERMS_VERSION` | `2026-12-draft` outside production; **required in production** | 1-64 chars `[A-Za-z0-9._-]`, starting alphanumeric; a value containing `draft` is refused in production |
 | `LEGAL_PRIVACY_VERSION` | same as above | same rule |
@@ -152,6 +193,42 @@ origin is accepted only outside production and only for a loopback host
 (`localhost`, `127.0.0.1`, `[::1]`), where the attribute is omitted so the
 browser will store the cookie. Any other `http://` origin is a startup error.
 
+### Reverse proxy
+
+`TRUST_PROXY` is passed to Express as `trust proxy` and decides what
+`req.ip` means. Every rate limiter (`src/auth/rateLimit.ts`), the hashing
+admission control and the audit fields key on `req.ip`, so this value is a
+security boundary, not a convenience:
+
+* **`false`**: `req.ip` is the TCP peer. `X-Forwarded-For`,
+  `X-Forwarded-Proto` and `X-Forwarded-Host` are ignored entirely. Correct
+  when clients reach the API directly or when no proxy is trusted. Behind a
+  proxy it makes every client share the proxy's address, so the limiters
+  throttle everyone together: a denial of service, not a leak, and the
+  startup log warns about it in production.
+* **a hop count `n`**: Express trusts the last `n` addresses of
+  `X-Forwarded-For` (the ones added by your own proxies) and takes the
+  client from just before them. It must equal the number of proxies in
+  front of the API **that rewrite the header themselves**; one more and an
+  attacker chooses their own `req.ip` by sending a forged header, defeating
+  every per-client limit; one fewer and all clients share a proxy address
+  again.
+* **`true`** is refused at startup because it trusts the whole header,
+  which is attacker-controlled.
+
+Production therefore requires the value to be stated; no default is safe
+for an unknown topology, and this repository does not choose one because
+the hosting topology is deferred. When a topology is chosen, the owner must
+also ensure that (1) the proxy **replaces or sanitises** incoming
+`X-Forwarded-*` headers rather than appending blindly to a client-supplied
+one, (2) the backend port is reachable **only** from the proxy (firewall or
+private network), since a direct connection bypasses the proxy's header
+handling and its hop arithmetic, and (3) the proxy's upstream idle timeout
+stays below this server's 65 s keep-alive bound (see "Lifecycle"). The
+forwarded protocol is not used for the cookie `Secure` decision (that
+comes from `APP_ORIGIN`), so a wrong `X-Forwarded-Proto` cannot downgrade
+the cookie.
+
 ### Database variables
 
 Read by `src/db/config.ts`. All of the first six are required for
@@ -168,22 +245,33 @@ Read by `src/db/config.ts`. All of the first six are required for
 | `DATABASE_SSL_CA_PATH` | absolute path to a PEM CA certificate or bundle; required with `verify-full` |
 | `DATABASE_POOL_MAX` | 1-10; default 3 (cloud) or 2 (test) |
 
-The five values together must form one of two **approved runtime
+The five values together must form one of three **approved runtime
 identities**; anything else is rejected by variable name:
 
 | Identity | `NODE_ENV` | Host, port, database, user | TLS |
 |---|---|---|---|
-| cloud (development) | development | the Supabase Session Pooler host, 5432, `postgres`, `upliftra_app.<project-ref>` | `verify-full` with CA |
+| cloud (development) | development | the Supabase Session Pooler host, 5432, `postgres`, `upliftra_app.<project-ref>` (any well-formed reference) | `verify-full` with CA |
+| production | production | exactly `aws-1-ap-northeast-1.pooler.supabase.com`, 5432, `postgres`, `upliftra_app.<ref>` where `<ref>` is listed in `APPROVED_PRODUCTION_PROJECT_REFS` | `verify-full` with CA (`disable` never accepted) |
 | local-test | test | `127.0.0.1`, 5432, `upliftra_test`, `upliftra_test_user` | `disable` or `verify-full` |
 
-The provisioned Supabase project is the **development** environment. No
-production database identity has been approved, so `NODE_ENV=production`
-refuses to start regardless of the values supplied; a production identity
-will be added to the allowlist when one is provisioned. Administrator,
-migration and service roles can never be used by the running API. Passing
-validation proves the configuration names an approved identity; what the
-server actually grants is checked separately by the integration test
-against server-reported identity.
+The existing Supabase project is both the development environment and the
+approved permanent production foundation (owner decision, 16 December
+2026). Production is the development identity **pinned**: the host, port,
+database and role are constants in `src/db/config.ts`
+(`PRODUCTION_DATABASE_IDENTITY`), and the project reference must appear in
+`APPROVED_PRODUCTION_PROJECT_REFS` in the same module, which holds exactly
+the reference the owner approved on 17 December 2026
+(`tiklnedqcwijklmzpsfh`; part of the project URL, not a secret). A login
+for any other reference makes `NODE_ENV=production` refuse to start naming
+`DATABASE_USER` as the variable at fault, without echoing the reference it
+saw; were the list ever empty, production would fail closed with an
+explicit message. A cloud identity that merely has the right
+shape, a local identity, `DATABASE_SSL_MODE=disable`, an administrator,
+migration or service role, or any ambient `PG*`/`DATABASE_URL` variable is
+refused in production exactly as before; none of the checks below was
+relaxed. Passing validation proves the configuration names an approved
+identity; what the server actually grants is checked separately by the
+integration test against server-reported identity.
 
 **Ambient configuration is rejected.** node-postgres reads `PG*` variables
 for any option left unset and accepts connection strings that override
@@ -207,7 +295,7 @@ administrator credentials never go in either file: the API cannot use them.
 | Method and path | Purpose |
 |---|---|
 | `GET /health` | Liveness: `200 { "success": true, "message": "Upliftra Network API is running." }`. It proves the process serves HTTP and nothing more; it never touches the database. |
-| `GET /ready` | Readiness: one bounded `SELECT 1` through the managed pool. `200 {"status":"ready","checks":{"database":"ok"}}` on success; `503` with the standard error body and code `NOT_READY` when the check fails, times out (2 s), the server is shutting down, or no database is attached. Both responses carry `Cache-Control: no-store` and never include host, user, version, SQL or exception text. |
+| `GET /ready` | Readiness: one bounded, read-only catalogue query through the managed pool that answers every privilege the runtime role needs according to the privilege matrix: `USAGE` on schema `upliftra`, table-level SELECT/INSERT/DELETE and column-level INSERT/UPDATE on the fourteen runtime-accessible tables (`src/db/pool.ts`, `READINESS_REQUIRED_CHECKS`, 91 checks). `200 {"status":"ready","checks":{"database":"ok"}}` only when every object exists and every privilege is held; `503` with the standard error body and code `NOT_READY` when the query fails, the schema, a table, a column or a privilege is missing (the names are logged, never answered), the check times out (2 s), the server is shutting down, or no database is attached. Both responses carry `Cache-Control: no-store` and never include host, user, version, SQL or exception text. |
 | `/api/v1/auth/*` | Authentication (Phase 7C); see the table in "Authentication" below. |
 | `/api/v1/profile/*` | The signed-in member's own profile (Phase 7G step C); see the table in "Profiles" below. |
 | `/api/v1/*` | Every other path returns the JSON 404 below. |
@@ -385,6 +473,36 @@ diagnostic fields, while the client still gets the same `202`. There is no
 fallback from one provider to another: a Resend failure is a logged failure,
 never a message silently written to the outbox.
 
+**Delivery** (`dispatcher.ts`). The hand-off is to a bounded in-process
+dispatcher, not to the provider directly, and the request does not wait
+for the provider. Before this change the registration-start and
+password-recovery responses were identical for every address but took
+longer for an address that triggered a message (up to two 10 s Resend
+attempts), so the response time revealed whether an address was
+registered. Now `enqueue` returns synchronously whether or not a message
+is involved. The dispatcher runs at most 2 sends at once, holds at most 64
+waiting messages, logs every outcome (`e-mail delivered`, `e-mail delivery
+failed` through the safe serializer, `e-mail not queued` with the reason
+`queue_full` or `draining`), never rejects, and is drained explicitly at
+shutdown within `SHUTDOWN_TIMEOUT_MS`: intake closes only once the HTTP
+server has closed, so a request that completes during the HTTP drain
+still hands its message over; queued and in-flight messages then get the
+remaining budget alongside the pool close, and what is still pending at
+the deadline is counted as `abandoned` and treated like a forced close
+(exit code 1); abandoned queued messages are discarded from memory at that
+moment rather than kept until the process ends, while sends already in
+flight settle on the provider client's own timeout. A sender that throws
+synchronously is handled exactly like a rejected send. A dropped
+message is recovered the same way as a failed one: the member requests a
+new link after the cooldown. There is no durable queue: a process crash
+loses what was in flight, exactly as it did before, when the response was
+already sent. **This is not a claim of full timing-enumeration
+resistance**: the database work before the hand-off still differs between
+a known and an unknown address (a token is generated and stored only for a
+known one), a difference of local work in the same process rather than a
+network round trip. Closing that gap safely would need constant-work
+store paths; it is recorded as a residual risk for separate approval.
+
 **Templates** (`templates.ts`, `html.ts`): registration and password reset
 share one branded layout built from the frontend design tokens (navy header
 with the wordmark and the tagline *Learn. Connect. Grow.*, a single
@@ -430,9 +548,10 @@ reports `emailProvider: "resend"` and nothing else about the configuration.
 **Limitations.** Acceptance by the Resend API (`200` with an `id`) means the
 message was queued; it does not guarantee delivery to the inbox (bounces,
 spam filtering and provider-side delays are only visible in the Resend
-dashboard). Delivery happens after the transaction committed, so a failure
-cannot undo the issued token: the client still receives `202`, the attempt
-is logged, and the person recovers by requesting a new link (registration:
+dashboard). Delivery happens after the transaction committed and after the
+response was sent, so a failure cannot undo the issued token: the client
+has already received `202`, the attempt is logged, and the person recovers
+by requesting a new link (registration:
 after the 60-second cooldown, within the 5-link budget; password reset: a
 new request supersedes the previous token). A timeout or malformed answer
 leaves the outcome unknown; the next request issues a fresh token and a
@@ -585,7 +704,7 @@ no profile flow has yet been exercised live (pending).
 
 One picture per member, stored as a private object in Supabase Storage
 and described by one row in `upliftra.profile_pictures` (migration 0009,
-**authored and offline-verified, not applied**). The bytes never enter
+applied by the owner and owner-verified). The bytes never enter
 the database and no storage URL, bucket name, object key or credential
 ever reaches the browser: every avatar loads from the backend route
 above, which streams the bytes with the cookie session.
@@ -771,19 +890,22 @@ second line behind the pipeline's. Pictures are served through the
 backend with `no-store`, so each avatar render is one authenticated
 request; there is no CDN and no caching by design in this phase.
 
-**Owner setup for live use** (nothing below has been done). First, and
-**before this backend is started anywhere against the cloud database**,
-apply migration 0009 through the Supabase SQL Editor after review (see
-"Migrations"): `POST /auth/login`, `GET /auth/me`, `GET /profile/me` and
+**Owner setup for live use** (done by the owner, December 2026;
+owner-confirmed, recorded outside this repository). Migration 0009 was
+applied through the Supabase SQL Editor after review (see "Migrations"):
+`POST /auth/login`, `GET /auth/me`, `GET /profile/me` and
 `PATCH /profile/me` all read `upliftra.profile_pictures` on every call,
-whatever `STORAGE_PROVIDER` is set to, so a backend built from this
-revision answers 500 to every sign-in until the table exists. Then create the private bucket `profile-pictures` with a 512 KB
-file-size limit and `image/jpeg` as the only allowed MIME type; create a
-secret API key (`sb_secret_...`) named for this backend (a project-wide
-credential, see "Residual risks"); set the four
-`STORAGE_*` / `SUPABASE_STORAGE_*` variables in `backend/.env`; then
-exercise upload, retrieval, replacement and removal live and record the
-result. Until then every picture route answers 503 `STORAGE_UNAVAILABLE`.
+whatever `STORAGE_PROVIDER` is set to, so the table must exist before this
+backend is started against any database (the readiness probe now reports
+503 instead of letting such a backend be marked healthy). The private
+bucket `upliftra-user-profile-pictures` was created with a 512 KB
+file-size limit and `image/jpeg` as the only allowed MIME type; a secret
+API key (`sb_secret_...`) named for this backend exists (a project-wide
+credential, see "Residual risks"); the four
+`STORAGE_*` / `SUPABASE_STORAGE_*` variables are set in the owner's local
+`backend/.env`; upload, retrieval, replacement and removal were exercised
+live. With `STORAGE_PROVIDER=none` every picture route still answers 503
+`STORAGE_UNAVAILABLE`.
 
 **What the offline tests prove.** `tests/storage-config.test.ts` (the
 four variables, every rule, no value in any message),
@@ -919,11 +1041,11 @@ not from the log.
 | Driver and ORM | node-postgres `Pool` created by `src/db/pool.ts` from the validated config; Drizzle (`drizzle-orm/node-postgres`) initialised over the same pool. One pool per process; nothing connects on import or construction. |
 | TLS (`src/db/tls.ts`) | The CA file is read once at startup, every PEM block must parse as an X.509 certificate (bundles allowed), and the pool gets `{ ca, rejectUnauthorized: true, servername: host }`. No connection string is ever built, so no `sslmode` parameter can override this. Unencrypted TCP exists only for the local-test identity. Live handshake behaviour is verified by the owner-run integration steps, not offline. |
 | Pool defaults | `max` 3 (cloud, Supabase Free quota) or 2 (test); connect timeout 5 s; server `statement_timeout` 5 s and client `query_timeout` 5 s; idle timeout 30 s; `application_name` `upliftra-api`; no retries; no query logging. |
-| Readiness probe | Exactly one underlying operation (acquire, `SELECT 1`, release) exists at a time. Every `/ready` request attaches to it and races it against its own 2 s deadline, so a request that times out returns 503 while the operation finishes on its own and the next request attaches to that same operation rather than acquiring another client. Pool acquisitions therefore never accumulate, results are never cached, and once the operation settles the next request starts a fresh one. The operation itself is bounded by pg's connect timeout, the server `statement_timeout` and the client `query_timeout`; a failed or timed-out query releases the client with an error so the pool destroys it. node-postgres has no cancellation API; whether the server actually stops an abandoned statement depends on `statement_timeout` and is not verified offline. |
+| Readiness probe | One read-only statement over `pg_catalog` (`pg_namespace`, `pg_class`, `pg_attribute`, `has_schema_privilege`, `has_table_privilege`, `has_column_privilege`) that answers every positive requirement of the privilege matrix for the current role: schema `USAGE`, table-level SELECT, INSERT (where the matrix says all columns) and DELETE, and column-level INSERT and UPDATE for exactly the listed columns (table-level UPDATE is never granted and never required); `schema_migrations` is excluded. Every name is a constant of the backend validated as a plain identifier and compiled into the statement, never input; a missing schema, table or column answers NULL instead of raising, so the probe always gets a verdict. A reachable database with any gap is **not ready** (logged as `schema`, `missingTables`, `missingColumns`, `missingPrivileges` at warn once per verdict and at debug while it repeats, since readiness is polled; a result the probe cannot parse also counts as not ready) and the connection, which is healthy, goes back to the pool. Exactly one underlying operation (acquire, query, compare, release) exists at a time. **Limits:** readiness proves that the objects and privileges the API needs exist for its own role at that moment; it is not a schema-integrity check (no columns types, constraints, indexes, checksums or migration history: the runtime role cannot read `schema_migrations`), not a security audit (it does not verify that forbidden privileges are absent, that row security is off, or who owns the tables; that is the migrator-role verification under "Verifying the applied schema"), and not a data check. | Every `/ready` request attaches to it and races it against its own 2 s deadline, so a request that times out returns 503 while the operation finishes on its own and the next request attaches to that same operation rather than acquiring another client. Pool acquisitions therefore never accumulate, results are never cached, and once the operation settles the next request starts a fresh one. The operation itself is bounded by pg's connect timeout, the server `statement_timeout` and the client `query_timeout`; a failed or timed-out query releases the client with an error so the pool destroys it. node-postgres has no cancellation API; whether the server actually stops an abandoned statement depends on `statement_timeout` and is not verified offline. |
 | Shutdown | `SHUTDOWN_TIMEOUT_MS` is the single overall deadline. HTTP drain gets the deadline minus a reserve (2 s at most, a quarter of the deadline at most); the pool then gets only what the HTTP phase left, with a hard stop at that remainder, and reports `forced` honestly if it could not drain. Total duration never exceeds the deadline by more than timer scheduling jitter (tested at 150 ms tolerance). Shutdown is deduplicated, and a startup failure after pool creation closes the pool before exit. |
 | Diagnostics | Database errors go through the same safe serializer: `kind: "database"` plus a SQLSTATE from a closed allowlist (authentication, privilege, connection, timeout and shutdown codes). `message`, `detail`, `hint`, `where`, `query`, parameters, pool options and credentials are never logged. |
 | Versions | Supabase runs PostgreSQL 17; the local test server is PostgreSQL 18. Keep SQL and features within PostgreSQL 17. |
-| Schema | Fourteen tables in the private schema `upliftra`, defined by eight plain-SQL migrations under `db/migrations/` (authoritative, owner-executed; 0001 to 0008 applied by the owner through the Supabase SQL Editor) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
+| Schema | Fifteen tables in the private schema `upliftra`, defined by nine plain-SQL migrations under `db/migrations/` (authoritative, owner-executed; 0001 to 0009 applied by the owner through the Supabase SQL Editor and owner-verified) and mirrored by the Drizzle modules under `src/db/schema/` for typing only. No migration tool is installed: `drizzle-kit` was evaluated and set aside because its current release pulls a vulnerable esbuild through `@esbuild-kit`; migrations are hand-written SQL with an external checksum journal (see "Migrations"). |
 | Diagnostics (schema) | SQLSTATE 23505, 23503, 23514, 40001 and 40P01 are on the allowlist; `classifyDatabaseError()` adds the constraint name and table only when the name is one the migrations created. |
 
 ### Owner-run integration test
@@ -938,7 +1060,10 @@ local-test identity, then connects and verifies server-reported identity
 = `upliftra_test_user`, `current_schema()` exactly `upliftra`,
 `inet_server_addr()` = `127.0.0.1`, `inet_server_port()` = 5432, schema
 `USAGE` granted and `CREATE` not granted) before running `SELECT 1` through
-Drizzle and through the readiness probe, and finally closes the pool. It is
+Drizzle and the schema-verifying readiness probe (which now requires all
+nine migrations to be applied to the local test database with the matrix
+grants; an incomplete local schema fails this step by design), and finally
+closes the pool. It is
 read-only and never contacts Supabase. Any failure is reported as the step
 name plus safe diagnostic fields; driver messages, connection details and
 stacks are never printed.
@@ -948,9 +1073,8 @@ stacks are never printed.
 Status: migrations 0001 to 0008 (the nine account tables and the five
 profile tables) have been applied by the owner to the cloud project through
 the Supabase SQL Editor (owner-confirmed; 0001 to 0007 earlier, 0008 on
-14 December 2026; see "Migrations", "Applied state"). Migration 0009
-(`profile_pictures`, Phase 7G.2) is authored and offline-verified but
-**not applied**. Applying a migration
+14 December 2026, 0009 (`profile_pictures`, Phase 7G.2) afterwards and
+owner-verified; see "Migrations", "Applied state"). Applying a migration
 is an owner-executed step with its own approval. The SQL under `db/migrations/` is
 authoritative; the Drizzle modules under `src/db/schema/` are a typed mirror
 that the offline tests compare with the SQL text. Textual agreement is
@@ -996,7 +1120,7 @@ asserting the intended state rather than assuming it.
 | `profile_experience` (0008) | At most 30 per account: `position` (0-29), `organization`, `title` (1-160), `location`, `start_year` and `start_month`, `end_year` and `end_month` (both or neither, not before the start), `is_current`, `description` (1-2000). | Same pattern as education. |
 | `profile_skills` (0008) | At most 50 per account: PK `(account_id, skill_key)` with `skill_key` `COLLATE "C"` (the canonical key the application derives), `skill` (display label, 1-60), `level` (beginner, intermediate, advanced, expert, optional), `position` (0-49). | Runtime role: SELECT, INSERT, DELETE; no UPDATE at all (the list is replaced as a whole). |
 | `profile_achievements` (0008) | At most 30 per account: `position` (0-29), `kind` (qualification, certification, award, publication, other), `title` (1-160), `issuer`, `issued_year` and optional `issued_month`, `description` (1-1000). No credential URL (deferred). | Same pattern as education. |
-| `profile_pictures` (0009, **unapplied**) | Picture metadata, one row per account (`account_id` PK and FK, cascade): `version` (`^[0-9a-f]{32}$`), `object_key` (unique; CHECK `= account_id::text || '/' || version || '.jpg'`), `content_type` (CHECK `= 'image/jpeg'`), `byte_size` (1 to 524288), `width` and `height` (CHECK `= 256`), `created_at`, `updated_at` (`>= created_at`). The bytes live in private object storage, never here. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at`; never `content_type`, `account_id`, `created_at`. |
+| `profile_pictures` (0009) | Picture metadata, one row per account (`account_id` PK and FK, cascade): `version` (`^[0-9a-f]{32}$`), `object_key` (unique; CHECK `= account_id::text || '/' || version || '.jpg'`), `content_type` (CHECK `= 'image/jpeg'`), `byte_size` (1 to 524288), `width` and `height` (CHECK `= 256`), `created_at`, `updated_at` (`>= created_at`). The bytes live in private object storage, never here. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at`; never `content_type`, `account_id`, `created_at`. |
 
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
@@ -1170,7 +1294,7 @@ in `npm run test:db:schema`:
 | `profile_experience` (0008) | yes | yes | `position`, `organization`, `title`, `location`, `start_year`, `start_month`, `end_year`, `end_month`, `is_current`, `description`, `updated_at` | yes |
 | `profile_skills` (0008) | yes | yes | no | yes |
 | `profile_achievements` (0008) | yes | yes | `position`, `kind`, `title`, `issuer`, `issued_year`, `issued_month`, `description`, `updated_at` | yes |
-| `profile_pictures` (0009, unapplied) | yes | yes | `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at` | yes |
+| `profile_pictures` (0009) | yes | yes | `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at` | yes |
 
 No runtime path may change an address (`email`) or its verification
 (`email_verified_at`); an email-change flow needs its own design and
@@ -1339,14 +1463,16 @@ Nine plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0006_account_events.sql` | `account_events`, `idx_account_events_account_time` | INSERT only |
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
 | `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
-| `0009_profile_pictures.sql` | `profile_pictures`, the unique `profile_pictures_object_key_key` index (**authored 15 December 2026, not applied**) | see matrix |
+| `0009_profile_pictures.sql` | `profile_pictures`, the unique `profile_pictures_object_key_key` index (authored 15 December 2026) | see matrix |
 
-Applied state (owner-confirmed): 0001 to 0008 are applied to the cloud
-project; 0009 is **not** applied anywhere (no environment has run it, and
-the owner has not been asked to). A backend built from this revision must
-not be started against a database without it: the auth and profile reads
-query `profile_pictures` on every call (see "Profile pictures", "Owner
-setup for live use"). The owner applied 0008 manually through the Supabase SQL Editor on
+Applied state (owner-confirmed): all nine migrations, 0001 to 0009, are
+applied to the cloud project, which now holds fifteen tables; 0009 was
+applied by the owner through the Supabase SQL Editor after 0008 and
+verified (the details are recorded outside this repository). A backend
+built from this revision must not be started against a database without
+0009: the auth and profile reads query `profile_pictures` on every call,
+and `/ready` reports 503 until the table exists (see "Profile pictures",
+"Owner setup for live use"). The owner applied 0008 manually through the Supabase SQL Editor on
 14 December 2026 (recorded in the Supabase migration history at
 15:23:36.535508 UTC) and verified afterwards, with the final row-security
 correction verification received on 15 December 2026 (Pakistan time):
@@ -1385,7 +1511,7 @@ offline, including that 0009's guard reads exactly 0008's declared end
 state and that its matrix lines are 0008's, byte for byte.
 
 The email-first correction and the final SQL security review (both
-8 December 2026) were integrated into this unapplied sequence rather than
+8 December 2026) were integrated into the then-unapplied sequence rather than
 added as corrective migrations. The security review changed the shared
 preamble and precondition block, so all seven digests changed, 0001
 included; the digests of every earlier review package are superseded and
@@ -1746,6 +1872,24 @@ listening; importing it has no side effects, and the database probe is
 injected rather than created. `src/server.ts` binds a port and returns a
 `shutdown()` that stops accepting connections, lets in-flight requests
 finish, closes resources and reports whether any phase was forced.
+
+**Connection bounds** (`HTTP_SERVER_TIMEOUTS` in `src/server.ts`, logged
+at `server listening`). Node's defaults (5 s keep-alive, 5 min request,
+no socket inactivity limit, 30 s enforcement interval) are replaced by
+explicit values: keep-alive 65 s, request head 66 s (408 then close),
+whole request 70 s, socket inactivity 120 s, enforcement every 5 s. The
+upload route keeps its own stricter 30 s absolute body deadline inside
+those bounds, so slow-client protection is tightened, never weakened. The
+keep-alive bound is deliberately longer than the 60 s idle timeout common
+to reverse proxies and load balancers, so that the proxy closes idle
+upstream connections first and no request lands on a socket this server
+is closing; **a future reverse proxy must keep its upstream idle timeout
+below 65 s and its request/read timeout at or below 70 s**, or these
+values must be raised together (the server refuses a head bound at or
+below the keep-alive bound, or a request bound below the head bound). The
+e-mail dispatcher is drained after the HTTP server has closed, alongside
+the pool close and within the same `SHUTDOWN_TIMEOUT_MS` (see "E-mail",
+"Delivery").
 `src/index.ts` is the process entry: it validates the application and
 database configuration from the process environment (never from a file),
 builds the pool (no connection), starts the server and shuts down on
@@ -1809,9 +1953,10 @@ src/
   auth/store.drizzle.ts Drizzle implementation: transactions, locks, outcome mapping
   auth/services.ts      registration, session and password-reset services
   auth/config.ts        LEGAL_* parsing and the cookie Secure rule
-  auth/module.ts        wires store, hasher, e-mail, limiters into one AuthModule
+  auth/module.ts        wires store, hasher, e-mail dispatcher, limiters into one AuthModule
   auth/workLimiter.ts   admission control for hashing
-  email/                EmailSender interface, fake, file outbox, templates, EMAIL_* parsing
+  email/                EmailSender interface, fake, file outbox, templates, EMAIL_* parsing,
+                        bounded background dispatcher (dispatcher.ts)
   middleware/authenticate.ts
                         resolves the cookie into res.locals.auth; requireAuthenticated
   lib/clock.ts          injectable clock (manual clock in tests)
@@ -1821,7 +1966,7 @@ src/
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point
-db/migrations/          0001..0009 plain-SQL migrations + journal.json (authoritative schema; 0001-0008 applied, 0009 authored and unapplied)
+db/migrations/          0001..0009 plain-SQL migrations + journal.json (authoritative schema; all nine applied and owner-verified)
 tests/                  offline node:test + supertest suites
                         (db-schema, db-migrations, errors-database cover Phase 7B3-B;
                         auth-*, email cover Phase 7C; profile-* cover Phase 7G step C;

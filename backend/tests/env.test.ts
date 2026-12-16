@@ -9,9 +9,12 @@ import {
   parseEnv,
 } from '../src/config/env.js'
 
+const DEV = { NODE_ENV: 'development' } as const
+
+/** Parses with an explicit development mode unless the case supplies its own. */
 function failure(source: Record<string, string | undefined>): EnvValidationError {
   try {
-    parseEnv(source)
+    parseEnv({ ...DEV, ...source })
   } catch (error) {
     if (error instanceof EnvValidationError) return error
     throw error
@@ -24,8 +27,26 @@ function variables(error: EnvValidationError): string[] {
 }
 
 describe('parseEnv', () => {
-  it('applies development defaults when nothing is supplied', () => {
-    const config = parseEnv({})
+  it('requires NODE_ENV instead of assuming development', () => {
+    const missing = (source: Record<string, string | undefined>) => {
+      try {
+        parseEnv(source)
+      } catch (error) {
+        if (error instanceof EnvValidationError) return error
+        throw error
+      }
+      assert.fail('expected parseEnv to throw EnvValidationError')
+    }
+    for (const source of [{}, { NODE_ENV: '' }, { NODE_ENV: '   ' }, { PORT: '5000', APP_ORIGIN: 'http://localhost:5173' }]) {
+      const error = missing(source)
+      assert.deepEqual(variables(error), ['NODE_ENV'], JSON.stringify(source))
+      assert.match(error.issues[0]!.message, /is required \(development, test, production\)/)
+    }
+    assert.match(missing({ NODE_ENV: 'staging' }).issues[0]!.message, /must be one of development, test, production/)
+  })
+
+  it('applies development defaults once the mode is explicit', () => {
+    const config = parseEnv({ NODE_ENV: 'development' })
     assert.deepEqual(config, {
       nodeEnv: 'development',
       host: DEFAULT_HOST,
@@ -59,7 +80,7 @@ describe('parseEnv', () => {
   })
 
   it('treats empty strings as unset and ignores unrelated variables', () => {
-    const config = parseEnv({ PORT: '', LOG_LEVEL: '  ', DATABASE_URL: 'postgres://ignored', UNRELATED: 'x' })
+    const config = parseEnv({ ...DEV, PORT: '', LOG_LEVEL: '  ', DATABASE_URL: 'postgres://ignored', UNRELATED: 'x' })
     assert.equal(config.port, DEFAULT_PORT)
     assert.equal(config.logLevel, 'info')
   })
@@ -95,10 +116,10 @@ describe('parseEnv', () => {
   })
 
   it('requires an https origin in production and allows http origins elsewhere', () => {
-    const error = failure({ NODE_ENV: 'production', APP_ORIGIN: 'http://app.example.test' })
+    const error = failure({ NODE_ENV: 'production', APP_ORIGIN: 'http://app.example.test', TRUST_PROXY: '1' })
     assert.deepEqual(variables(error), ['APP_ORIGIN'])
     assert.match(error.issues[0]!.message, /https origin in production/)
-    assert.equal(parseEnv({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.test' }).appOrigin, 'https://app.example.test')
+    assert.equal(parseEnv({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.test', TRUST_PROXY: '1' }).appOrigin, 'https://app.example.test')
     assert.equal(parseEnv({ NODE_ENV: 'development', APP_ORIGIN: 'http://127.0.0.1:5173' }).appOrigin, 'http://127.0.0.1:5173')
     assert.equal(parseEnv({ NODE_ENV: 'test', APP_ORIGIN: 'http://[::1]:5173' }).appOrigin, 'http://[::1]:5173')
   })
@@ -110,19 +131,39 @@ describe('parseEnv', () => {
   })
 
   it('requires APP_ORIGIN in production instead of falling back to the development origin', () => {
-    const error = failure({ NODE_ENV: 'production' })
+    const error = failure({ NODE_ENV: 'production', TRUST_PROXY: '1' })
     assert.deepEqual(variables(error), ['APP_ORIGIN'])
     assert.match(error.issues[0]!.message, /required in production/)
-    assert.doesNotThrow(() => parseEnv({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.test' }))
+    assert.doesNotThrow(() => parseEnv({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.test', TRUST_PROXY: '1' }))
   })
 
   it('accepts only explicit trusted-proxy hop counts', () => {
-    assert.equal(parseEnv({ TRUST_PROXY: 'false' }).trustProxy, false)
-    assert.equal(parseEnv({ TRUST_PROXY: '0' }).trustProxy, false)
-    assert.equal(parseEnv({ TRUST_PROXY: '2' }).trustProxy, 2)
+    assert.equal(parseEnv({ ...DEV, TRUST_PROXY: 'false' }).trustProxy, false)
+    assert.equal(parseEnv({ ...DEV, TRUST_PROXY: '0' }).trustProxy, false)
+    assert.equal(parseEnv({ ...DEV, TRUST_PROXY: '2' }).trustProxy, 2)
     for (const TRUST_PROXY of ['true', 'yes', '1.5', 'loopback', '-1']) {
       assert.deepEqual(variables(failure({ TRUST_PROXY })), ['TRUST_PROXY'], TRUST_PROXY)
     }
+  })
+
+  it('requires TRUST_PROXY to be stated in production and keeps the default elsewhere', () => {
+    const PROD = { NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.test' }
+    const error = failure(PROD)
+    assert.deepEqual(variables(error), ['TRUST_PROXY'])
+    assert.match(error.issues[0]!.message, /must be set explicitly in production/)
+    assert.match(error.issues[0]!.message, /exact number of trusted reverse-proxy hops/)
+    assert.deepEqual(variables(failure({ ...PROD, TRUST_PROXY: '' })), ['TRUST_PROXY'], 'an empty value counts as unset')
+    assert.equal(parseEnv({ ...PROD, TRUST_PROXY: 'false' }).trustProxy, false, 'a direct topology is an explicit choice')
+    assert.equal(parseEnv({ ...PROD, TRUST_PROXY: '1' }).trustProxy, 1)
+    assert.equal(parseEnv({ ...PROD, TRUST_PROXY: '2' }).trustProxy, 2)
+    assert.deepEqual(variables(failure({ ...PROD, TRUST_PROXY: 'true' })), ['TRUST_PROXY'], 'unrestricted trust stays refused')
+    assert.equal(parseEnv({ NODE_ENV: 'development' }).trustProxy, false)
+    assert.equal(parseEnv({ NODE_ENV: 'test' }).trustProxy, false)
+  })
+
+  it('reports every missing production value together', () => {
+    const error = failure({ NODE_ENV: 'production' })
+    assert.deepEqual(variables(error), ['APP_ORIGIN', 'TRUST_PROXY'])
   })
 
   it('bounds the shutdown timeout', () => {

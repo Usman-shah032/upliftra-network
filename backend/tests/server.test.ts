@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { rmSync } from 'node:fs'
-import { createServer } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { after, before, describe, it } from 'node:test'
-import { startServer } from '../src/server.js'
+import express from 'express'
+import { createEmailDispatcher } from '../src/email/dispatcher.js'
+import { createFakeEmailSender } from '../src/email/fake.js'
+import { HTTP_SERVER_TIMEOUTS, resolveTimeouts, startServer } from '../src/server.js'
 import {
   captureLogs,
   CHILD_DATABASE_ENV,
@@ -94,6 +97,158 @@ describe('startServer', () => {
     assert.deepEqual(result, { forced: true })
     assert.equal(await hanging, 'rejected')
     assert.ok(logs.lines().some((l) => l['msg'] === 'shutdown forced after timeout'))
+  })
+
+  it('applies explicit, bounded connection timeouts and reports them', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const running = await startServer({ app, logger: logs.logger, host: '127.0.0.1', port: 0, shutdownTimeoutMs: 1000 })
+    try {
+      assert.deepEqual(HTTP_SERVER_TIMEOUTS, { keepAliveMs: 65_000, headersMs: 66_000, requestMs: 70_000, socketIdleMs: 120_000, connectionsCheckIntervalMs: 5_000 })
+      assert.equal(running.server.keepAliveTimeout, 65_000)
+      assert.equal(running.server.headersTimeout, 66_000)
+      assert.equal(running.server.requestTimeout, 70_000)
+      assert.equal(running.server.timeout, 120_000)
+      assert.ok(HTTP_SERVER_TIMEOUTS.requestMs > 30_000, 'the upload body deadline (30 s) stays the stricter, inner bound')
+      assert.ok(HTTP_SERVER_TIMEOUTS.requestMs < 300_000, 'tighter than Node\'s 5 min default')
+      assert.ok(HTTP_SERVER_TIMEOUTS.keepAliveMs > 60_000, 'longer than the usual 60 s proxy idle timeout')
+      const line = logs.lines().find((l) => l['msg'] === 'server listening')
+      assert.deepEqual(line?.['timeouts'], HTTP_SERVER_TIMEOUTS)
+    } finally {
+      await running.shutdown('test')
+    }
+  })
+
+  it('refuses timeout overrides that would disable a bound or invert keep-alive and headers', () => {
+    assert.deepEqual(resolveTimeouts(undefined), HTTP_SERVER_TIMEOUTS)
+    assert.equal(resolveTimeouts({ keepAliveMs: 100, headersMs: 200, requestMs: 250 }).requestMs, 250)
+    assert.throws(() => resolveTimeouts({ requestMs: 0 }), RangeError)
+    assert.throws(() => resolveTimeouts({ socketIdleMs: -1 }), RangeError)
+    assert.throws(() => resolveTimeouts({ headersMs: 1.5 }), RangeError)
+    assert.throws(() => resolveTimeouts({ keepAliveMs: 70_000, headersMs: 70_000 }), /headersMs must exceed keepAliveMs/)
+    assert.throws(() => resolveTimeouts({ requestMs: 65_999 }), /requestMs must be at least headersMs/)
+  })
+
+  it('closes a client that never finishes sending its request head', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const running = await startServer({
+      app,
+      logger: logs.logger,
+      host: '127.0.0.1',
+      port: 0,
+      shutdownTimeoutMs: 1000,
+      timeouts: { keepAliveMs: 150, headersMs: 200, requestMs: 200, socketIdleMs: 5_000, connectionsCheckIntervalMs: 25 },
+    })
+    try {
+      const started = Date.now()
+      const outcome = await new Promise<{ closed: boolean; response: string }>((resolve, reject) => {
+        let response = ''
+        const socket = connect(running.port, '127.0.0.1', () => {
+          socket.write('GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ')
+        })
+        socket.on('data', (chunk) => {
+          response += chunk.toString()
+        })
+        socket.on('close', () => resolve({ closed: true, response }))
+        socket.on('error', reject)
+        setTimeout(() => {
+          socket.destroy()
+          resolve({ closed: false, response })
+        }, 3_000).unref()
+      })
+      assert.equal(outcome.closed, true, 'the slow client must be disconnected')
+      assert.ok(Date.now() - started < 2_000, 'disconnection must follow the headers bound closely')
+      assert.match(outcome.response, /^HTTP\/1\.1 408 /)
+    } finally {
+      await running.shutdown('test')
+    }
+  })
+
+  it('closes an idle keep-alive connection after the keep-alive bound', async () => {
+    const { app } = createTestApp()
+    const logs = captureLogs()
+    const running = await startServer({
+      app,
+      logger: logs.logger,
+      host: '127.0.0.1',
+      port: 0,
+      shutdownTimeoutMs: 1000,
+      timeouts: { keepAliveMs: 150, headersMs: 200, requestMs: 2_000, socketIdleMs: 5_000, connectionsCheckIntervalMs: 25 },
+    })
+    try {
+      const started = Date.now()
+      const outcome = await new Promise<{ closedAfterMs: number; response: string }>((resolve, reject) => {
+        let response = ''
+        const socket = connect(running.port, '127.0.0.1', () => {
+          socket.write('GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n')
+        })
+        socket.on('data', (chunk) => {
+          response += chunk.toString()
+        })
+        socket.on('close', () => resolve({ closedAfterMs: Date.now() - started, response }))
+        socket.on('error', reject)
+        setTimeout(() => {
+          socket.destroy()
+          reject(new Error('idle keep-alive connection was not closed'))
+        }, 3_000).unref()
+      })
+      assert.match(outcome.response, /^HTTP\/1\.1 200 /, 'the request itself was answered before the idle close')
+      assert.ok(outcome.closedAfterMs >= 100 && outcome.closedAfterMs < 2_000, `closed after ${outcome.closedAfterMs} ms`)
+    } finally {
+      await running.shutdown('test')
+    }
+  })
+
+  it('lets a request that completes during the HTTP drain hand its e-mail over, then drains delivery with the pool', async () => {
+    // Mirrors src/index.ts: the dispatcher is drained inside closeResources,
+    // i.e. only after the HTTP server has closed, so intake stays open for
+    // every request the drain lets finish.
+    const logs = captureLogs()
+    const sender = createFakeEmailSender()
+    const dispatcher = createEmailDispatcher({ sender, logger: logs.logger })
+    const outcomes: string[] = []
+    const app = express()
+    app.get('/slow', (_req, res) => {
+      setTimeout(() => {
+        outcomes.push(dispatcher.enqueue({ kind: 'registration', to: 'member@example.test', subject: 'dummy', text: 'dummy #t=dummy-token' }, { operation: 'auth.register.email', log: logs.logger }))
+        res.status(202).json({ accepted: true })
+      }, 120)
+    })
+    let resourcesClosedAt: number | undefined
+    const running = await startServer({
+      app,
+      logger: logs.logger,
+      host: '127.0.0.1',
+      port: 0,
+      shutdownTimeoutMs: 2_000,
+      closeResources: async (budgetMs) => {
+        resourcesClosedAt = Date.now()
+        const drained = await dispatcher.drain(budgetMs)
+        return { forced: drained.forced }
+      },
+    })
+    const response = new Promise<number>((resolve, reject) => {
+      const socket = connect(running.port, '127.0.0.1', () => {
+        socket.write('GET /slow HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n')
+      })
+      let head = ''
+      socket.on('data', (chunk) => {
+        head += chunk.toString()
+      })
+      socket.on('close', () => resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(head)?.[1])))
+      socket.on('error', reject)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const shutdownStartedAt = Date.now()
+    const result = await running.shutdown('test')
+    assert.equal(await response, 202, 'the in-flight request finished during the drain')
+    assert.deepEqual(outcomes, ['queued'], 'intake was still open when the request completed')
+    assert.equal(sender.sent.length, 1, 'the message was delivered before shutdown completed')
+    assert.equal(result.forced, false)
+    assert.ok(resourcesClosedAt !== undefined && resourcesClosedAt - shutdownStartedAt >= 90, 'resources closed only after the HTTP drain')
+    assert.equal(dispatcher.enqueue({ kind: 'registration', to: 'late@example.test', subject: 'dummy', text: 'dummy' }, { operation: 'auth.register.email', log: logs.logger }), 'dropped', 'intake is closed once resources are closed')
+    assert.ok(!logs.raw().includes('member@') && !logs.raw().includes('dummy-token'))
   })
 
   it('rejects when the port is already in use', async () => {
