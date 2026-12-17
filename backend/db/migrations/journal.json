@@ -53,6 +53,12 @@
       "name": "profile_pictures",
       "file": "0009_profile_pictures.sql",
       "sha256": "5f2ade0fc598fca4e10db1e42fe5add4ff20a34cfe17117209290231b06eddff"
+    },
+    {
+      "version": "0010",
+      "name": "legal_acceptances",
+      "file": "0010_legal_acceptances.sql",
+      "sha256": "935185e4070e721838e78f40336c761fd8ad7d98ecc419f9a4b281316604893f"
     }
   ]
 }

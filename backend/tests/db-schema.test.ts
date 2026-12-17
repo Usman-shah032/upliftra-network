@@ -15,6 +15,9 @@ import {
   DATABASE_SCHEMA,
   DEFAULT_PROFILE_VISIBILITY,
   KNOWN_CONSTRAINTS,
+  LEGAL_ACCEPTANCE_ORIGINS,
+  LEGAL_DOCUMENTS,
+  LEGAL_VERSION_PATTERN,
   PROFILE_PICTURE_LIMITS,
   PROFILE_PICTURE_VERSION_PATTERN,
   PROFILE_RECORD_LIMITS,
@@ -62,7 +65,9 @@ interface ExpectedColumn {
  * same day: `registration_intents`, `email_verified_at NOT NULL`, password-reset-only tokens),
  * extended on 14 December 2026 by the five profile tables of migration 0008
  * (Phase 7G step B; reviewed, integrated, not yet applied) and on 15 December 2026
- * by the picture-metadata table of migration 0009 (Phase 7G.2; prepared, not applied).
+ * by the picture-metadata table of migration 0009 (Phase 7G.2; applied), and on
+ * 17 December 2026 by the legal-acceptance history table of migration 0010
+ * (Phase 8A.2 step A; prepared, not applied).
  */
 const DICTIONARY: Readonly<Record<AccountTableName, Readonly<Record<string, ExpectedColumn>>>> = {
   schema_migrations: {
@@ -218,6 +223,14 @@ const DICTIONARY: Readonly<Record<AccountTableName, Readonly<Record<string, Expe
     created_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
     updated_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
   },
+  legal_acceptances: {
+    account_id: { type: 'uuid', notNull: true },
+    document: { type: 'text', notNull: true },
+    version: { type: 'text', notNull: true },
+    origin: { type: 'text', notNull: true },
+    accepted_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+    recorded_at: { type: 'timestamp with time zone', notNull: true, default: 'now()' },
+  },
 }
 
 interface ExpectedKeys {
@@ -310,6 +323,11 @@ const KEYS: Readonly<Record<AccountTableName, ExpectedKeys>> = {
     foreignKeys: { profile_pictures_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
     indexes: { profile_pictures_object_key_key: { columns: ['object_key'], unique: true } },
   },
+  legal_acceptances: {
+    primaryKey: ['account_id', 'document', 'version', 'origin'],
+    foreignKeys: { legal_acceptances_account_id_fkey: { columns: ['account_id'], references: 'accounts', onDelete: 'cascade' } },
+    indexes: { legal_acceptances_explicit_key: { columns: ['account_id', 'document', 'version'], unique: true, where: "origin <> 'legacy'" } },
+  },
 }
 
 const TABLES: Readonly<Record<AccountTableName, PgTable>> = {
@@ -328,6 +346,7 @@ const TABLES: Readonly<Record<AccountTableName, PgTable>> = {
   profile_skills: schema.profileSkills,
   profile_achievements: schema.profileAchievements,
   profile_pictures: schema.profilePictures,
+  legal_acceptances: schema.legalAcceptances,
 }
 
 function indexColumnText(column: unknown): string {
@@ -352,7 +371,7 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     assert.equal(offlineGuard().installed, true)
   })
 
-  it('declares exactly the fifteen approved tables in schema upliftra', () => {
+  it('declares exactly the sixteen approved tables in schema upliftra', () => {
     assert.equal(upliftra.schemaName, DATABASE_SCHEMA)
     const names = Object.values(schema).map((t) => getTableConfig(t).name).sort()
     assert.deepEqual(names, [...ACCOUNT_TABLE_NAMES].sort())
@@ -493,6 +512,28 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     assert.equal(skills.get('profile_skills_level_check'), `level IS NULL OR level IN (${quotedList(SKILL_LEVELS)})`)
     const achievements = checkExpressions(schema.profileAchievements)
     assert.equal(achievements.get('profile_achievements_kind_check'), `kind IN (${quotedList(ACHIEVEMENT_KINDS)})`)
+    const legal = checkExpressions(schema.legalAcceptances)
+    assert.equal(legal.get('legal_acceptances_document_check'), `document IN (${quotedList(LEGAL_DOCUMENTS)})`)
+    assert.equal(legal.get('legal_acceptances_origin_check'), `origin IN (${quotedList(LEGAL_ACCEPTANCE_ORIGINS)})`)
+  })
+
+  it('legal_acceptances (migration 0010): one row per account, document, version and origin; one explicit acceptance per document version; legacy evidence constrained; server-set timestamps', () => {
+    assert.deepEqual([...LEGAL_DOCUMENTS], ['terms', 'privacy', 'adult_eligibility'])
+    assert.deepEqual([...LEGAL_ACCEPTANCE_ORIGINS], ['registration', 'reacceptance', 'legacy'])
+    const checks = checkExpressions(schema.legalAcceptances)
+    assert.equal(checks.get('legal_acceptances_version_check'), `version ~ '${LEGAL_VERSION_PATTERN.source}'`)
+    assert.equal(checks.get('legal_acceptances_recorded_at_check'), 'recorded_at >= accepted_at')
+    assert.equal(checks.get('legal_acceptances_legacy_document_check'), "origin <> 'legacy' OR document IN ('terms', 'privacy')")
+    assert.equal(checks.get('legal_acceptances_legacy_retrospective_check'), "origin <> 'legacy' OR accepted_at < recorded_at")
+    // The accounts columns keep the latest accepted values under the same identifier shape; the history keeps every version.
+    const accounts = checkExpressions(schema.accounts)
+    assert.equal(accounts.get('accounts_terms_version_check'), `terms_version ~ '${LEGAL_VERSION_PATTERN.source}'`)
+    assert.equal(accounts.get('accounts_privacy_version_check'), `privacy_version ~ '${LEGAL_VERSION_PATTERN.source}'`)
+    const config = getTableConfig(schema.legalAcceptances)
+    assert.deepEqual(config.columns.map((c) => c.name), ['account_id', 'document', 'version', 'origin', 'accepted_at', 'recorded_at'], 'no IP address, user agent, date of birth, email or free-form metadata')
+    for (const name of ['accepted_at', 'recorded_at']) assert.equal(render(config.columns.find((c) => c.name === name)!.default), 'now()')
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.legal_acceptances, { select: true, insert: ['account_id', 'document', 'version', 'origin'], update: false, delete: false })
+    assert.ok(!(RUNTIME_TABLE_GRANTS.legal_acceptances.insert as readonly string[]).includes('accepted_at') && !(RUNTIME_TABLE_GRANTS.legal_acceptances.insert as readonly string[]).includes('recorded_at'), 'timestamps are always the server clock')
   })
 
   it('profiles (migration 0008): private by default, lazy, bounded by the approved limits, and the record ceilings are CHECK plus unique index', () => {
@@ -583,7 +624,8 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
     assert.deepEqual(RUNTIME_TABLE_GRANTS.accounts, {
       select: true,
       insert: 'all',
-      update: ['display_name', 'status', 'status_changed_at', 'deletion_requested_at', 'updated_at'],
+      // 0002 granted the first five; 0010 adds the four latest-accepted legal columns for the re-acceptance transaction.
+      update: ['display_name', 'status', 'status_changed_at', 'deletion_requested_at', 'updated_at', 'terms_version', 'terms_accepted_at', 'privacy_version', 'privacy_acknowledged_at'],
       delete: false,
     })
     assert.deepEqual(RUNTIME_TABLE_GRANTS.account_passwords, { select: true, insert: 'all', update: ['password_hash', 'updated_at'], delete: false })
@@ -625,9 +667,10 @@ describe('account schema mirror (offline, Drizzle definitions only)', () => {
       delete: true,
     })
     for (const [table, grant] of Object.entries(RUNTIME_TABLE_GRANTS)) {
-      if (!table.startsWith('profile')) continue
+      if (!table.startsWith('profile') && table !== 'legal_acceptances') continue
       if (Array.isArray(grant.update)) for (const immutable of ['id', 'account_id', 'created_at']) assert.ok(!grant.update.includes(immutable), `${table}.${immutable} must never be updatable`)
     }
+    assert.deepEqual(RUNTIME_TABLE_GRANTS.legal_acceptances, { select: true, insert: ['account_id', 'document', 'version', 'origin'], update: false, delete: false }, 'append-only history')
     for (const grant of Object.values(RUNTIME_TABLE_GRANTS)) {
       if (Array.isArray(grant.update)) assert.ok(!grant.update.includes('email') && !grant.update.includes('email_verified_at'), 'no runtime path may change an address or its verification')
     }

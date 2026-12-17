@@ -1,7 +1,8 @@
 /**
  * Shared vocabularies, limits and privilege declarations for the account
- * schema (Phase 7B3-B), the profile schema (Phase 7G step B) and the
- * profile-picture metadata table (Phase 7G.2, migration 0009, applied).
+ * schema (Phase 7B3-B), the profile schema (Phase 7G step B), the
+ * profile-picture metadata table (Phase 7G.2, migration 0009, applied) and
+ * the legal-acceptance history (Phase 8A.2 step A, migration 0010, not applied).
  *
  * The SQL migrations under `backend/db/migrations/` are the authoritative
  * database definitions; the Drizzle modules under `src/db/schema/` are their
@@ -200,6 +201,32 @@ export const PROFILE_PICTURE_LIMITS = {
 export const PROFILE_PICTURE_VERSION_PATTERN = /^[0-9a-f]{32}$/
 
 /* ------------------------------------------------------------------------ */
+/* Legal acceptances (Phase 8A.2 step A; migration 0010, authored 17 December 2026, not applied) */
+/* ------------------------------------------------------------------------ */
+
+/**
+ * Documents and declarations whose acceptance is recorded in
+ * `legal_acceptances`, one row per account, document and version. The
+ * adult eligibility declaration (18 or older, owner decision of
+ * 17 December 2026) is versioned like a document so that a change of the
+ * threshold or wording is a new version, never a silent reinterpretation.
+ */
+export const LEGAL_DOCUMENTS = ['terms', 'privacy', 'adult_eligibility'] as const
+export type LegalDocument = (typeof LEGAL_DOCUMENTS)[number]
+
+/**
+ * How a history row came to exist. `legacy` rows are the pre-0010 evidence
+ * copied verbatim from `accounts` by the migration itself; they exist for
+ * `terms` and `privacy` only (CHECK) and must be retrospective, which the
+ * runtime role cannot produce because it may not insert either timestamp.
+ */
+export const LEGAL_ACCEPTANCE_ORIGINS = ['registration', 'reacceptance', 'legacy'] as const
+export type LegalAcceptanceOrigin = (typeof LEGAL_ACCEPTANCE_ORIGINS)[number]
+
+/** Shape of a document or declaration version identifier (CHECK on `accounts` and `legal_acceptances`, and the env validation). */
+export const LEGAL_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+/* ------------------------------------------------------------------------ */
 /* Migrations                                                                */
 /* ------------------------------------------------------------------------ */
 
@@ -227,6 +254,7 @@ export const MIGRATION_FILES = [
   { version: '0007', name: 'registration_intents' },
   { version: '0008', name: 'profiles' },
   { version: '0009', name: 'profile_pictures' },
+  { version: '0010', name: 'legal_acceptances' },
 ] as const
 
 /* ------------------------------------------------------------------------ */
@@ -258,6 +286,7 @@ export const ACCOUNT_TABLE_NAMES = [
   'profile_skills',
   'profile_achievements',
   'profile_pictures',
+  'legal_acceptances',
 ] as const
 export type AccountTableName = (typeof ACCOUNT_TABLE_NAMES)[number]
 
@@ -272,7 +301,8 @@ export const RUNTIME_TABLE_GRANTS: Readonly<Record<AccountTableName, RuntimeTabl
   accounts: {
     select: true,
     insert: 'all',
-    update: ['display_name', 'status', 'status_changed_at', 'deletion_requested_at', 'updated_at'],
+    /** The four legal columns were added by 0010 for the re-acceptance transaction; everything else dates from 0002. */
+    update: ['display_name', 'status', 'status_changed_at', 'deletion_requested_at', 'updated_at', 'terms_version', 'terms_accepted_at', 'privacy_version', 'privacy_acknowledged_at'],
     delete: false,
   },
   account_passwords: { select: true, insert: 'all', update: ['password_hash', 'updated_at'], delete: false },
@@ -303,6 +333,8 @@ export const RUNTIME_TABLE_GRANTS: Readonly<Record<AccountTableName, RuntimeTabl
     delete: true,
   },
   profile_pictures: { select: true, insert: 'all', update: ['version', 'object_key', 'byte_size', 'width', 'height', 'updated_at'], delete: true },
+  /** Append only: the timestamps are never insertable, so every row the runtime role writes carries the server's clock. */
+  legal_acceptances: { select: true, insert: ['account_id', 'document', 'version', 'origin'], update: false, delete: false },
 }
 
 /** Privileges never granted to the runtime role on any table. */
@@ -480,6 +512,16 @@ export const KNOWN_CONSTRAINTS = {
   profile_pictures_pkey: { table: 'profile_pictures', kind: 'primary_key' },
   profile_pictures_account_id_fkey: { table: 'profile_pictures', kind: 'foreign_key' },
   profile_pictures_object_key_key: { table: 'profile_pictures', kind: 'unique' },
+
+  legal_acceptances_pkey: { table: 'legal_acceptances', kind: 'primary_key' },
+  legal_acceptances_explicit_key: { table: 'legal_acceptances', kind: 'unique' },
+  legal_acceptances_account_id_fkey: { table: 'legal_acceptances', kind: 'foreign_key' },
+  legal_acceptances_document_check: { table: 'legal_acceptances', kind: 'check' },
+  legal_acceptances_version_check: { table: 'legal_acceptances', kind: 'check' },
+  legal_acceptances_origin_check: { table: 'legal_acceptances', kind: 'check' },
+  legal_acceptances_recorded_at_check: { table: 'legal_acceptances', kind: 'check' },
+  legal_acceptances_legacy_document_check: { table: 'legal_acceptances', kind: 'check' },
+  legal_acceptances_legacy_retrospective_check: { table: 'legal_acceptances', kind: 'check' },
   profile_pictures_version_check: { table: 'profile_pictures', kind: 'check' },
   profile_pictures_object_key_check: { table: 'profile_pictures', kind: 'check' },
   profile_pictures_content_type_check: { table: 'profile_pictures', kind: 'check' },

@@ -1,4 +1,5 @@
 import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from '../config/env.js'
+import { LEGAL_VERSION_PATTERN } from '../db/constants.js'
 import { DEFAULT_DRAFT_LEGAL_VERSION } from './policy.js'
 import type { LegalVersions } from './services.js'
 
@@ -23,8 +24,6 @@ export interface AuthConfig {
   readonly cookieSecure: boolean
 }
 
-/** Same shape as the storage CHECK on the version columns. */
-const LEGAL_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const DRAFT_MARKER = /draft/i
 const LEGAL_RULE = 'must be 1-64 characters of letters, digits, dot, underscore or hyphen, starting with a letter or digit'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])

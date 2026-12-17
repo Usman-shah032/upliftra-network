@@ -40,6 +40,27 @@ the application schema, bounded every HTTP connection, moved e-mail
 delivery off the request path into a bounded dispatcher, and corrected
 this documentation. See "Production foundation" below.
 
+Phase 8A.2 step A (17 December 2026, offline, uncommitted until the owner
+authorises) prepared the legal acceptance database foundation: migration
+0010 (`legal_acceptances`, an append-only history of terms, privacy and
+adult-eligibility acceptances per account, with the existing acceptance
+evidence of every account copied in as `legacy` rows) and the column-level
+`UPDATE` on the four legal columns of `accounts` that the future
+re-acceptance transaction needs. **0010 is not applied anywhere.** A backend
+built from this revision must not be started against the real database
+before the owner has applied and verified 0010: `/ready` reports 503 until
+the table and the four `UPDATE` grants exist. No consent API, legal page or
+re-acceptance flow exists yet (steps B to F are not authorised), so this
+revision's registration still writes only the `accounts` columns: an
+account registered after 0010 is applied and before step B ships has no
+history rows, and the runtime role can never add `legacy` rows later. The
+owner therefore keeps registration and the backend services stopped between
+the execution of 0010 and the verification of step B (owner decision of
+17 December 2026; see "Deployment sequence for 0010" under "Migrations");
+no catch-up migration is introduced unless missing acceptance records are
+actually identified, and all legacy evidence is preserved. See
+"Migrations", "Migration 0010".
+
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
 cookies, logout, `GET /me`, and password reset, under `/api/v1/auth`. The
@@ -1061,8 +1082,8 @@ local-test identity, then connects and verifies server-reported identity
 `inet_server_addr()` = `127.0.0.1`, `inet_server_port()` = 5432, schema
 `USAGE` granted and `CREATE` not granted) before running `SELECT 1` through
 Drizzle and the schema-verifying readiness probe (which now requires all
-nine migrations to be applied to the local test database with the matrix
-grants; an incomplete local schema fails this step by design), and finally
+ten migrations, 0010 included, to be applied to the local test database
+with the matrix grants; an incomplete local schema fails this step by design), and finally
 closes the pool. It is
 read-only and never contacts Supabase. Any failure is reported as the step
 name plus safe diagnostic fields; driver messages, connection details and
@@ -1107,7 +1128,7 @@ asserting the intended state rather than assuming it.
 | Table | Purpose | Shape |
 |---|---|---|
 | `schema_migrations` | Migration history: `version` (PK, four digits), `name`, `checksum` (SHA-256 of the file, supplied by the owner), `applied_at`, `applied_by` (`current_user`). | No runtime privileges at all. |
-| `accounts` | One row per member: `id` (uuid v4 via `gen_random_uuid()`), canonical `email` (unique, `COLLATE "C"`), `display_name`, `category` (student, professional, mentor, recruiter), `status` (active, suspended, deactivated) with `status_changed_at`, `email_verified_at` (NOT NULL: ownership of the address is proven before the row exists), `terms_version` / `terms_accepted_at`, `privacy_version` / `privacy_acknowledged_at`, `deletion_requested_at`, `created_at`, `updated_at`. | Sixteen named constraints; partial index on `deletion_requested_at`. |
+| `accounts` | One row per member: `id` (uuid v4 via `gen_random_uuid()`), canonical `email` (unique, `COLLATE "C"`), `display_name`, `category` (student, professional, mentor, recruiter), `status` (active, suspended, deactivated) with `status_changed_at`, `email_verified_at` (NOT NULL: ownership of the address is proven before the row exists), `terms_version` / `terms_accepted_at`, `privacy_version` / `privacy_acknowledged_at` (the latest accepted values; `legal_acceptances`, once 0010 is applied, holds the history of accounts that existed at application time and, from step B onwards, of every acceptance the application records), `deletion_requested_at`, `created_at`, `updated_at`. | Sixteen named constraints; partial index on `deletion_requested_at`. |
 | `account_passwords` | `password_hash` (PHC string, `^\$[a-z0-9-]{1,32}\$`, at most 512 characters) and `updated_at`, one row per account, cascade on delete. | Separate from `accounts` so the hash is never read by accident. |
 | `account_roles` | Requested member roles (mentor, recruiter) with `status` (pending, approved, suspended, revoked), `requested_at`, `decided_at`, `decided_by` (FK to accounts, `SET NULL`). | Runtime may insert only `account_id` and `role`; the status defaults to `pending`. |
 | `admin_roles` | Administrative roles (admin, moderator) with `granted_at` and `revoked_at`. Written only by owner-executed migrator SQL. | Runtime role: SELECT only. |
@@ -1121,6 +1142,7 @@ asserting the intended state rather than assuming it.
 | `profile_skills` (0008) | At most 50 per account: PK `(account_id, skill_key)` with `skill_key` `COLLATE "C"` (the canonical key the application derives), `skill` (display label, 1-60), `level` (beginner, intermediate, advanced, expert, optional), `position` (0-49). | Runtime role: SELECT, INSERT, DELETE; no UPDATE at all (the list is replaced as a whole). |
 | `profile_achievements` (0008) | At most 30 per account: `position` (0-29), `kind` (qualification, certification, award, publication, other), `title` (1-160), `issuer`, `issued_year` and optional `issued_month`, `description` (1-1000). No credential URL (deferred). | Same pattern as education. |
 | `profile_pictures` (0009) | Picture metadata, one row per account (`account_id` PK and FK, cascade): `version` (`^[0-9a-f]{32}$`), `object_key` (unique; CHECK `= account_id::text || '/' || version || '.jpg'`), `content_type` (CHECK `= 'image/jpeg'`), `byte_size` (1 to 524288), `width` and `height` (CHECK `= 256`), `created_at`, `updated_at` (`>= created_at`). The bytes live in private object storage, never here. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at`; never `content_type`, `account_id`, `created_at`. |
+| `legal_acceptances` (0010, not applied) | Append-only acceptance history, one row per `(account_id, document, version, origin)` (composite PK; `account_id` FK, cascade; partial unique index `legal_acceptances_explicit_key` on `(account_id, document, version) WHERE origin <> 'legacy'`, so legacy evidence and an explicit acceptance of the same version coexist while registration and re-acceptance can never duplicate an explicit record): `document` (terms, privacy, adult_eligibility), `version` (same identifier shape as the `accounts` columns), `origin` (registration, reacceptance, legacy), `accepted_at` and `recorded_at` (`now()` defaults; the runtime role may insert neither). CHECKs: `recorded_at >= accepted_at`; a `legacy` row is terms or privacy only and strictly retrospective (`accepted_at < recorded_at`). No IP address, user agent, date of birth or free-form metadata. | Runtime: SELECT and column-level INSERT (`account_id`, `document`, `version`, `origin`) only; never UPDATE or DELETE. |
 
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
@@ -1209,11 +1231,20 @@ by 7G.2, which record no event.
   itself: the application must revoke sessions and supersede tokens in the
   same transaction (see "Future requirements").
 * `terms_version` / `terms_accepted_at` and `privacy_version` /
-  `privacy_acknowledged_at` record the documents in force at registration.
-  No version strings are invented here; the application supplies them when
-  registration exists. Re-acceptance of later versions needs its own design
-  (a history table), which is out of scope. There are no optional consent
-  fields.
+  `privacy_acknowledged_at` record the latest accepted documents (at
+  registration today; after re-acceptance once that flow exists). No
+  version strings are invented here; the application supplies them.
+  Migration 0010 (authored 17 December 2026, **not applied**) adds the
+  append-only history `legal_acceptances` and grants the runtime role
+  column-level `UPDATE` on exactly these four columns for the future
+  re-acceptance transaction (step B, not yet implemented); the historical
+  privacy acknowledgment is a record that the policy was acknowledged, not
+  blanket consent to processing. Step B must distinguish explicit acceptance
+  (`registration`, `reacceptance`) from `legacy` evidence, which never
+  satisfies a current explicit acceptance requirement, and must handle
+  retries without rewriting acceptance history (the partial unique index
+  rejects a duplicate explicit record; the application treats that as
+  already recorded). There are no optional consent fields.
 * Deletion is a hard delete at the approved purge time, not a tombstone:
   `deletion_requested_at` is set while the account is deactivated or
   suspended (CHECK), the grace period is provisional, and the purge
@@ -1281,7 +1312,7 @@ in `npm run test:db:schema`:
 | Table | SELECT | INSERT | UPDATE (columns) | DELETE |
 |---|---|---|---|---|
 | `schema_migrations` | no | no | no | no |
-| `accounts` | yes | yes | `display_name`, `status`, `status_changed_at`, `deletion_requested_at`, `updated_at` | no |
+| `accounts` | yes | yes | `display_name`, `status`, `status_changed_at`, `deletion_requested_at`, `updated_at`; from 0010: `terms_version`, `terms_accepted_at`, `privacy_version`, `privacy_acknowledged_at` | no |
 | `account_passwords` | yes | yes | `password_hash`, `updated_at` | no |
 | `account_roles` | yes | `account_id`, `role` only | no | no |
 | `admin_roles` | yes | no | no | no |
@@ -1295,14 +1326,19 @@ in `npm run test:db:schema`:
 | `profile_skills` (0008) | yes | yes | no | yes |
 | `profile_achievements` (0008) | yes | yes | `position`, `kind`, `title`, `issuer`, `issued_year`, `issued_month`, `description`, `updated_at` | yes |
 | `profile_pictures` (0009) | yes | yes | `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at` | yes |
+| `legal_acceptances` (0010) | yes | `account_id`, `document`, `version`, `origin` only | no | no |
 
 No runtime path may change an address (`email`) or its verification
 (`email_verified_at`); an email-change flow needs its own design and
 migration. On the profile tables no runtime path may change `id`,
 `account_id` or `created_at`, and the `profiles` row is never deleted by
-the runtime role. The 0008 rows describe grants that took effect when the
-migration was applied; the 0009 row describes grants that take effect only
-when that migration is applied.
+the runtime role. The 0008 and 0009 rows describe grants that took effect
+when those migrations were applied; the `legal_acceptances` row and the
+four legal columns of `accounts` take effect only when 0010 is applied.
+`legal_acceptances` is append-only for the runtime role: its timestamps are
+never insertable (so they are always the server's clock, and a `legacy` row,
+which must be retrospective, cannot be produced by the runtime role), and
+table-level `UPDATE` and `DELETE` on `accounts` remain ungranted.
 
 Never granted: TRUNCATE, TRIGGER, REFERENCES, any schema privilege beyond
 USAGE, any sequence privilege. The identity column on `account_events` is
@@ -1464,6 +1500,7 @@ Nine plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
 | `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
 | `0009_profile_pictures.sql` | `profile_pictures`, the unique `profile_pictures_object_key_key` index (authored 15 December 2026) | see matrix |
+| `0010_legal_acceptances.sql` | `legal_acceptances` (composite primary key), the partial unique `legal_acceptances_explicit_key` index, the `legacy` evidence rows copied from `accounts`; also column-level `UPDATE` on the four legal columns of `accounts` (authored 17 December 2026, **not applied**) | see matrix |
 
 Applied state (owner-confirmed): all nine migrations, 0001 to 0009, are
 applied to the cloud project, which now holds fifteen tables; 0009 was
@@ -1472,7 +1509,12 @@ verified (the details are recorded outside this repository). A backend
 built from this revision must not be started against a database without
 0009: the auth and profile reads query `profile_pictures` on every call,
 and `/ready` reports 503 until the table exists (see "Profile pictures",
-"Owner setup for live use"). The owner applied 0008 manually through the Supabase SQL Editor on
+"Owner setup for live use"). Likewise, a backend built from this revision
+must not be started against the real database before the owner has applied
+and verified 0010: the readiness probe requires `legal_acceptances` with
+its grants and the four legal `UPDATE` columns on `accounts`, and reports
+503 until they exist; readiness was not weakened to let a database without
+0010 appear ready. The owner applied 0008 manually through the Supabase SQL Editor on
 14 December 2026 (recorded in the Supabase migration history at
 15:23:36.535508 UTC) and verified afterwards, with the final row-security
 correction verification received on 15 December 2026 (Pakistan time):
@@ -1510,6 +1552,70 @@ applied migration. `tests/db-migrations.test.ts` checks all of this
 offline, including that 0009's guard reads exactly 0008's declared end
 state and that its matrix lines are 0008's, byte for byte.
 
+**Migration 0010** (`legal_acceptances`, journal digest
+`6d975cb12046f5a6fe283ed80a284b54e3ebf29a64c5735098514f26cb8b68fb`,
+1626 lines, LF; authored 17 December 2026, Phase 8A.2 step A; **not
+applied** to any environment) follows the 0009 pattern: the shared
+preamble and the byte-identical `$precheck$` block; a `$history$` block
+that requires all nine earlier versions with their recorded checksums,
+refuses a history row for 0010 and refuses to run if
+`upliftra.legal_acceptances` already exists; a `$schemaguard$` block that
+re-verifies the 0009 end state before touching anything (fifteen tables
+and thirty-two indexes by name, one sequence, zero tables with row
+security, zero policies, no procedures, triggers or rules, no API-role
+grants, no sequence privileges, and the full fifteen-table privilege matrix,
+byte for byte as 0009 left it); the one `CREATE TABLE` (composite primary
+key `(account_id, document, version, origin)`, FK to `accounts` with
+cascade, six named CHECKs); the one `CREATE UNIQUE INDEX` (partial:
+`(account_id, document, version) WHERE origin <> 'legacy'`); an explicit
+`DISABLE ROW LEVEL SECURITY`
+on the new table only; the legacy-evidence `INSERT ... SELECT` that copies
+each account's `terms_version` / `terms_accepted_at` and `privacy_version`
+/ `privacy_acknowledged_at` into one `legacy` row per document, verbatim
+(no version converted, no timestamp re-dated, no adult-eligibility row
+invented, nothing on `accounts` changed); the three `GRANT` statements
+(`SELECT` and column-level `INSERT` on the history, column-level `UPDATE`
+on the four legal columns of `accounts`); a `$postcheck$` block that
+verifies sixteen tables and thirty-four indexes, the new table's
+privilege matrix column by column, the 0009 matrix with exactly the four
+`accounts` lines flipped to "is missing", the unique object-key index still
+valid, the new partial unique index valid and partial, and the legacy
+evidence itself (every row is `legacy`, none is
+`adult_eligibility`, exactly two rows per account, and each row's version
+and timestamp equal the account's); and the history `INSERT` for
+`'0010'`. It executes no `DROP`, generates no rollback (the DOWN section is
+a reviewed comment that also names the `REVOKE` of the four columns) and
+alters no applied migration.
+
+Design: one row per account, document and version, rather than one batch
+row per acceptance event. Atomic acceptance is the application's
+transaction (the three rows and the `accounts` update commit or roll back
+together), so a batch row buys nothing there; separate rows make a retried
+registration or re-acceptance idempotent per document (the partial unique
+index rejects a second explicit record of the same version while allowing
+every later version, and the primary key, which includes the origin, lets a
+`legacy` row and an explicit acceptance of the same version coexist so that
+legacy evidence never satisfies an explicit requirement), keep
+the adult-eligibility declaration a distinct, versioned fact that is never
+implied by a terms row, and let a single document be re-accepted without
+re-recording the others. `accepted_at` and `recorded_at` are both server
+clocks that the runtime role cannot set; for rows it writes they are equal,
+which is what makes a `legacy` row (strictly retrospective by CHECK)
+impossible to forge through the API. `tests/db-migrations.test.ts`,
+`tests/db-schema.test.ts` and `tests/db-pool.test.ts` check all of this
+offline, including that 0010's guard reads exactly 0009's declared end
+state, that the legacy statement is byte for byte the approved one, and
+that the readiness probe requires the new table and grants.
+
+**Deployment sequence for 0010** (owner decision of 17 December 2026).
+Registration and the backend services stay stopped from the moment 0010 is
+executed until step B has been deployed and verified, so that no account is
+registered without history rows in between. No catch-up migration is
+introduced unless missing acceptance records are actually identified after
+step B is verified. All legacy evidence is preserved as written by 0010;
+nothing rewrites it. Step B must distinguish explicit acceptance from
+legacy evidence and handle retries without rewriting acceptance history.
+
 The email-first correction and the final SQL security review (both
 8 December 2026) were integrated into the then-unapplied sequence rather than
 added as corrective migrations. The security review changed the shared
@@ -1526,7 +1632,7 @@ off`, then `SET LOCAL search_path = pg_catalog`, `lock_timeout = '15s'`,
 transaction-local settings, and a `DO $txguard$` block that raises if the
 checksum setting is absent, which is the case exactly when `SET LOCAL` ran
 outside a transaction block); its own version and name; a `DO $precheck$`
-block that is byte-identical in all nine files; a `DO $history$` block; the
+block that is byte-identical in all ten files; a `DO $history$` block; the
 DDL (every object schema-qualified); the `GRANT` statements; a
 `DO $postcheck$` block; and finally the single
 `INSERT INTO upliftra.schema_migrations (...) VALUES ('000N', '<name>', :'checksum')`.

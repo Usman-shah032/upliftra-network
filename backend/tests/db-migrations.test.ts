@@ -10,6 +10,9 @@ import {
   DEFERRED_INDEXES,
   FORBIDDEN_RUNTIME_TABLE_PRIVILEGES,
   KNOWN_CONSTRAINTS,
+  LEGAL_ACCEPTANCE_ORIGINS,
+  LEGAL_DOCUMENTS,
+  LEGAL_VERSION_PATTERN,
   MIGRATION_ENVIRONMENTS,
   MIGRATION_FILES,
   MIGRATION_LOCK_KEY,
@@ -208,6 +211,8 @@ export const ALLOWED_PSQL_SETTINGS = ['\\set ON_ERROR_STOP on', '\\set ON_ERROR_
  * table, a policy, a role change or the same statement in another file remain forbidden.
  *
  * 0009: the same statement for the one private picture-metadata table it creates.
+ *
+ * 0010: the same statement for the one legal-acceptance history table it creates.
  */
 export const PERMITTED_STATEMENTS_BY_FILE: Readonly<Record<string, readonly string[]>> = {
   '0008_profiles.sql': [
@@ -218,6 +223,19 @@ export const PERMITTED_STATEMENTS_BY_FILE: Readonly<Record<string, readonly stri
     'ALTER TABLE upliftra.profile_achievements DISABLE ROW LEVEL SECURITY;',
   ],
   '0009_profile_pictures.sql': ['ALTER TABLE upliftra.profile_pictures DISABLE ROW LEVEL SECURITY;'],
+  '0010_legal_acceptances.sql': ['ALTER TABLE upliftra.legal_acceptances DISABLE ROW LEVEL SECURITY;'],
+}
+
+/**
+ * Grants a migration may make on a table created by an EARLIER file, each exactly as the
+ * parser renders it. Everything else must be granted in the file that creates the table.
+ *
+ * 0010: the re-acceptance transaction of the legal consent system must move the four
+ * latest-accepted legal columns of `accounts` forward; nothing else on `accounts` changes
+ * (table-level UPDATE and DELETE stay ungranted), and no other file grants across files.
+ */
+export const CROSS_FILE_GRANTS: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  '0010_legal_acceptances.sql': { accounts: ['UPDATE(terms_version,terms_accepted_at,privacy_version,privacy_acknowledged_at)'] },
 }
 
 /**
@@ -404,6 +422,7 @@ const MIRROR: Readonly<Record<AccountTableName, PgTable>> = {
   profile_skills: schema.profileSkills,
   profile_achievements: schema.profileAchievements,
   profile_pictures: schema.profilePictures,
+  legal_acceptances: schema.legalAcceptances,
 }
 
 function renderDefault(value: unknown): string {
@@ -425,12 +444,12 @@ describe('migration files and journal (offline)', () => {
     assert.equal(offlineGuard().installed, true)
   })
 
-  it('journal lists exactly the nine approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
+  it('journal lists exactly the ten approved migrations, contiguous and in order, matching MIGRATION_FILES', () => {
     assert.deepEqual(
       journal.migrations.map(({ version, name }) => ({ version, name })),
       MIGRATION_FILES.map(({ version, name }) => ({ version, name })),
     )
-    assert.equal(journal.migrations.length, 9)
+    assert.equal(journal.migrations.length, 10)
     assert.deepEqual(Object.keys(journal), ['migrations'])
     for (const entry of journal.migrations) assert.deepEqual(Object.keys(entry), ['version', 'name', 'file', 'sha256'])
     // Digests are not frozen here: the shared preamble and precondition block legitimately change every file.
@@ -442,7 +461,7 @@ describe('migration files and journal (offline)', () => {
     assert.deepEqual(validateMigrationSet(journal, directory), [])
     assert.deepEqual(
       [...directory.keys()].sort(),
-      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', '0008_profiles.sql', '0009_profile_pictures.sql', 'journal.json'],
+      ['0001_schema_migrations.sql', '0002_accounts.sql', '0003_roles.sql', '0004_sessions.sql', '0005_account_tokens.sql', '0006_account_events.sql', '0007_registration_intents.sql', '0008_profiles.sql', '0009_profile_pictures.sql', '0010_legal_acceptances.sql', 'journal.json'],
     )
   })
 
@@ -498,7 +517,7 @@ describe('migration files and journal (offline)', () => {
     it('reports a missing journal entry, an unlisted file, a duplicate version and wrong ordering', () => {
       const entries = journal.migrations
       const withoutLast = { migrations: entries.slice(0, -1) }
-      assert.ok(validateMigrationSet(withoutLast, directory).includes('0009_profile_pictures.sql: present in the directory but missing from the journal'))
+      assert.ok(validateMigrationSet(withoutLast, directory).includes('0010_legal_acceptances.sql: present in the directory but missing from the journal'))
       const filesWithoutOne = new Map(directory)
       filesWithoutOne.delete('0003_roles.sql')
       assert.ok(validateMigrationSet(journal, filesWithoutOne).includes('0003_roles.sql: file is missing'))
@@ -738,10 +757,12 @@ describe('migration files and journal (offline)', () => {
   })
 
   describe('privilege matrix', () => {
-    function parsedMatrix(): Record<string, { select: boolean; insert: 'all' | string[] | false; update: string[] | false; delete: boolean }> {
+    /** The runtime privilege matrix as the files leave it, after every file up to and including `upTo` (all files by default). */
+    function parsedMatrix(upTo = '9999'): Record<string, { select: boolean; insert: 'all' | string[] | false; update: string[] | false; delete: boolean }> {
       const matrix: Record<string, { select: boolean; insert: 'all' | string[] | false; update: string[] | false; delete: boolean }> = {}
       for (const table of ACCOUNT_TABLE_NAMES) matrix[table] = { select: false, insert: false, update: false, delete: false }
       for (const m of migrations) {
+        if (m.entry.version > upTo) continue
         for (const g of m.grants) {
           const row = matrix[g.table]
           assert.ok(row, `${m.entry.file}: grant on unknown table ${g.table}`)
@@ -756,7 +777,9 @@ describe('migration files and journal (offline)', () => {
                 break
               case 'UPDATE':
                 assert.ok(p.columns, `${g.table}: UPDATE must be column-level`)
-                row.update = p.columns
+                // Column lists accumulate in migration order: 0010 adds the four legal columns of accounts to 0002's five.
+                for (const column of p.columns) assert.ok(!(row.update || []).includes(column), `${m.entry.file}: UPDATE on ${g.table}.${column} granted twice`)
+                row.update = [...(row.update || []), ...p.columns]
                 break
               case 'DELETE':
                 assert.equal(p.columns, undefined)
@@ -789,17 +812,30 @@ describe('migration files and journal (offline)', () => {
       }
     })
 
-    it('each granted table has a matching grant in the same file that creates it', () => {
+    it('each granted table has a matching grant in the same file that creates it, except the declared cross-file grants, which are exactly as declared', () => {
+      const render = (g: ParsedGrant) => g.privileges.map((p) => (p.columns ? `${p.name}(${p.columns.join(',')})` : p.name))
       for (const m of migrations) {
         const created = new Set(m.tables.map((t) => t.name))
-        for (const g of m.grants) assert.ok(created.has(g.table), `${m.entry.file}: grants on ${g.table} must live in the file that creates it`)
+        const allowed = CROSS_FILE_GRANTS[m.entry.file] ?? {}
+        const crossFile: Record<string, string[]> = {}
+        for (const g of m.grants) {
+          if (created.has(g.table)) continue
+          assert.ok(Object.hasOwn(allowed, g.table), `${m.entry.file}: grants on ${g.table} must live in the file that creates it`)
+          crossFile[g.table] = [...(crossFile[g.table] ?? []), ...render(g)]
+        }
+        assert.deepEqual(crossFile, allowed, `${m.entry.file}: cross-file grants are exactly the declared ones`)
       }
+      assert.deepEqual(Object.keys(CROSS_FILE_GRANTS), ['0010_legal_acceptances.sql'])
+      // The declared exception is column-level UPDATE only: no SELECT, INSERT, DELETE or table-level UPDATE across files.
+      for (const grants of Object.values(CROSS_FILE_GRANTS)) for (const list of Object.values(grants)) for (const p of list) assert.match(p, /^UPDATE\([\w,]+\)$/)
     })
 
-    it('post-condition block asserts the positive and negative privilege matrix for every created table and column', () => {
+    it('post-condition block asserts the positive and negative privilege matrix for every created table and column, as the matrix stands after that file', () => {
       for (const m of migrations) {
+        // A later file may widen a column list (0010 on accounts); each file's post-conditions describe the state it leaves.
+        const asOf = parsedMatrix(m.entry.version)
         for (const table of m.tables) {
-          const grant = RUNTIME_TABLE_GRANTS[table.name as AccountTableName]
+          const grant = asOf[table.name]!
           const p = m.postcheck
           const tablePriv = (priv: string, granted: boolean) =>
             granted
@@ -830,7 +866,7 @@ describe('migration files and journal (offline)', () => {
 
   describe('SQL versus Drizzle mirror (textual comparison; catalog equivalence is proven only by the owner-run verification)', () => {
 
-    it('creates exactly the fifteen approved tables, each in exactly one file, in dependency order', () => {
+    it('creates exactly the sixteen approved tables, each in exactly one file, in dependency order', () => {
       assert.deepEqual([...sqlTables.keys()].sort(), [...ACCOUNT_TABLE_NAMES].sort())
       assert.deepEqual(
         migrations.map((m) => m.tables.map((t) => t.name)),
@@ -844,6 +880,7 @@ describe('migration files and journal (offline)', () => {
           ['registration_intents'],
           ['profiles', 'profile_education', 'profile_experience', 'profile_skills', 'profile_achievements'],
           ['profile_pictures'],
+          ['legal_acceptances'],
         ],
       )
       const seen = new Set<string>()
@@ -1031,8 +1068,8 @@ describe('migration files and journal (offline)', () => {
     const existingTables = migrations.filter((m) => m.entry.version < '0008').flatMap((m) => m.tables.map((t) => t.name))
     const grantTargetRule = /\bGRANT\b(?![^\n]*TO :"runtime_role";)/
 
-    it('the allowance names 0008 and 0009 only and is exactly one DISABLE statement per table 0008 creates, each present exactly once', () => {
-      assert.deepEqual(Object.keys(PERMITTED_STATEMENTS_BY_FILE), ['0008_profiles.sql', '0009_profile_pictures.sql'])
+    it('the allowance names 0008, 0009 and 0010 only and is exactly one DISABLE statement per table 0008 creates, each present exactly once', () => {
+      assert.deepEqual(Object.keys(PERMITTED_STATEMENTS_BY_FILE), ['0008_profiles.sql', '0009_profile_pictures.sql', '0010_legal_acceptances.sql'])
       assert.deepEqual(
         [...permitted],
         profiles.tables.map((t) => `ALTER TABLE upliftra.${t.name} DISABLE ROW LEVEL SECURITY;`),
@@ -1045,7 +1082,7 @@ describe('migration files and journal (offline)', () => {
       assert.deepEqual(findForbiddenSql(profiles.text), ['ROW LEVEL SECURITY'])
       assert.deepEqual(findForbiddenSql(profiles.text, permitted), [])
       for (const m of migrations) {
-        if (m.entry.version === '0008' || m.entry.version === '0009') continue
+        if (m.entry.version === '0008' || m.entry.version === '0009' || m.entry.version === '0010') continue
         assert.equal(PERMITTED_STATEMENTS_BY_FILE[m.entry.file], undefined, m.entry.file)
         assert.deepEqual(findForbiddenSql(m.text), [], m.entry.file)
         assert.ok(!/ROW\s+LEVEL\s+SECURITY/i.test(stripComments(m.text)), `${m.entry.file}: no row-security statement at all`)
@@ -1360,6 +1397,251 @@ describe('migration files and journal (offline)', () => {
       )
       assert.ok(!/\bbytea\b/.test(stripComments(pictures.text)), 'no binary column: the image lives in object storage')
       assert.ok(!/supabase|bucket|https?:/i.test(stripComments(pictures.text).replace(/'(?:[^'\n]|'')*'/g, "''")), 'no storage provider, bucket or URL in executable SQL')
+    })
+  })
+
+  describe('row security, catalog guards, legacy evidence and grants of 0010: one legal-acceptance history table, the post-0009 catalog required before, the post-0010 catalog proven after', () => {
+    const legal = byVersion.get('0010')!
+    const pictures = byVersion.get('0009')!
+    const permitted = PERMITTED_STATEMENTS_BY_FILE['0010_legal_acceptances.sql']!
+    const prior = migrations.filter((m) => m.entry.version < '0010')
+    const priorTables = prior.flatMap((m) => m.tables)
+    const matrixLines = (text: string) => text.split('\n').filter((l) => /^  IF (NOT )?has_(table|column)_privilege\(v_runtime, 'upliftra\./.test(l))
+    const executable = () => stripComments(legal.text).replace(/'(?:[^'\n]|'')*'/g, "''")
+    const LEGACY_INSERT = [
+      'INSERT INTO upliftra.legal_acceptances (account_id, document, version, origin, accepted_at)',
+      "SELECT a.id, 'terms', a.terms_version, 'legacy', a.terms_accepted_at FROM upliftra.accounts a",
+      'UNION ALL',
+      "SELECT a.id, 'privacy', a.privacy_version, 'legacy', a.privacy_acknowledged_at FROM upliftra.accounts a;",
+    ]
+
+    it('creates exactly legal_acceptances, and the allowance is its one DISABLE statement, present once, after the CREATE TABLE, before every GRANT, and the only ALTER', () => {
+      assert.deepEqual(legal.tables.map((t) => t.name), ['legal_acceptances'])
+      assert.deepEqual([...permitted], ['ALTER TABLE upliftra.legal_acceptances DISABLE ROW LEVEL SECURITY;'])
+      assert.equal(legal.lines.filter((l) => l === permitted[0]).length, 1)
+      assert.deepEqual(findForbiddenSql(legal.text), ['ROW LEVEL SECURITY'])
+      assert.deepEqual(findForbiddenSql(legal.text, permitted), [])
+      const firstGrant = legal.lines.findIndex((l) => l.startsWith('GRANT '))
+      const at = legal.lines.indexOf(permitted[0]!)
+      const created = legal.lines.indexOf('CREATE TABLE upliftra.legal_acceptances (')
+      assert.ok(created >= 0 && created < at && at < firstGrant)
+      assert.deepEqual(statementsOutsideBlocks(legal.text).filter((s) => /^ALTER\b/i.test(s)), [permitted[0]!.slice(0, -1)])
+      for (const table of priorTables) {
+        assert.deepEqual(findForbiddenSql(`${legal.text}ALTER TABLE upliftra.${table.name} DISABLE ROW LEVEL SECURITY;\n`, permitted), ['ROW LEVEL SECURITY'], table.name)
+      }
+      assert.deepEqual(findForbiddenSql(`${legal.text}${PERMITTED_STATEMENTS_BY_FILE['0009_profile_pictures.sql']![0]}\n`, permitted), ['ROW LEVEL SECURITY'])
+    })
+
+    it('top-level statements of 0010 are exactly: SET LOCAL, five DO blocks, one CREATE TABLE, one CREATE UNIQUE INDEX, one ALTER TABLE, three GRANT and two INSERT (legacy evidence, then history)', () => {
+      const withoutPsqlSettings = legal.lines.filter((l) => !(ALLOWED_PSQL_SETTINGS as readonly string[]).includes(l)).join('\n')
+      const statements = stripComments(withoutPsqlSettings)
+        .replace(DOLLAR_BLOCK, 'DO_BLOCK;')
+        .split(';')
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0)
+      const counts: Record<string, number> = {}
+      for (const s of statements) {
+        const m = /^(SET LOCAL|DO_BLOCK|CREATE TABLE|CREATE UNIQUE INDEX|CREATE INDEX|ALTER TABLE|GRANT|INSERT INTO)\b/.exec(s)
+        assert.ok(m, `unexpected top-level statement in 0010: ${s.split('\n')[0]}`)
+        counts[m[1]!] = (counts[m[1]!] ?? 0) + 1
+      }
+      assert.deepEqual(counts, { 'SET LOCAL': 7, DO_BLOCK: 5, 'CREATE TABLE': 1, 'CREATE UNIQUE INDEX': 1, 'ALTER TABLE': 1, GRANT: 3, 'INSERT INTO': 2 })
+      assert.deepEqual(legal.lines.filter((l) => /^DO \$\w+\$$/.test(l)), ['DO $txguard$', 'DO $precheck$', 'DO $history$', 'DO $schemaguard$', 'DO $postcheck$'])
+      assert.deepEqual(legal.lines.slice(legal.lines.findIndex((l) => l.startsWith('-- ===== DOWN')) + 1).filter((l) => l !== ''), [
+        '--   DROP TABLE upliftra.legal_acceptances;',
+        '--   REVOKE UPDATE (terms_version, terms_accepted_at, privacy_version, privacy_acknowledged_at) ON upliftra.accounts FROM <runtime role>;',
+        "--   DELETE FROM upliftra.schema_migrations WHERE version = '0010';",
+      ])
+      assert.ok(legal.lines.includes("SET LOCAL upliftra.migration_version = '0010';") && legal.lines.includes("SET LOCAL upliftra.migration_name = 'legal_acceptances';"))
+      assert.equal(legal.preamble, pictures.preamble, 'preamble byte-identical to 0009')
+      assert.equal(legal.precheck, pictures.precheck, 'precondition block byte-identical to 0009')
+    })
+
+    it('the history block expects exactly 0001-0009 with their journal digests and refuses if the new table already exists', () => {
+      const history = legal.history
+      for (const m of prior) assert.ok(history.includes(`('${m.entry.version}', '${m.entry.name}', '${m.entry.sha256}')`), m.entry.file)
+      assert.ok(!history.includes("'0010'"), 'the file never lists itself in the expected history')
+      assert.ok(history.includes("WHERE m.version NOT IN ('0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008', '0009');"))
+      assert.ok(history.includes("to_regclass('upliftra.legal_acceptances') IS NOT NULL"))
+      assert.ok(!history.includes('migration 0009 refused') && history.includes('migration 0010 refused'))
+    })
+
+    it('the schema guard requires the exact post-0009 catalog (fifteen tables, thirty-two indexes, one sequence) and the post-conditions prove the post-0010 catalog (sixteen tables, thirty-four indexes), both through the catalog only', () => {
+      const guard = block(legal.text, 'schemaguard', '0010')
+      const post = legal.postcheck
+      const priorIndexCount = priorTables.filter((t) => t.primaryKey).length + priorTables.flatMap((t) => t.uniques).length + prior.flatMap((m) => m.indexes).length
+      const newIndexCount = legal.tables.filter((t) => t.primaryKey).length + legal.tables.flatMap((t) => t.uniques).length + legal.indexes.length
+      assert.equal(priorTables.length, 15)
+      assert.equal(priorIndexCount, 32)
+      assert.equal(newIndexCount, 2, 'the composite primary key and the partial unique index of explicit acceptances')
+      for (const [label, b] of [['schemaguard', guard], ['postcheck', post]] as const) {
+        assert.ok(b.includes('AND (relrowsecurity OR relforcerowsecurity OR relowner <> v_owner_oid))'), `${label}: row security and ownership of every relation`)
+        assert.ok(b.includes("FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid WHERE c.relnamespace = 'upliftra'::regnamespace"), `${label}: no policy`)
+        assert.ok(b.includes("EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'upliftra'::regnamespace)"), `${label}: no routine`)
+        assert.ok(b.includes("WHERE c.relnamespace = 'upliftra'::regnamespace AND NOT t.tgisinternal"), `${label}: no trigger`)
+        assert.ok(b.includes("rolname IN ('anon', 'authenticated', 'service_role')"), `${label}: Supabase API roles hold no schema privilege`)
+        assert.ok(b.includes("has_sequence_privilege(v_runtime, 'upliftra.account_events_id_seq', 'USAGE')"), `${label}: no sequence privilege`)
+        assert.ok(b.includes("AND relkind = 'S') <> 1"), `${label}: exactly one sequence`)
+        assert.ok(!b.includes('migration 0009 refused'), `${label}: messages name 0010`)
+        for (const t of priorTables) assert.ok(b.includes(`'upliftra.${t.name}'`), `${label}: privilege matrix of ${t.name} re-asserted`)
+      }
+      assert.ok(guard.includes(`AND relkind = 'r') <> ${priorTables.length}`), 'guard: fifteen tables before')
+      assert.ok(guard.includes(`AND relkind = 'i') <> ${priorIndexCount}`), 'guard: every existing index accounted for')
+      assert.ok(post.includes(`AND relkind = 'r') <> ${priorTables.length + legal.tables.length}`), 'postcheck: sixteen tables after')
+      assert.ok(post.includes(`AND relkind = 'i') <> ${priorIndexCount + newIndexCount}`), 'postcheck: every index accounted for')
+      for (const index of prior.flatMap((m) => m.indexes)) assert.ok(guard.includes(`'${index.name}'`) && post.includes(`'${index.name}'`), `both list ${index.name}`)
+      for (const t of priorTables) {
+        assert.ok(guard.includes(`'${t.name}'`) && post.includes(`'${t.name}'`), `both list ${t.name}`)
+        if (t.primaryKey) assert.ok(guard.includes(`'${t.primaryKey.name}'`) && post.includes(`'${t.primaryKey.name}'`), `both list ${t.primaryKey.name}`)
+        for (const u of t.uniques) assert.ok(guard.includes(`'${u.name}'`) && post.includes(`'${u.name}'`), `both list ${u.name}`)
+      }
+      assert.ok(!guard.includes("'legal_acceptances'") && !guard.includes("'legal_acceptances_pkey'") && !guard.includes("'legal_acceptances_explicit_key'"), 'the guard describes the catalog before 0010')
+      assert.ok(post.includes("'legal_acceptances'") && post.includes("'legal_acceptances_pkey'") && post.includes("'legal_acceptances_explicit_key'"), 'the post-conditions describe the catalog after 0010')
+      assert.ok(post.includes("AND c.relname IN ('profile_pictures_object_key_key') AND i.indisunique AND i.indisvalid AND i.indisready) <> 1"), 'postcheck: the existing unique index is still valid')
+      assert.ok(post.includes("AND c.relname IN ('legal_acceptances_explicit_key') AND i.indisunique AND i.indisvalid AND i.indisready AND i.indpred IS NOT NULL) <> 1"), 'postcheck: the new partial unique index is valid and partial')
+      assert.ok(!guard.includes("'legal_acceptances_explicit_key'"))
+      const guardEnd = legal.lines.indexOf('END $schemaguard$;')
+      const historyEnd = legal.lines.indexOf('END $history$;')
+      const firstCreate = legal.lines.findIndex((l) => l.startsWith('CREATE '))
+      assert.ok(historyEnd < guardEnd && guardEnd < firstCreate, 'guard runs after the history check and before any DDL')
+      assert.ok(!/\b(ALTER|CREATE|GRANT|REVOKE|INSERT|UPDATE|DELETE|DROP)\s/.test(stripComments(guard).replace(/'(?:[^'\n]|'')*'/g, "''")), 'the guard only reads catalogs')
+      // The privilege matrix of the fifteen earlier tables is required line for line as 0009 left it, and proven afterwards
+      // with exactly four lines changed: the legal columns of accounts become updatable by the runtime role.
+      const asLeftBy0009 = [...new Set([...matrixLines(block(pictures.text, 'schemaguard', '0009')), ...matrixLines(pictures.postcheck)])].sort()
+      assert.deepEqual([...matrixLines(guard)].sort(), asLeftBy0009)
+      const flipped = new Map(
+        ['terms_version', 'terms_accepted_at', 'privacy_version', 'privacy_acknowledged_at'].map((column) => [
+          `  IF has_column_privilege(v_runtime, 'upliftra.accounts', '${column}', 'UPDATE') THEN RAISE EXCEPTION 'postcheck: runtime UPDATE on accounts.${column} must not be granted'; END IF;`,
+          `  IF NOT has_column_privilege(v_runtime, 'upliftra.accounts', '${column}', 'UPDATE') THEN RAISE EXCEPTION 'postcheck: runtime UPDATE on accounts.${column} is missing'; END IF;`,
+        ]),
+      )
+      for (const before of flipped.keys()) assert.ok(asLeftBy0009.includes(before), 'the column was not updatable before 0010')
+      const expectedAfter = asLeftBy0009.map((l) => flipped.get(l) ?? l).sort()
+      assert.deepEqual(matrixLines(post).filter((l) => !l.includes("'upliftra.legal_acceptances'")).sort(), expectedAfter)
+      assert.ok(matrixLines(post).some((l) => l.includes("'upliftra.legal_acceptances'")))
+      assert.ok(post.includes("IF has_table_privilege(v_runtime, 'upliftra.accounts', 'UPDATE') THEN RAISE EXCEPTION 'postcheck: runtime UPDATE on accounts must not be granted'; END IF;"))
+      assert.ok(post.includes("IF has_table_privilege(v_runtime, 'upliftra.accounts', 'DELETE') THEN RAISE EXCEPTION 'postcheck: runtime DELETE on accounts must not be granted'; END IF;"))
+    })
+
+    it('no SQL alias in the 0010 guard blocks collides with a declared PL/pgSQL variable (pg_rewrite stays aliased rw)', () => {
+      const rewriteCheck = "OR EXISTS (SELECT 1 FROM pg_rewrite rw JOIN pg_class c ON c.oid = rw.ev_class WHERE c.relnamespace = 'upliftra'::regnamespace) THEN"
+      for (const [label, b] of [['schemaguard', block(legal.text, 'schemaguard', '0010')], ['postcheck', legal.postcheck]] as const) {
+        assert.equal(b.split(rewriteCheck).length - 1, 1, `${label}: exactly one pg_rewrite check, aliased rw`)
+        assert.ok(!/\bpg_rewrite r\b/.test(b) && !/\br\.ev_class\b/.test(b), `${label}: no conflicting alias`)
+        const [declarations, body] = b.split('\nBEGIN\n') as [string, string]
+        const variables = [...declarations.matchAll(/^\s+(\w+)\s+(?:text|oid|integer|record|boolean|bigint)\b/gm)].map((m) => m[1]!)
+        assert.ok(variables.includes('r') && variables.includes('v_runtime'), `${label}: declarations parsed`)
+        const code = body.replace(/'(?:[^'\n]|'')*'/g, "''")
+        const aliases = [...code.matchAll(/\b(?:FROM|JOIN)\s+(?:pg_\w+|upliftra\.\w+)\s+(\w+)\b/g), ...code.matchAll(/\bLATERAL\s+\w+\([^)]*\)\s+(\w+)\b/g)]
+          .map((m) => m[1]!)
+          .filter((alias) => !['ON', 'WHERE', 'CROSS', 'JOIN', 'LOOP', 'UNION'].includes(alias))
+        assert.ok(aliases.length >= 5, `${label}: aliases parsed`)
+        for (const alias of aliases) assert.ok(!variables.includes(alias), `${label}: SQL alias ${alias} shadows a PL/pgSQL variable`)
+      }
+      const post = legal.postcheck
+      const loopStart = post.indexOf('FOR r IN')
+      const loopEnd = post.indexOf('END LOOP;')
+      assert.ok(loopStart > 0 && loopEnd > loopStart)
+      for (const m of post.matchAll(/\br\.\w+/g)) assert.ok(m.index! > loopStart && m.index! < loopEnd, `postcheck: ${m[0]} outside the FOR r loop`)
+      assert.equal([...block(legal.text, 'schemaguard', '0010').matchAll(/\br\.\w+/g)].length, 0)
+    })
+
+    it('legal_acceptances: one row per account, document, version and origin; one explicit acceptance per document version; three documents; exact version identifiers; server-set timestamps; cascades with the account; no personal data beyond the account id', () => {
+      const t = sqlTables.get('legal_acceptances')!
+      assert.deepEqual(t.columns.map((c) => c.name), ['account_id', 'document', 'version', 'origin', 'accepted_at', 'recorded_at'])
+      assert.deepEqual(t.primaryKey, { name: 'legal_acceptances_pkey', columns: ['account_id', 'document', 'version', 'origin'] })
+      assert.deepEqual(t.uniques, [])
+      assert.deepEqual(t.foreignKeys, [{ name: 'legal_acceptances_account_id_fkey', columns: ['account_id'], references: 'accounts', foreignColumns: ['id'], onDelete: 'CASCADE' }])
+      const check = (name: string) => t.checks.find((c) => c.name === `legal_acceptances_${name}_check`)!.expression
+      assert.equal(check('document'), `document IN (${LEGAL_DOCUMENTS.map((d) => `'${d}'`).join(', ')})`)
+      assert.equal(check('version'), `version ~ '${LEGAL_VERSION_PATTERN.source}'`)
+      assert.equal(check('origin'), `origin IN (${LEGAL_ACCEPTANCE_ORIGINS.map((o) => `'${o}'`).join(', ')})`)
+      assert.equal(check('recorded_at'), 'recorded_at >= accepted_at')
+      assert.equal(check('legacy_document'), "origin <> 'legacy' OR document IN ('terms', 'privacy')")
+      assert.equal(check('legacy_retrospective'), "origin <> 'legacy' OR accepted_at < recorded_at")
+      assert.equal(t.checks.length, 6)
+      const accountsVersionCheck = sqlTables.get('accounts')!.checks.find((c) => c.name === 'accounts_terms_version_check')!.expression
+      assert.equal(accountsVersionCheck.replace(/^terms_version/, 'version'), check('version'), 'the same identifier shape as the accounts columns')
+      for (const column of ['accepted_at', 'recorded_at']) {
+        const c = t.columns.find((x) => x.name === column)!
+        assert.equal(c.type, 'timestamptz')
+        assert.equal(c.notNull, true)
+        assert.equal(c.default, 'now()')
+      }
+      for (const column of t.columns) assert.ok(!/ip|address|agent|birth|dob|email|name|meta|json/.test(column.name), `${column.name}: no network, device, age or free-form data`)
+      assert.ok(!/\b(jsonb?|inet|bytea|date)\b/.test(t.columns.map((c) => c.type).join(' ')), 'no JSON, network-address, binary or date-of-birth column')
+      // The key includes the origin, so a legacy row and an explicit acceptance of the same version coexist; the partial unique
+      // index forbids a second explicit record of that version (retry-safe), and a legacy row never satisfies an explicit requirement.
+      assert.deepEqual(sqlIndexes.filter((i) => i.table === 'legal_acceptances'), [
+        { name: 'legal_acceptances_explicit_key', table: 'legal_acceptances', unique: true, columns: ['account_id', 'document', 'version'], where: "origin <> 'legacy'" },
+      ])
+      const created = legal.lines.indexOf('CREATE UNIQUE INDEX legal_acceptances_explicit_key ON upliftra.legal_acceptances (account_id, document, version) WHERE origin <> \'legacy\';')
+      assert.ok(created > legal.lines.indexOf(');') && created < legal.lines.indexOf('ALTER TABLE upliftra.legal_acceptances DISABLE ROW LEVEL SECURITY;'), 'index created right after the table, before its row-security statement')
+    })
+
+    it('grants: history is read-and-append only with the timestamps never insertable; accounts gains column-level UPDATE on exactly the four legal columns and nothing else', () => {
+      assert.deepEqual(
+        legal.grants.map((g) => ({ table: g.table, privileges: g.privileges.map((p) => (p.columns ? `${p.name}(${p.columns.join(',')})` : p.name)) })),
+        [
+          { table: 'legal_acceptances', privileges: ['SELECT'] },
+          { table: 'legal_acceptances', privileges: ['INSERT(account_id,document,version,origin)'] },
+          { table: 'accounts', privileges: ['UPDATE(terms_version,terms_accepted_at,privacy_version,privacy_acknowledged_at)'] },
+        ],
+      )
+      assert.deepEqual(RUNTIME_TABLE_GRANTS.legal_acceptances, { select: true, insert: ['account_id', 'document', 'version', 'origin'], update: false, delete: false })
+      assert.ok(!/\b(UPDATE|DELETE|TRUNCATE|TRIGGER|REFERENCES)\b[^\n]*ON upliftra\.legal_acceptances/.test(executable()), 'never updatable or deletable by the runtime role')
+      for (const column of ['accepted_at', 'recorded_at']) {
+        assert.ok(legal.postcheck.includes(`IF has_column_privilege(v_runtime, 'upliftra.legal_acceptances', '${column}', 'INSERT') THEN RAISE EXCEPTION 'postcheck: runtime INSERT on legal_acceptances.${column} must not be granted'; END IF;`), column)
+      }
+      assert.ok(legal.postcheck.includes("IF has_table_privilege(v_runtime, 'upliftra.legal_acceptances', 'INSERT') THEN RAISE EXCEPTION 'postcheck: runtime INSERT on legal_acceptances must not be granted'; END IF;"))
+      // The runtime role cannot name the timestamps, so every row it writes has accepted_at = recorded_at = now(): it can never
+      // satisfy the retrospective CHECK that a 'legacy' row requires, and it can never backdate or forward-date an acceptance.
+      assert.ok(!/\bON upliftra\.accounts\b/.test(executable().replace(/GRANT UPDATE \(terms_version, terms_accepted_at, privacy_version, privacy_acknowledged_at\) ON upliftra\.accounts TO :"runtime_role"/, '')), 'no other statement touches accounts')
+    })
+
+    it('legacy evidence: copied verbatim from accounts inside the same transaction, terms and privacy only, exact versions and timestamps, nothing converted, invented, re-dated or implying an adult declaration', () => {
+      const start = legal.lines.indexOf(LEGACY_INSERT[0]!)
+      assert.ok(start > 0)
+      assert.deepEqual(legal.lines.slice(start, start + LEGACY_INSERT.length), LEGACY_INSERT)
+      const create = legal.lines.indexOf('CREATE TABLE upliftra.legal_acceptances (')
+      const firstGrant = legal.lines.findIndex((l) => l.startsWith('GRANT '))
+      const history = legal.lines.findIndex((l) => l.startsWith('INSERT INTO upliftra.schema_migrations'))
+      assert.ok(create < start && start < firstGrant && firstGrant < history, 'after the table and its row-security statement, before the grants and the history row')
+      const code = executable()
+      assert.ok(!/'1\.0'|'2026-12-draft'/.test(stripComments(legal.text)), 'no legal version literal: the file never converts or assumes a version')
+      // The literal appears exactly twice in executable SQL: the CHECK that admits it and the post-condition that proves no legacy row carries it.
+      const postStart = legal.lines.indexOf('DO $postcheck$')
+      const mentions = legal.lines.map((l, i) => [l, i] as const).filter(([l]) => !l.trimStart().startsWith('--') && l.includes('adult_eligibility'))
+      assert.deepEqual(
+        mentions.map(([l, i]) => (i > postStart ? 'postcheck' : l.trim())),
+        ["CONSTRAINT legal_acceptances_document_check CHECK (document IN ('terms', 'privacy', 'adult_eligibility')),", 'postcheck'],
+        'no statement outside the CHECK and the post-conditions names adult_eligibility, so no such row is ever written',
+      )
+      assert.ok(!/\bnow\(\)/.test(legal.lines.slice(start, start + LEGACY_INSERT.length).join('\n')), 'legacy rows take their accepted_at from the account, never from the clock')
+      assert.ok(!/\bUPDATE upliftra\.accounts\b|\bDELETE FROM upliftra\.accounts\b|\bUPDATE upliftra\.legal_acceptances\b|\bDELETE FROM upliftra\.legal_acceptances\b/.test(code), 'no account row is updated or deleted, no history row is edited')
+      for (const line of [
+        "  IF EXISTS (SELECT 1 FROM upliftra.legal_acceptances WHERE origin <> 'legacy') THEN",
+        "  IF EXISTS (SELECT 1 FROM upliftra.legal_acceptances WHERE document = 'adult_eligibility') THEN",
+        '  IF (SELECT count(*) FROM upliftra.legal_acceptances) <> 2 * (SELECT count(*) FROM upliftra.accounts) THEN',
+        "             WHERE NOT EXISTS (SELECT 1 FROM upliftra.legal_acceptances l WHERE l.account_id = a.id AND l.document = 'terms' AND l.version = a.terms_version AND l.origin = 'legacy' AND l.accepted_at = a.terms_accepted_at)",
+        "                OR NOT EXISTS (SELECT 1 FROM upliftra.legal_acceptances l WHERE l.account_id = a.id AND l.document = 'privacy' AND l.version = a.privacy_version AND l.origin = 'legacy' AND l.accepted_at = a.privacy_acknowledged_at)) THEN",
+      ]) assert.ok(legal.lines.includes(line), line)
+      // Legacy rows satisfy the retrospective CHECK because recorded_at defaults to now() of the migration transaction,
+      // which is later than every registration timestamp copied from accounts; the migration proves equality of versions and
+      // timestamps with accounts, so the evidence is exactly what the account recorded, no more and no less.
+      assert.ok(legal.text.includes("CONSTRAINT legal_acceptances_legacy_retrospective_check CHECK (origin <> 'legacy' OR accepted_at < recorded_at)"))
+      assert.ok(legal.text.includes("CONSTRAINT legal_acceptances_legacy_document_check CHECK (origin <> 'legacy' OR document IN ('terms', 'privacy'))"))
+    })
+
+    it('the Drizzle mirror and constants describe 0010 exactly (table, vocabularies, constraints registry, migration list)', () => {
+      assert.deepEqual(MIGRATION_FILES[9], { version: '0010', name: 'legal_acceptances' })
+      assert.equal(MIGRATION_FILES.length, 10)
+      assert.deepEqual([...LEGAL_DOCUMENTS], ['terms', 'privacy', 'adult_eligibility'])
+      assert.deepEqual([...LEGAL_ACCEPTANCE_ORIGINS], ['registration', 'reacceptance', 'legacy'])
+      assert.equal(LEGAL_VERSION_PATTERN.source, '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+      const registered = Object.entries(KNOWN_CONSTRAINTS).filter(([, c]) => c.table === 'legal_acceptances').map(([name, c]) => `${c.kind}:${name}`).sort()
+      const t = sqlTables.get('legal_acceptances')!
+      assert.deepEqual(registered, [`primary_key:${t.primaryKey!.name}`, ...t.foreignKeys.map((fk) => `foreign_key:${fk.name}`), ...t.checks.map((c) => `check:${c.name}`), ...legal.indexes.filter((i) => i.unique).map((i) => `unique:${i.name}`)].sort())
     })
   })
 

@@ -120,7 +120,7 @@ describe('readiness schema check', () => {
 
   it('requires every runtime-accessible application table and never schema_migrations', () => {
     assert.deepEqual(READINESS_REQUIRED_TABLES, ACCOUNT_TABLE_NAMES.filter((n) => n !== 'schema_migrations'))
-    assert.equal(READINESS_REQUIRED_TABLES.length, 14)
+    assert.equal(READINESS_REQUIRED_TABLES.length, 15)
     assert.ok(!READINESS_REQUIRED_CHECKS.some((c) => c.name === 'schema_migrations'))
   })
 
@@ -132,6 +132,9 @@ describe('readiness schema check', () => {
     assert.deepEqual(of('account_roles'), ['SELECT', 'INSERT:account_id', 'INSERT:role'], 'column-level INSERT where the matrix lists columns')
     assert.deepEqual(of('sessions'), ['SELECT', 'INSERT', 'UPDATE:last_seen_at', 'UPDATE:revoked_at', 'UPDATE:revoked_reason', 'DELETE'])
     assert.deepEqual(of('profile_pictures'), ['SELECT', 'INSERT', 'UPDATE:version', 'UPDATE:object_key', 'UPDATE:byte_size', 'UPDATE:width', 'UPDATE:height', 'UPDATE:updated_at', 'DELETE'])
+    assert.deepEqual(of('legal_acceptances'), ['SELECT', 'INSERT:account_id', 'INSERT:document', 'INSERT:version', 'INSERT:origin'], 'append-only history (0010): no table-level INSERT, no UPDATE, no DELETE')
+    assert.deepEqual(of('accounts').filter((c) => c.startsWith('UPDATE:')), ['UPDATE:display_name', 'UPDATE:status', 'UPDATE:status_changed_at', 'UPDATE:deletion_requested_at', 'UPDATE:updated_at', 'UPDATE:terms_version', 'UPDATE:terms_accepted_at', 'UPDATE:privacy_version', 'UPDATE:privacy_acknowledged_at'], 'the four legal columns of 0010 are required, so a database without 0010 is not ready')
+    assert.equal(READINESS_REQUIRED_CHECKS.length, 100)
     assert.ok(!READINESS_REQUIRED_CHECKS.some((c) => c.privilege === 'UPDATE' && c.column === null), 'table-level UPDATE is never required')
     assert.ok(READINESS_REQUIRED_CHECKS.every((c) => c.privilege === 'USAGE' || ACCOUNT_TABLE_NAMES.includes(c.name as never)))
     assert.equal(new Set(READINESS_REQUIRED_CHECKS.map((c) => `${c.privilege} ${c.name}.${c.column}`)).size, READINESS_REQUIRED_CHECKS.length, 'no duplicate check')
