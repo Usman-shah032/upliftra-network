@@ -31,7 +31,7 @@ function SessionsSection() {
             id="sessions-heading"
             eyebrow="Events & workshops"
             title="Learn from people doing the work."
-            description="Practical sessions led by industry speakers. Upcoming sessions open for registration; completed ones stay listed for reference."
+            description="Practical sessions led by industry speakers. Upcoming sessions link to the organiser's registration form where one is available; completed ones stay listed for reference."
           />
           <ButtonLink to="/events" variant="outline" className="shrink-0">
             View all events

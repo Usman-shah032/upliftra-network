@@ -14,6 +14,8 @@ import type {
   IssuePasswordResetInput,
   IssuePasswordResetOutcome,
   PasswordResetTokenLookup,
+  RecordLegalAcceptanceInput,
+  RecordLegalAcceptanceOutcome,
   RegistrationIntentLookup,
   RevokeAllSessionsInput,
   RevokeSessionInput,
@@ -23,7 +25,8 @@ import type {
   StartRegistrationOutcome,
 } from '../../src/auth/store.js'
 import type { AdminRoleRecord, AuthorizationRecords, MemberRoleRecord } from '../../src/auth/authorization.js'
-import type { AccountRoleName, AccountRoleStatus, AdminRoleName, SessionRevokedReason } from '../../src/db/constants.js'
+import { LEGAL_DOCUMENTS, type AccountRoleName, type AccountRoleStatus, type AdminRoleName, type LegalDocument, type SessionRevokedReason } from '../../src/db/constants.js'
+import { LEGAL_VERSION_KEYS, isExplicitAcceptance, type LegalAcceptanceRecord } from '../../src/legal/requirements.js'
 import type { Clock } from '../../src/lib/clock.js'
 
 /**
@@ -37,7 +40,18 @@ import type { Clock } from '../../src/lib/clock.js'
 
 interface StoredAccount extends AccountRecord {
   termsVersion: string
+  termsAcceptedAt: Date
   privacyVersion: string
+  privacyAcknowledgedAt: Date
+}
+
+export interface StoredLegalAcceptance extends LegalAcceptanceRecord {
+  readonly accountId: string
+}
+
+function publicAccount(account: StoredAccount): AccountRecord {
+  const { termsVersion: _t, termsAcceptedAt: _ta, privacyVersion: _p, privacyAcknowledgedAt: _pa, ...record } = account
+  return record
 }
 
 interface StoredIntent {
@@ -76,6 +90,8 @@ export class MemoryAuthStore implements AuthStore {
   readonly intents = new Map<string, StoredIntent>()
   readonly sessions = new Map<string, StoredSession>()
   readonly tokens = new Map<string, StoredToken>()
+  /** The append-only history; rows are only ever pushed, never changed or removed. */
+  readonly legalAcceptances: StoredLegalAcceptance[] = []
   readonly events: StoredEvent[] = []
   /** Test hook: when set, the next transactional method throws this error instead of running. */
   failNextWith: Error | undefined
@@ -96,8 +112,21 @@ export class MemoryAuthStore implements AuthStore {
     }
   }
 
-  /** Seeds an active account with a password hash; returns the record. */
-  seedAccount(input: { email: string; displayName?: string; category?: AccountRecord['category']; status?: AccountRecord['status']; passwordHash: string }): AccountRecord {
+  /**
+   * Seeds an active account with a password hash; returns the record. The
+   * account has no acceptance history (what an account created before
+   * migration 0010 looks like once the migration's legacy rows are left
+   * out); use `seedLegacyAcceptances` for the pre-0010 evidence.
+   */
+  seedAccount(input: {
+    email: string
+    displayName?: string
+    category?: AccountRecord['category']
+    status?: AccountRecord['status']
+    passwordHash: string
+    /** The account's own legal columns; `seed` when omitted. */
+    legal?: { termsVersion: string; privacyVersion: string }
+  }): AccountRecord {
     const account: StoredAccount = {
       id: randomUUID(),
       email: input.email,
@@ -105,12 +134,41 @@ export class MemoryAuthStore implements AuthStore {
       category: input.category ?? 'student',
       status: input.status ?? 'active',
       createdAt: this.now(),
-      termsVersion: 'seed',
-      privacyVersion: 'seed',
+      termsVersion: input.legal?.termsVersion ?? 'seed',
+      termsAcceptedAt: this.now(),
+      privacyVersion: input.legal?.privacyVersion ?? 'seed',
+      privacyAcknowledgedAt: this.now(),
     }
     this.accounts.set(account.id, account)
     this.passwords.set(account.id, input.passwordHash)
-    return account
+    return publicAccount(account)
+  }
+
+  /**
+   * Test hook: what migration 0010 did for an existing account, one `legacy`
+   * row for the terms and one for the privacy policy, carrying the account's
+   * own versions and timestamps verbatim, recorded later than accepted.
+   */
+  seedLegacyAcceptances(accountId: string): void {
+    const account = this.accounts.get(accountId)
+    if (!account) throw new Error('unknown account')
+    const recordedAt = this.now()
+    const rows: ReadonlyArray<[LegalDocument, string, Date]> = [
+      ['terms', account.termsVersion, account.termsAcceptedAt],
+      ['privacy', account.privacyVersion, account.privacyAcknowledgedAt],
+    ]
+    for (const [document, version, acceptedAt] of rows) {
+      if (acceptedAt.getTime() >= recordedAt.getTime()) throw new Error('legacy evidence must be retrospective; advance the clock first')
+      this.legalAcceptances.push({ accountId, document, version, origin: 'legacy', acceptedAt, recordedAt })
+    }
+  }
+
+  /** The stored legal columns of an account (for consistency assertions). */
+  legalColumnsOf(accountId: string): { termsVersion: string; termsAcceptedAt: Date; privacyVersion: string; privacyAcknowledgedAt: Date } {
+    const account = this.accounts.get(accountId)
+    if (!account) throw new Error('unknown account')
+    const { termsVersion, termsAcceptedAt, privacyVersion, privacyAcknowledgedAt } = account
+    return { termsVersion, termsAcceptedAt, privacyVersion, privacyAcknowledgedAt }
   }
 
   /** Test hook: creates or replaces one member role row (what owner-executed SQL would do). */
@@ -244,17 +302,21 @@ export class MemoryAuthStore implements AuthStore {
       status: 'active',
       createdAt: now,
       termsVersion: input.termsVersion,
+      termsAcceptedAt: now,
       privacyVersion: input.privacyVersion,
+      privacyAcknowledgedAt: now,
     }
     this.accounts.set(account.id, account)
     this.passwords.set(account.id, input.passwordHash)
+    for (const document of LEGAL_DOCUMENTS) {
+      this.legalAcceptances.push({ accountId: account.id, document, version: input[LEGAL_VERSION_KEYS[document]], origin: 'registration', acceptedAt: now, recordedAt: now })
+    }
     this.pushEvent({ accountId: account.id, actorAccountId: account.id, eventType: 'registered', ip: input.ip })
     if (input.category === 'mentor' || input.category === 'recruiter') {
       this.roles.push({ accountId: account.id, role: input.category, status: 'pending', requestedAt: this.now(), decidedAt: null })
       this.pushEvent({ accountId: account.id, actorAccountId: account.id, eventType: 'role_requested', ip: input.ip })
     }
-    const { termsVersion: _t, privacyVersion: _p, ...record } = account
-    return { kind: 'created', account: record }
+    return { kind: 'created', account: publicAccount(account) }
   }
 
   async createSession(input: CreateSessionInput): Promise<CreateSessionOutcome> {
@@ -280,8 +342,7 @@ export class MemoryAuthStore implements AuthStore {
     this.sessions.set(session.tokenHash, session)
     this.pushEvent({ accountId: account.id, actorAccountId: account.id, eventType: 'login_succeeded', ip: input.ip })
     const { tokenHash: _h, revokedReason: _r, userAgent: _u, ...record } = session
-    const { termsVersion: _t, privacyVersion: _p, ...accountRecord } = account
-    return { kind: 'created', session: record, account: accountRecord }
+    return { kind: 'created', session: record, account: publicAccount(account) }
   }
 
   async findSessionByTokenHash(tokenHash: Buffer): Promise<SessionLookup | undefined> {
@@ -290,8 +351,7 @@ export class MemoryAuthStore implements AuthStore {
     const account = this.accounts.get(session.accountId)
     if (!account) return undefined
     const { tokenHash: _h, revokedReason: _r, userAgent: _u, ...record } = session
-    const { termsVersion: _t, privacyVersion: _p, ...accountRecord } = account
-    return { session: record, account: accountRecord }
+    return { session: record, account: publicAccount(account) }
   }
 
   async touchSession(sessionId: string): Promise<void> {
@@ -382,6 +442,34 @@ export class MemoryAuthStore implements AuthStore {
     this.tokens.set(token.tokenHash, { ...token, consumedAt: now })
     this.pushEvent({ accountId: account.id, actorAccountId: account.id, eventType: 'password_reset_completed', ip: input.ip })
     return 'completed'
+  }
+
+  async findLegalAcceptances(accountId: string): Promise<readonly LegalAcceptanceRecord[]> {
+    return this.legalAcceptances.filter((row) => row.accountId === accountId).map(({ accountId: _ignored, ...record }) => record)
+  }
+
+  async recordLegalAcceptance(input: RecordLegalAcceptanceInput): Promise<RecordLegalAcceptanceOutcome> {
+    this.maybeFail()
+    const now = this.now()
+    const account = this.accounts.get(input.accountId)
+    if (!account || account.status !== 'active') return { kind: 'account_inactive' }
+    // Same rule as the partial unique index: one explicit row per document version; a legacy row of that version does not count.
+    const inserted: LegalDocument[] = []
+    for (const document of LEGAL_DOCUMENTS) {
+      const version = input.versions[LEGAL_VERSION_KEYS[document]]
+      const exists = this.legalAcceptances.some((row) => row.accountId === account.id && row.document === document && row.version === version && isExplicitAcceptance(row))
+      if (exists) continue
+      this.legalAcceptances.push({ accountId: account.id, document, version, origin: 'reacceptance', acceptedAt: now, recordedAt: now })
+      inserted.push(document)
+    }
+    const changed = { ...account }
+    if (inserted.includes('terms')) Object.assign(changed, { termsVersion: input.versions.termsVersion, termsAcceptedAt: now })
+    if (inserted.includes('privacy')) Object.assign(changed, { privacyVersion: input.versions.privacyVersion, privacyAcknowledgedAt: now })
+    this.accounts.set(account.id, changed)
+    const acceptances = this.legalAcceptances
+      .filter((row) => row.accountId === account.id && isExplicitAcceptance(row) && row.version === input.versions[LEGAL_VERSION_KEYS[row.document]])
+      .map(({ accountId: _ignored, ...record }) => record)
+    return { kind: 'recorded', acceptances, inserted }
   }
 
   eventTypes(): string[] {

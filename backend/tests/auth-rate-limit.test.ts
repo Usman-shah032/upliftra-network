@@ -65,6 +65,7 @@ describe('rate limiter', () => {
       loginPerEmail: { limit: 10, windowMs: 900_000 },
       deliveryPerEmail: { limit: 5, windowMs: 900_000 },
       readsPerIp: { limit: 120, windowMs: 60_000 },
+      legalWritesPerIp: { limit: 30, windowMs: 900_000 },
     })
   })
 

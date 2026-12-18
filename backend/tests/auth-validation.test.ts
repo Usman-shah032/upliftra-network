@@ -9,7 +9,9 @@ import {
   resetPasswordBodySchema,
   VALIDATION_FAILED_CODE,
 } from '../src/auth/validation.js'
+import { LEGAL_FIELD_RULES } from '../src/legal/validation.js'
 import { isAppError, type ErrorDetail } from '../src/lib/errors.js'
+import { legalDeclarations } from './helpers.js'
 
 function failure(fn: () => unknown): { code: string; details: readonly ErrorDetail[] } {
   try {
@@ -52,22 +54,52 @@ describe('auth request validation', () => {
       displayName: '  Anita   Khan ',
       category: 'mentor',
       password: 'a perfectly fine passphrase',
-      acceptLegal: true,
+      legal: legalDeclarations(),
     })
-    assert.deepEqual(ok, { token, displayName: 'Anita Khan', category: 'mentor', password: 'a perfectly fine passphrase', acceptLegal: true })
+    assert.deepEqual(ok, { token, displayName: 'Anita Khan', category: 'mentor', password: 'a perfectly fine passphrase', legal: legalDeclarations() })
 
     const { details } = failure(() =>
-      parseBody(registerCompleteBodySchema, { token: 'short', displayName: '', category: 'admin', password: '', acceptLegal: false }),
+      parseBody(registerCompleteBodySchema, {
+        token: 'short',
+        displayName: '',
+        category: 'admin',
+        password: '',
+        legal: { terms: { version: '1.0', accepted: false }, privacy: { version: 'has space', accepted: true } },
+      }),
     )
     assert.deepEqual(
       details.map((d) => d.path).sort(),
-      ['acceptLegal', 'category', 'displayName', 'password', 'token'],
+      ['category', 'displayName', 'legal.adult_eligibility', 'legal.privacy.version', 'legal.terms.accepted', 'password', 'token'],
     )
-    for (const detail of details) assert.ok(!detail.message.includes('admin') && !detail.message.includes('short'))
+    for (const detail of details) assert.ok(!detail.message.includes('admin') && !detail.message.includes('short') && !detail.message.includes('has space'))
+    assert.equal(details.find((d) => d.path === 'legal.terms.accepted')?.message, 'must be true to accept this document')
+    assert.equal(details.find((d) => d.path === 'legal.adult_eligibility')?.message, 'must declare the version of the adult eligibility requirement shown and accepted: true')
+  })
+
+  it('requires every legal declaration explicitly and refuses a bare flag, a missing object or extra fields', () => {
+    const base = { token: generateToken().raw, displayName: 'Anita Khan', category: 'student', password: 'a perfectly fine passphrase' }
+    assert.deepEqual(failure(() => parseBody(registerCompleteBodySchema, base)).details, [{ path: 'legal', message: LEGAL_FIELD_RULES['legal'] }])
+    assert.deepEqual(
+      failure(() => parseBody(registerCompleteBodySchema, { ...base, acceptLegal: true })).details.map((d) => d.path).sort(),
+      ['body', 'legal'],
+    )
+    assert.deepEqual(failure(() => parseBody(registerCompleteBodySchema, { ...base, legal: { ...legalDeclarations(), extra: true } })).details, [
+      { path: 'legal', message: 'contains unknown fields' },
+    ])
+    assert.deepEqual(
+      failure(() => parseBody(registerCompleteBodySchema, { ...base, legal: { ...legalDeclarations(), terms: { version: '1.0' } } })).details,
+      [{ path: 'legal.terms.accepted', message: 'must be true to accept this document' }],
+    )
+    assert.deepEqual(
+      failure(() => parseBody(registerCompleteBodySchema, { ...base, legal: { ...legalDeclarations(), terms: { version: '1.0', accepted: 'yes' } } })).details,
+      [{ path: 'legal.terms.accepted', message: 'must be true to accept this document' }],
+    )
+    const stale = parseBody(registerCompleteBodySchema, { ...base, legal: { ...legalDeclarations(), terms: { version: '0.9', accepted: true } } })
+    assert.equal(stale.legal.terms.version, '0.9', 'the schema accepts any well-formed version; currency is the policy\u2019s decision')
   })
 
   it('rejects display names with control characters and over-long names', () => {
-    const base = { token: generateToken().raw, category: 'student', password: 'a perfectly fine passphrase', acceptLegal: true }
+    const base = { token: generateToken().raw, category: 'student', password: 'a perfectly fine passphrase', legal: legalDeclarations() }
     assert.equal(failure(() => parseBody(registerCompleteBodySchema, { ...base, displayName: 'bad\u0007name' })).details[0]?.path, 'displayName')
     assert.equal(failure(() => parseBody(registerCompleteBodySchema, { ...base, displayName: 'x'.repeat(121) })).details[0]?.path, 'displayName')
     assert.equal(parseBody(registerCompleteBodySchema, { ...base, displayName: 'x'.repeat(120) }).displayName.length, 120)

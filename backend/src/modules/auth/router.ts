@@ -14,6 +14,8 @@ import {
   registerStartBodySchema,
   resetPasswordBodySchema,
 } from '../../auth/validation.js'
+import { registrationClosed } from '../../auth/errors.js'
+import { publicLegalStatus } from '../../legal/contracts.js'
 import { authenticate, requireAuthenticated } from '../../middleware/authenticate.js'
 import { requireJson } from '../../middleware/requireJson.js'
 import type { PublicPicture } from '../../profile/contracts.js'
@@ -62,7 +64,12 @@ export const ACCEPTED_RESPONSE = { accepted: true } as const
  * and `POST /logout-all` use the separate reads budget and the session
  * cookie; the two logouts take no body. `GET /me` also returns the member's
  * own authorization (capabilities and role-request statuses), read fresh
- * from the role tables on every call.
+ * from the role tables on every call. `POST /login` and `GET /me` both carry
+ * the member's own legal compliance standing (`legal`), read fresh from the
+ * acceptance history, so the client learns at once whether re-acceptance is
+ * required; no route here demands compliance, because signing in, inspecting
+ * the session, signing out and recovering the account must stay available to
+ * a restricted member.
  */
 export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = {}): Router {
   const router = Router()
@@ -79,6 +86,13 @@ export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = 
   }
   router.use(noStore)
 
+  // Public registration is closed until the owner opens it (`REGISTRATION_OPEN`):
+  // refused before the limiter and the body, so a closed deployment neither
+  // spends attempt budget nor parses anything for it.
+  const registrationOpen: RequestHandler = (_req, _res, next) => {
+    next(auth.registrationOpen ? undefined : registrationClosed())
+  }
+
   const context = (req: Request) => ({ ip: clientIp(req), log: req.log })
 
   const startOrResend = async (req: Request, res: Response) => {
@@ -87,10 +101,10 @@ export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = 
     await auth.registration.start({ ...context(req), email: body.email })
     res.status(202).json(ACCEPTED_RESPONSE)
   }
-  router.post('/register/start', origin, attempts, json, startOrResend)
-  router.post('/register/resend', origin, attempts, json, startOrResend)
+  router.post('/register/start', origin, registrationOpen, attempts, json, startOrResend)
+  router.post('/register/resend', origin, registrationOpen, attempts, json, startOrResend)
 
-  router.post('/register/complete', origin, attempts, json, async (req, res) => {
+  router.post('/register/complete', origin, registrationOpen, attempts, json, async (req, res) => {
     const body = parseBody(registerCompleteBodySchema, req.body)
     const account = await auth.registration.complete({
       ...context(req),
@@ -98,6 +112,7 @@ export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = 
       password: body.password,
       displayName: body.displayName,
       category: body.category,
+      legal: body.legal,
     })
     res.status(201).json({ account: publicAccount(account) })
   })
@@ -112,8 +127,17 @@ export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = 
       rememberMe: body.rememberMe,
       userAgent: clientUserAgent(req),
     })
+    // Everything the answer needs is read before the cookie is written: a
+    // lookup that fails here answers 500 without a Set-Cookie header, so the
+    // browser never holds a session the client was told did not start.
+    const picture = await pictureOf(result.account.id)
+    const legal = publicLegalStatus(await auth.legal.status(result.account.id))
     setSessionCookie(res, result.token, { ...auth.cookies, remembered: result.remembered, maxAgeMs: result.absoluteMs })
-    res.status(200).json({ account: publicAccount(result.account, await pictureOf(result.account.id)), session: publicSession(result.session) })
+    res.status(200).json({
+      account: publicAccount(result.account, picture),
+      session: publicSession(result.session),
+      legal,
+    })
   })
 
   router.post('/logout', origin, reads, session, requireAuthenticated(), async (req, res) => {
@@ -135,6 +159,7 @@ export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = 
       account: publicAccount(current.account, await pictureOf(current.account.id)),
       session: publicSession(current.session),
       authorization: publicAuthorization(granted.capabilities, granted.records),
+      legal: publicLegalStatus(await auth.legal.status(current.account.id)),
     })
   })
 

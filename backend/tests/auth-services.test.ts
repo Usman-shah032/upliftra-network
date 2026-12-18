@@ -7,7 +7,7 @@ import { createEmailDispatcher } from '../src/email/dispatcher.js'
 import type { EmailSender } from '../src/email/types.js'
 import { REGISTRATION_INTENT_POLICY, SESSION_LIFETIMES, TOKEN_LIFETIMES } from '../src/db/constants.js'
 import { isAppError } from '../src/lib/errors.js'
-import { createAuthHarness, TEST_LEGAL, tokenFromEmail, type AuthHarness } from './helpers.js'
+import { createAuthHarness, legalDeclarations, TEST_LEGAL, tokenFromEmail, type AuthHarness } from './helpers.js'
 
 const EMAIL = 'anita.khan@example.test'
 const PASSWORD = 'a long and private passphrase'
@@ -30,7 +30,7 @@ async function expectAppError(promise: Promise<unknown>, code: string, status: n
 async function registerMember(h: AuthHarness, email = EMAIL, category: 'student' | 'mentor' | 'recruiter' | 'professional' = 'student') {
   await h.module.registration.start({ ...ctx(h), email })
   const token = tokenFromEmail(h.email.sent.at(-1)!.text)
-  const account = await h.module.registration.complete({ ...ctx(h), token, password: PASSWORD, displayName: 'Anita Khan', category })
+  const account = await h.module.registration.complete({ ...ctx(h), token, password: PASSWORD, displayName: 'Anita Khan', category, legal: legalDeclarations() })
   h.email.clear()
   return account
 }
@@ -118,7 +118,7 @@ describe('registration service', () => {
     const h = createAuthHarness()
     await h.module.registration.start({ ...ctx(h), email: EMAIL })
     const token = tokenFromEmail(h.email.sent[0]!.text)
-    const complete = (t: string) => h.module.registration.complete({ ...ctx(h), token: t, password: PASSWORD, displayName: 'A B', category: 'student' })
+    const complete = (t: string) => h.module.registration.complete({ ...ctx(h), token: t, password: PASSWORD, displayName: 'A B', category: 'student', legal: legalDeclarations() })
     // Flip a character in the middle: the last one carries only four
     // significant bits, so changing it may decode to the same bytes.
     const altered = token.slice(0, 10) + (token[10] === 'A' ? 'B' : 'A') + token.slice(11)
@@ -134,7 +134,7 @@ describe('registration service', () => {
     await h.module.registration.start({ ...ctx(h), email: EMAIL })
     const token = tokenFromEmail(h.email.sent[0]!.text)
     const attempt = (password: string) =>
-      h.module.registration.complete({ ...ctx(h), token, password, displayName: 'Anita Khan', category: 'student' })
+      h.module.registration.complete({ ...ctx(h), token, password, displayName: 'Anita Khan', category: 'student', legal: legalDeclarations() })
     await assert.rejects(attempt('contains anita.khan somewhere'), (error: unknown) => {
       assert.ok(isAppError(error))
       assert.equal(error.code, AUTH_ERROR_CODES.passwordRejected)
@@ -153,7 +153,7 @@ describe('registration service', () => {
     const token = tokenFromEmail(h.email.sent[0]!.text)
     h.store.seedAccount({ email: EMAIL, passwordHash: '$fake$x' })
     await expectAppError(
-      h.module.registration.complete({ ...ctx(h), token, password: PASSWORD, displayName: 'A B', category: 'student' }),
+      h.module.registration.complete({ ...ctx(h), token, password: PASSWORD, displayName: 'A B', category: 'student', legal: legalDeclarations() }),
       AUTH_ERROR_CODES.accountExists,
       409,
     )
@@ -288,7 +288,7 @@ describe('session service', () => {
     const h = createAuthHarness()
     await h.module.registration.start({ ...ctx(h), email: EMAIL })
     const token = tokenFromEmail(h.email.sent[0]!.text)
-    await h.module.registration.complete({ ...ctx(h), token, password: 'caf\u00e9 au lait every morning', displayName: 'A B', category: 'student' })
+    await h.module.registration.complete({ ...ctx(h), token, password: 'caf\u00e9 au lait every morning', displayName: 'A B', category: 'student', legal: legalDeclarations() })
     const result = await h.module.sessions.login({ ...ctx(h), email: EMAIL, password: 'cafe\u0301 au lait every morning', rememberMe: false, userAgent: null })
     assert.ok(result.token)
   })

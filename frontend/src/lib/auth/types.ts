@@ -4,6 +4,8 @@
  * Kept in one place so every page and the context speak the same shapes.
  */
 
+import type { LegalDeclarations, LegalStanding } from '../legal/types.ts'
+
 export type { ApiErrorBody, ApiErrorDetail } from '../api/client.ts'
 
 export const ACCOUNT_CATEGORIES = ['student', 'professional', 'mentor', 'recruiter'] as const
@@ -89,6 +91,13 @@ export type AuthenticatedUser = {
    * before deciding while it is unknown.
    */
   authorization: AuthAuthorization | null
+  /**
+   * The member's legal standing, carried by both `POST /login` and
+   * `GET /me` since Phase 8A.2 step B. `null` only when the answer did not
+   * carry a well-formed one; the legal guard then refreshes before
+   * deciding, and the backend enforces the requirement regardless.
+   */
+  legal: LegalStanding | null
 }
 
 export type RegisterCompleteInput = {
@@ -96,6 +105,8 @@ export type RegisterCompleteInput = {
   displayName: string
   category: AccountCategory
   password: string
+  /** The explicit declarations for the versions shown on the form (`GET /api/v1/legal/requirements`). */
+  legal: LegalDeclarations
 }
 
 export type LoginInput = {
@@ -123,4 +134,10 @@ export const AUTH_ERROR_CODES = {
   originNotTrusted: 'ORIGIN_NOT_TRUSTED',
   rateLimited: 'RATE_LIMITED',
   serverBusy: 'SERVER_BUSY',
+  /** 403 on a protected route while the current legal documents are not explicitly accepted. */
+  legalAcceptanceRequired: 'LEGAL_ACCEPTANCE_REQUIRED',
+  /** 409 when a legal declaration names a version that is no longer current. */
+  legalVersionMismatch: 'LEGAL_VERSION_MISMATCH',
+  /** 403 on the three registration routes while the backend's `REGISTRATION_OPEN` is false. */
+  registrationClosed: 'REGISTRATION_CLOSED',
 } as const

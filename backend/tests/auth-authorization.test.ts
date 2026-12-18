@@ -18,7 +18,7 @@ import { createApp } from '../src/app.js'
 import { authenticate } from '../src/middleware/authenticate.js'
 import { requireCapability } from '../src/middleware/authorize.js'
 import type { ErrorResponseBody } from '../src/lib/errors.js'
-import { captureLogs, createAuthHarness, offlineGuard, TEST_EPOCH, TEST_ORIGIN, testConfig, tokenFromEmail, type AuthHarness } from './helpers.js'
+import { captureLogs, createAuthHarness, legalDeclarations, offlineGuard, TEST_EPOCH, TEST_ORIGIN, testConfig, tokenFromEmail, type AuthHarness } from './helpers.js'
 
 /**
  * OFFLINE: the policy is pure; the HTTP layer runs against the in-memory
@@ -176,7 +176,7 @@ async function registerAndLogin(h: AuthHarness, category = 'student'): Promise<{
   const agent = request(h.app)
   assert.equal((await agent.post(`${BASE}/register/start`).set('Origin', TEST_ORIGIN).send({ email: EMAIL })).status, 202)
   const token = tokenFromEmail(h.email.sent.at(-1)!.text)
-  const complete = await agent.post(`${BASE}/register/complete`).set('Origin', TEST_ORIGIN).send({ token, displayName: 'Member One', category, password: PASSWORD, acceptLegal: true })
+  const complete = await agent.post(`${BASE}/register/complete`).set('Origin', TEST_ORIGIN).send({ token, displayName: 'Member One', category, password: PASSWORD, legal: legalDeclarations() })
   assert.equal(complete.status, 201)
   const login = await agent.post(`${BASE}/login`).set('Origin', TEST_ORIGIN).send({ email: EMAIL, password: PASSWORD, rememberMe: false })
   assert.equal(login.status, 200)
@@ -193,7 +193,7 @@ describe('GET /me authorization block', () => {
     const me = await request(h.app).get(`${BASE}/me`).set('Cookie', cookie)
     assert.equal(me.status, 200)
     const body = me.body as MeBody
-    assert.deepEqual(Object.keys(body).sort(), ['account', 'authorization', 'session'])
+    assert.deepEqual(Object.keys(body).sort(), ['account', 'authorization', 'legal', 'session'])
     assert.deepEqual(Object.keys(body.account).sort(), ['category', 'createdAt', 'displayName', 'email', 'id', 'picture', 'status'])
     assert.deepEqual(Object.keys(body.session).sort(), ['createdAt', 'expiresAt', 'remembered'])
     assert.equal(body.account.id, accountId)

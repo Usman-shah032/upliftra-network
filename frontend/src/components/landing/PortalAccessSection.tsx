@@ -27,7 +27,7 @@ const portals = [
       'Career exploration and guidance',
       'Courses and learning paths',
       'Internships, jobs and scholarships',
-      'Mentorship from professionals',
+      'Mentorship from professionals (planned)',
     ],
     cta: 'Join as a student',
   },
@@ -39,7 +39,7 @@ const portals = [
     benefits: [
       'Career development resources',
       'Professional learning and upskilling',
-      'Networking with peers and mentors',
+      'Networking with peers and mentors (planned)',
       'Skill development paths',
     ],
     cta: 'Join as a professional',
@@ -61,11 +61,11 @@ const portals = [
     role: 'recruiter',
     icon: Building2,
     title: 'Recruiter / Company Portal',
-    text: 'For companies and recruiters looking for talent: reach students and professionals and work with the ecosystem.',
+    text: 'For companies and recruiters looking for talent: record your interest in reaching students and professionals as recruitment tools open, and work with the ecosystem.',
     benefits: [
-      'Talent discovery',
-      'Internships, jobs and graduate programs',
-      'Recruitment drives and sessions',
+      'Talent discovery (planned)',
+      'Posting internships, jobs and graduate programs (planned)',
+      'Recruitment drives and sessions, arranged with the team',
       'Organization partnerships',
     ],
     cta: 'Join as a recruiter',
@@ -81,14 +81,15 @@ function PortalAccessSection() {
             id="portal-access-heading"
             eyebrow="Portals"
             title="Choose your path into the ecosystem."
-            description="Four roles, each with its own portal once accounts launch. Pick yours to open registration with the right role already selected."
+            description="Four ways to join. Pick yours to open registration with the right role already selected; your portal shows your account and profile today, with role-specific tools planned."
           />
           <div className="flex max-w-md shrink-0 items-start gap-3 rounded-card border border-line bg-surface px-4 py-3">
             <Badge variant="primary" className="mt-0.5 shrink-0">
-              Preview
+              Beta
             </Badge>
             <p className="text-supporting text-muted">
-              Account creation and role-based dashboards are still in development.
+              Account creation and your portal are available. Mentor and recruiter tools are planned, and mentor and
+              recruiter access is confirmed separately by Upliftra Network.
             </p>
           </div>
         </div>

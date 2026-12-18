@@ -2,6 +2,7 @@ import { createEmailDispatcher, type EmailDispatcher } from '../email/dispatcher
 import { createLinkBuilder } from '../email/templates.js'
 import type { EmailSender } from '../email/types.js'
 import { systemClock, type Clock } from '../lib/clock.js'
+import { createLegalService, type LegalService } from '../legal/services.js'
 import type { Logger } from '../lib/logger.js'
 import type { CookiePolicy } from './cookies.js'
 import { createScryptHasher, type PasswordHasher } from './password.js'
@@ -26,14 +27,19 @@ export interface AuthLimiters {
   readonly loginPerEmail: RateLimiter
   readonly deliveryPerEmail: RateLimiter
   readonly readsPerIp: RateLimiter
+  readonly legalWritesPerIp: RateLimiter
 }
 
-/** Everything the router needs; built once per process by `createAuthModule`. */
+/** Everything the routers need; built once per process by `createAuthModule`. */
 export interface AuthModule {
   readonly registration: RegistrationService
   readonly sessions: SessionService
   readonly authorization: AuthorizationService
   readonly passwordReset: PasswordResetService
+  /** Legal requirements, compliance status and re-acceptance (Phase 8A.2 step B); shares the store and the configured versions. */
+  readonly legal: LegalService
+  /** Whether the registration routes accept new accounts (`REGISTRATION_OPEN`); published by `GET /legal/requirements`. */
+  readonly registrationOpen: boolean
   readonly limiters: AuthLimiters
   readonly cookies: CookiePolicy
   readonly appOrigin: string
@@ -51,6 +57,8 @@ export interface CreateAuthModuleOptions {
   readonly appOrigin: string
   readonly legal: LegalVersions
   readonly cookieSecure: boolean
+  /** Omitted means open (tests and the development default); production passes the configured value. */
+  readonly registrationOpen?: boolean
   readonly clock?: Clock
   readonly hasher?: PasswordHasher
   readonly random?: RandomBytes
@@ -75,11 +83,14 @@ export function createAuthModule(options: CreateAuthModuleOptions): AuthModule {
     sessions: createSessionService(deps),
     authorization: createAuthorizationService(deps),
     passwordReset: createPasswordResetService(deps),
+    legal: createLegalService({ store: options.store, legal: options.legal }),
+    registrationOpen: options.registrationOpen ?? true,
     limiters: {
       attemptsPerIp: options.limiters?.attemptsPerIp ?? limiter(AUTH_RATE_LIMITS.attemptsPerIp),
       loginPerEmail: options.limiters?.loginPerEmail ?? limiter(AUTH_RATE_LIMITS.loginPerEmail),
       deliveryPerEmail: options.limiters?.deliveryPerEmail ?? limiter(AUTH_RATE_LIMITS.deliveryPerEmail),
       readsPerIp: options.limiters?.readsPerIp ?? limiter(AUTH_RATE_LIMITS.readsPerIp),
+      legalWritesPerIp: options.limiters?.legalWritesPerIp ?? limiter(AUTH_RATE_LIMITS.legalWritesPerIp),
     },
     cookies: { secure: options.cookieSecure },
     appOrigin: options.appOrigin,

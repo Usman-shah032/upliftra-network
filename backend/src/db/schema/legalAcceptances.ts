@@ -5,8 +5,8 @@ import { upliftra } from './namespace.js'
 
 /**
  * Append-only history of legal acceptances. Mirror of
- * `0010_legal_acceptances.sql` (authored 17 December 2026; not applied until
- * the owner runs it). One row per account, document and version: `document`
+ * `0010_legal_acceptances.sql` (authored, applied by the owner and verified on
+ * 17 December 2026). One row per account, document and version: `document`
  * is `terms`, `privacy` or `adult_eligibility`; `version` the exact identifier
  * of the document or declaration accepted; `origin` says how the row came to
  * exist (`registration`, `reacceptance`, or `legacy` for evidence copied from

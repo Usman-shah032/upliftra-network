@@ -3,6 +3,8 @@ import { REGISTRATION_INTENT_POLICY, SESSION_LIFETIMES, TOKEN_LIFETIMES, type Ac
 import type { EmailDispatcher } from '../email/dispatcher.js'
 import type { OutboundEmail } from '../email/types.js'
 import { passwordResetEmail, registrationEmail, type LinkBuilder } from '../email/templates.js'
+import { legalVersionMismatch } from '../legal/errors.js'
+import { legalRequirements, staleDeclarations, type LegalDeclarations, type LegalVersions } from '../legal/requirements.js'
 import type { Clock } from '../lib/clock.js'
 import type { Logger } from '../lib/logger.js'
 import { computeCapabilities, type AuthorizationRecords, type Capability } from './authorization.js'
@@ -22,10 +24,7 @@ import { generateToken, hashToken, type RandomBytes } from './tokens.js'
  * `AppError` for client-visible failures and resolve otherwise.
  */
 
-export interface LegalVersions {
-  readonly termsVersion: string
-  readonly privacyVersion: string
-}
+export type { LegalVersions } from '../legal/requirements.js'
 
 export interface AuthServiceDependencies {
   readonly store: AuthStore
@@ -51,8 +50,20 @@ interface RequestContext {
 export interface RegistrationService {
   /** Always resolves; the outcome is for logs and tests, never for the response. */
   start(input: RequestContext & { readonly email: string }): Promise<StartRegistrationOutcome>
+  /**
+   * `legal` is the member's explicit declaration for every document; it
+   * must name the current versions (`409 LEGAL_VERSION_MISMATCH` otherwise,
+   * checked before anything is hashed or written). The versions recorded
+   * are the configured ones, which the check has made equal.
+   */
   complete(
-    input: RequestContext & { readonly token: string; readonly password: string; readonly displayName: string; readonly category: AccountCategory },
+    input: RequestContext & {
+      readonly token: string
+      readonly password: string
+      readonly displayName: string
+      readonly category: AccountCategory
+      readonly legal: LegalDeclarations
+    },
   ): Promise<AccountRecord>
 }
 
@@ -68,6 +79,7 @@ function deliver(deps: AuthServiceDependencies, log: Logger, message: OutboundEm
 
 export function createRegistrationService(deps: AuthServiceDependencies): RegistrationService {
   const random = deps.random ?? randomBytes
+  const requirements = legalRequirements(deps.legal)
   return {
     async start({ email, ip, log }) {
       const token = generateToken(random)
@@ -86,7 +98,12 @@ export function createRegistrationService(deps: AuthServiceDependencies): Regist
       return outcome
     },
 
-    async complete({ token, password, displayName, category, ip, log }) {
+    async complete({ token, password, displayName, category, legal, ip, log }) {
+      const stale = staleDeclarations(requirements, legal)
+      if (stale.length > 0) {
+        log.info({ operation: 'auth.register.complete', outcome: 'legal_version_mismatch', documents: stale }, 'registration completion refused')
+        throw legalVersionMismatch(stale, 'legal.')
+      }
       const tokenHash = hashToken(token)
       const intent = await deps.store.findRegistrationIntent(tokenHash)
       if (!intent || intent.expiresAt.getTime() <= deps.clock.now().getTime()) throw registrationTokenInvalid()
@@ -102,6 +119,7 @@ export function createRegistrationService(deps: AuthServiceDependencies): Regist
         passwordHash,
         termsVersion: deps.legal.termsVersion,
         privacyVersion: deps.legal.privacyVersion,
+        adultEligibilityVersion: deps.legal.adultEligibilityVersion,
         ip,
       })
       log.info({ operation: 'auth.register.complete', outcome: outcome.kind }, 'registration completion handled')

@@ -15,9 +15,9 @@ function FinalCtaSection() {
                 Make your next move with Upliftra Network.
               </h2>
               <p className="mt-4 text-body text-white/75">
-                Join as a student, professional, mentor or recruiter, explore
-                opportunities and connect with mentors, companies and
-                universities that are building the ecosystem with us.
+                Join as a student, professional, mentor or recruiter, build
+                your profile, explore career pathways and be part of the
+                community that is building the ecosystem with us.
               </p>
             </div>
 

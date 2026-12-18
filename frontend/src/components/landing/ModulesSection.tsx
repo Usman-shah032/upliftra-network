@@ -34,29 +34,29 @@ type Module = {
 /* Semantic badge per status; text is the 700 shade, so each pair passes 4.5:1. */
 const statusBadge: Record<ModuleStatus, { label: string; variant: 'success' | 'primary' | 'default' }> = {
   live: { label: 'Available', variant: 'success' },
-  preview: { label: 'Preview', variant: 'primary' },
-  soon: { label: 'In development', variant: 'default' },
+  preview: { label: 'Planned', variant: 'primary' },
+  soon: { label: 'Planned', variant: 'default' },
 }
 
 const modules: Module[] = [
   {
     icon: Briefcase,
     title: 'Opportunities',
-    text: 'Jobs, internships, scholarships, fellowships, competitions and training programs in one searchable portal.',
+    text: 'Informational career pathways across jobs, internships, scholarships, fellowships, competitions and training programs, searchable by category, level and format.',
     href: '/opportunities',
     status: 'live',
   },
   {
     icon: UserRoundCheck,
     title: 'Mentorship',
-    text: 'Career guidance, technical mentorship and industry insight from experienced professionals. Mentor profiles and requests open with accounts.',
+    text: 'Career guidance, technical mentorship and industry insight from experienced professionals. Mentor profiles and requests are planned.',
     href: '/mentors',
     status: 'preview',
   },
   {
     icon: GraduationCap,
     title: 'Learning Hub',
-    text: 'Structured learning paths and practical courses across technology, business and professional skills.',
+    text: 'Course outlines across technology, business and professional skills; enrolment, progress tracking and certificates are planned.',
     href: '/learning',
     status: 'live',
   },
@@ -82,7 +82,7 @@ const modules: Module[] = [
   {
     icon: BrainCircuit,
     title: 'AI Mentor Matching',
-    text: 'Planned: suggest relevant mentors based on your profile, interests, skills and career goals once profiles and mentorship accounts exist.',
+    text: 'Planned: suggest relevant mentors based on your profile, interests, skills and career goals once mentor profiles exist.',
     status: 'soon',
   },
   {
@@ -101,7 +101,7 @@ function ModulesSection() {
           id="modules-heading"
           eyebrow="Platform"
           title="Everything your career needs, in one place."
-          description="Each module is built to work with the others, so what you learn, who you meet and where you apply all connect."
+          description="Each module is being built to work with the others, so that what you learn, who you meet and where you apply will connect."
           align="center"
         />
 

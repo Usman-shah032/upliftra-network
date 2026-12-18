@@ -1,27 +1,41 @@
 import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from '../config/env.js'
 import { LEGAL_VERSION_PATTERN } from '../db/constants.js'
 import { DEFAULT_DRAFT_LEGAL_VERSION } from './policy.js'
-import type { LegalVersions } from './services.js'
+import type { LegalVersions } from '../legal/requirements.js'
 
 /**
  * Authentication configuration derived from the environment.
  *
- * - `LEGAL_TERMS_VERSION` / `LEGAL_PRIVACY_VERSION`: identifiers recorded on
- *   every new account (`accounts.terms_version`, `privacy_version`). In
- *   development and test they default to `2026-12-draft`. In production
- *   both are required and must not be draft identifiers, so registration
- *   can never record an unapproved document version.
+ * - `LEGAL_TERMS_VERSION`, `LEGAL_PRIVACY_VERSION` and
+ *   `LEGAL_ADULT_ELIGIBILITY_VERSION`: the current version identifier of
+ *   each document or declaration. They define what every account must have
+ *   explicitly accepted (the `legal_acceptances` history), what registration
+ *   records, and what `accounts.terms_version` / `privacy_version` are kept
+ *   at. In development and test they default to `2026-12-draft`. In
+ *   production all three are required and must not be draft identifiers, so
+ *   no unapproved document version can ever be recorded or demanded. The
+ *   owner approved `1.0` as the initial identifier of each published
+ *   document (17 December 2026); the values are configured, never assumed.
+ * - `REGISTRATION_OPEN`: whether public registration accepts new accounts.
+ *   `true` or `false`. Outside production it defaults to `true`; in
+ *   production it defaults to `false`, so a deployment cannot open
+ *   registration before the owner has approved and published the legal
+ *   documents and set the matching version identifiers. While closed, the
+ *   three registration routes answer `403 REGISTRATION_CLOSED` and
+ *   `GET /legal/requirements` reports `registrationOpen: false`; signing in,
+ *   re-acceptance and recovery stay available to existing members.
  * - Cookie `Secure`: always on for an `https://` application origin. An
  *   `http://` origin is accepted only outside production and only for a
  *   loopback host (`localhost`, `127.0.0.1`, `[::1]`), which is the one
  *   case where a browser treats the cookie as secure-enough without TLS.
  */
 
-export const AUTH_ENV_VARIABLES = ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'] as const
+export const AUTH_ENV_VARIABLES = ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION', 'LEGAL_ADULT_ELIGIBILITY_VERSION', 'REGISTRATION_OPEN'] as const
 
 export interface AuthConfig {
   readonly legal: LegalVersions
   readonly cookieSecure: boolean
+  readonly registrationOpen: boolean
 }
 
 const DRAFT_MARKER = /draft/i
@@ -53,6 +67,15 @@ function legalVersion(source: EnvSource, name: (typeof AUTH_ENV_VARIABLES)[numbe
   return value
 }
 
+function registrationOpen(source: EnvSource, nodeEnv: NodeEnv, issues: EnvIssue[]): boolean {
+  const value = pick(source, 'REGISTRATION_OPEN')
+  if (value === undefined) return nodeEnv !== 'production'
+  if (value === 'true') return true
+  if (value === 'false') return false
+  issues.push({ variable: 'REGISTRATION_OPEN', message: 'must be true or false' })
+  return false
+}
+
 export function cookieSecureFor(appOrigin: string, nodeEnv: NodeEnv): boolean | undefined {
   if (appOrigin.startsWith('https://')) return true
   if (nodeEnv === 'production') return undefined
@@ -72,10 +95,12 @@ export function parseAuthEnv(source: EnvSource, nodeEnv: NodeEnv, appOrigin: str
   const issues: EnvIssue[] = []
   const termsVersion = legalVersion(source, 'LEGAL_TERMS_VERSION', nodeEnv, issues)
   const privacyVersion = legalVersion(source, 'LEGAL_PRIVACY_VERSION', nodeEnv, issues)
+  const adultEligibilityVersion = legalVersion(source, 'LEGAL_ADULT_ELIGIBILITY_VERSION', nodeEnv, issues)
+  const open = registrationOpen(source, nodeEnv, issues)
   const cookieSecure = cookieSecureFor(appOrigin, nodeEnv)
   if (cookieSecure === undefined) {
     issues.push({ variable: 'APP_ORIGIN', message: 'must be https:// unless it is a loopback http:// development origin (session cookies need Secure)' })
   }
   if (issues.length > 0) throw new EnvValidationError(issues)
-  return { legal: { termsVersion, privacyVersion }, cookieSecure: cookieSecure as boolean }
+  return { legal: { termsVersion, privacyVersion, adultEligibilityVersion }, cookieSecure: cookieSecure as boolean, registrationOpen: open }
 }

@@ -100,8 +100,7 @@ function LoginPage() {
         <p className="text-eyebrow text-brand-600">Welcome back</p>
         <h1 className="mt-3 text-title text-navy-900">Sign in to Upliftra</h1>
         <p className="mt-3 text-body text-muted">
-          Access your opportunities, connections, learning, and career
-          journey.
+          Access your account, your profile and your portal.
         </p>
       </div>
 
@@ -199,15 +198,15 @@ function LoginPage() {
       </p>
 
       <p className="mt-6 text-center text-caption text-muted">
-        By signing in you agree to Upliftra Network's{' '}
+        Members accept Upliftra Network's{' '}
         <Link to="/terms" className={linkClass}>
-          Terms and Conditions
+          Terms of Service
         </Link>{' '}
-        and{' '}
+        and acknowledge the{' '}
         <Link to="/privacy" className={linkClass}>
           Privacy Policy
-        </Link>
-        .
+        </Link>{' '}
+        when they register, and again whenever a new version is published.
       </p>
     </div>
   )

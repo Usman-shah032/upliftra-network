@@ -1,0 +1,109 @@
+# Render Blueprint for the Upliftra Network API (backend/).
+#
+# One web service, Node runtime, built from the backend/ folder of this
+# repository. Secrets and owner-decided values are marked `sync: false`:
+# Render asks for them in the dashboard when the Blueprint is applied and
+# never reads them from this file. Nothing secret is written here.
+#
+# Facts this file relies on (backend/package.json, backend/src):
+# - build: `npm run build` = `tsc` (a devDependency), so the install must
+#   include devDependencies even though NODE_ENV=production is set:
+#   `npm ci --include=dev`.
+# - start: `npm start` = `node --env-file-if-exists=.env dist/index.js`;
+#   there is no .env on Render, so only the variables below are read.
+# - the server binds HOST:PORT; Render provides PORT and routes to it, and
+#   the bind address must be 0.0.0.0 (the development default 127.0.0.1
+#   would be unreachable from Render's proxy).
+# - `GET /ready` answers 200 only when the database is reachable with
+#   verified TLS and every required table is present, so it is the health
+#   check: a deploy with a wrong database configuration never goes live.
+# - verify-full TLS needs the Supabase CA certificate as a file; it is
+#   uploaded as a Render Secret File named prod-ca-2021.crt, which Render
+#   mounts at /etc/secrets/prod-ca-2021.crt.
+# - Node version: backend/.node-version (22.23.5, the version the offline
+#   suites were verified on).
+#
+# What this file does NOT decide: the instance plan (set it in the
+# dashboard; a free instance sleeps when idle, which adds a cold start of
+# tens of seconds to the first request), the region, and TRUST_PROXY (see
+# docs/DEPLOYMENT.md, "Reverse proxy trust": it must be determined from
+# Render's forwarded-header behaviour, not guessed).
+
+services:
+  - type: web
+    name: upliftra-network-api
+    runtime: node
+    rootDir: backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /ready
+    autoDeploy: false
+    envVars:
+      # --- runtime mode and listener ---
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      # PORT is provided by Render; the server reads it. Do not set it here.
+      - key: APP_ORIGIN
+        value: https://upliftranetwork.com
+      - key: LOG_LEVEL
+        value: info
+      - key: SHUTDOWN_TIMEOUT_MS
+        value: "10000"
+      # Required in production; the exact trusted hop count or "false".
+      # Entered by the owner after confirming Render's X-Forwarded-For
+      # handling (docs/DEPLOYMENT.md). The server refuses to start without it.
+      - key: TRUST_PROXY
+        sync: false
+
+      # --- database: the approved Supabase project through its Session Pooler ---
+      - key: DATABASE_HOST
+        value: aws-1-ap-northeast-1.pooler.supabase.com
+      - key: DATABASE_PORT
+        value: "5432"
+      - key: DATABASE_NAME
+        value: postgres
+      # upliftra_app.<project-ref>; the reference is checked against the
+      # approved list in src/db/config.ts.
+      - key: DATABASE_USER
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: DATABASE_SSL_MODE
+        value: verify-full
+      # Path of the Secret File holding the Supabase CA certificate (PEM).
+      - key: DATABASE_SSL_CA_PATH
+        value: /etc/secrets/prod-ca-2021.crt
+      - key: DATABASE_POOL_MAX
+        value: "3"
+
+      # --- legal document versions (owner-approved identifiers; "draft" is refused in production) ---
+      - key: LEGAL_TERMS_VERSION
+        sync: false
+      - key: LEGAL_PRIVACY_VERSION
+        sync: false
+      - key: LEGAL_ADULT_ELIGIBILITY_VERSION
+        sync: false
+      # Public registration stays closed until the legal documents are
+      # published and the owner opens it separately.
+      - key: REGISTRATION_OPEN
+        value: "false"
+
+      # --- transactional e-mail (Resend is the only provider accepted in production) ---
+      - key: EMAIL_PROVIDER
+        value: resend
+      - key: EMAIL_FROM
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+
+      # --- profile picture storage (Supabase private bucket) ---
+      - key: STORAGE_PROVIDER
+        value: supabase
+      - key: SUPABASE_STORAGE_URL
+        sync: false
+      - key: SUPABASE_STORAGE_KEY
+        sync: false
+      - key: STORAGE_BUCKET
+        value: upliftra-user-profile-pictures

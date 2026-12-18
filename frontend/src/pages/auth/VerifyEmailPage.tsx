@@ -5,10 +5,12 @@ import logo from '../../assets/upliftra-logo.png'
 import Alert from '../../components/feedback/Alert'
 import Button from '../../components/ui/Button'
 import ButtonLink from '../../components/ui/ButtonLink'
-import Checkbox from '../../components/ui/Checkbox'
+import RouteLoading from '../../components/feedback/RouteLoading'
+import LegalDeclarationFields, { type LegalConfirmations } from '../../components/legal/LegalDeclarationFields'
 import Input from '../../components/ui/Input'
 import PasswordField from '../../components/ui/PasswordField'
 import Select from '../../components/ui/Select'
+import { legalPublications } from '../../data/legalDocuments'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import {
   ApiError,
@@ -24,6 +26,17 @@ import { afterRegistration, switchToNewAccount } from '../../lib/auth/registrati
 import { parseRegistrationRole, takeRegistrationRole } from '../../lib/auth/registrationRole.ts'
 import { AUTH_ERROR_CODES, type AccountCategory } from '../../lib/auth/types.ts'
 import { useFragmentToken } from '../../lib/auth/useFragmentToken.ts'
+import {
+  LEGAL_DOCUMENT_KEYS,
+  LEGAL_DOCUMENT_LABELS,
+  LEGAL_REQUIREMENTS_UNAVAILABLE_MESSAGE,
+  allConfirmed,
+  buildDeclarations,
+  isLegalVersionMismatch,
+  registrationAvailability,
+  useLegalRequirements,
+  type LegalDocumentKey,
+} from '../../lib/legal'
 import {
   PASSWORD_HINT,
   checkCategory,
@@ -42,8 +55,36 @@ const roleOptions: { value: AccountCategory; label: string }[] = [
   { value: 'recruiter', label: 'Recruiter / Company' },
 ]
 
-/** Field names this form renders errors for; details on any other field keep the page-level message. */
-const SHOWN_FIELDS = ['displayName', 'category', 'password', 'acceptLegal'] as const
+/**
+ * Field names this form renders errors for; details on any other field keep
+ * the page-level message. The legal declarations are reported by the backend
+ * at `legal.<document>.version` / `.accepted` and shown under the document.
+ */
+const SHOWN_FIELDS = [
+  'displayName',
+  'category',
+  'password',
+  'legal',
+  'legal.terms',
+  'legal.terms.version',
+  'legal.terms.accepted',
+  'legal.privacy',
+  'legal.privacy.version',
+  'legal.privacy.accepted',
+  'legal.adult_eligibility',
+  'legal.adult_eligibility.version',
+  'legal.adult_eligibility.accepted',
+] as const
+
+/** The message under a document for a backend detail at `legal.<document>[.field]`, or the form's own check. */
+function legalFieldErrors(errors: FieldErrors): Partial<Record<LegalDocumentKey, string>> {
+  const result: Partial<Record<LegalDocumentKey, string>> = {}
+  for (const document of LEGAL_DOCUMENT_KEYS) {
+    const message = errors[`legal.${document}`] ?? errors[`legal.${document}.accepted`] ?? errors[`legal.${document}.version`]
+    if (message !== undefined) result[document] = message
+  }
+  return result
+}
 
 /**
  * The registration link from the e-mail lands here. Opening the page does
@@ -64,7 +105,9 @@ function VerifyEmailPage() {
   )
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [acceptLegal, setAcceptLegal] = useState(false)
+  const [confirmed, setConfirmed] = useState<LegalConfirmations>({})
+  const [versionsChanged, setVersionsChanged] = useState(false)
+  const requirements = useLegalRequirements()
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string>()
   const [submitting, setSubmitting] = useState(false)
@@ -87,9 +130,21 @@ function VerifyEmailPage() {
 
   usePageMeta('Verify your email', 'Confirm the email address for your Upliftra Network account.')
 
+  function setConfirmation(document: LegalDocumentKey, value: boolean) {
+    setConfirmed((current) => ({ ...current, [document]: value }))
+    setFieldErrors((current) => {
+      const next = { ...current }
+      delete next[`legal.${document}`]
+      delete next[`legal.${document}.accepted`]
+      delete next[`legal.${document}.version`]
+      return next
+    })
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting || fragment.kind !== 'ok') return
+    if (submitting || fragment.kind !== 'ok' || requirements.status !== 'ready') return
+    if (!registrationAvailability(requirements.requirements, legalPublications).open) return
 
     const nameCheck = checkDisplayName(displayName)
     const roleCheck = checkCategory(role)
@@ -100,10 +155,12 @@ function VerifyEmailPage() {
     if (!roleCheck.ok) errors['category'] = roleCheck.message
     if (!passwordCheck.ok) errors['password'] = passwordCheck.message
     else if (!confirmCheck.ok) errors['confirmPassword'] = confirmCheck.message
-    if (!acceptLegal) errors['acceptLegal'] = 'Please confirm you have read the Terms and Conditions and the Privacy Policy.'
+    for (const document of LEGAL_DOCUMENT_KEYS) {
+      if (confirmed[document] !== true) errors[`legal.${document}`] = `Please confirm the ${LEGAL_DOCUMENT_LABELS[document].toLowerCase()} to continue.`
+    }
     setFieldErrors(errors)
     setFormError(undefined)
-    if (Object.keys(errors).length > 0 || !nameCheck.ok || !roleCheck.ok || !passwordCheck.ok) return
+    if (Object.keys(errors).length > 0 || !nameCheck.ok || !roleCheck.ok || !passwordCheck.ok || !allConfirmed(confirmed)) return
 
     controller.current?.abort()
     const current = new AbortController()
@@ -111,7 +168,15 @@ function VerifyEmailPage() {
     setSubmitting(true)
     try {
       const account = await authApi.registerComplete(
-        { token: fragment.token, displayName: nameCheck.value, category: roleCheck.value, password: passwordCheck.value },
+        {
+          token: fragment.token,
+          displayName: nameCheck.value,
+          category: roleCheck.value,
+          password: passwordCheck.value,
+          // Exactly the versions this form showed; the backend answers 409
+          // when they are no longer current, handled below.
+          legal: buildDeclarations(requirements.requirements),
+        },
         current.signal,
       )
       if (!mounted.current) return
@@ -130,6 +195,14 @@ function VerifyEmailPage() {
       setFieldErrors(errors)
       const message = describeAuthError(error, SHOWN_FIELDS)
       setFormError(message)
+      if (isLegalVersionMismatch(error)) {
+        // The documents changed while the form was open: show the current
+        // versions again and ask for each confirmation anew. The token is
+        // not consumed by a refused request, so the form stays usable.
+        setConfirmed({})
+        setVersionsChanged(true)
+        requirements.reload()
+      }
       if (
         error instanceof ApiError &&
         (error.code === AUTH_ERROR_CODES.registrationTokenInvalid || error.code === AUTH_ERROR_CODES.accountExists)
@@ -268,6 +341,40 @@ function VerifyEmailPage() {
     )
   }
 
+  // The backend refuses completion while registration is closed, and a
+  // member must never be asked to accept a document that is not published
+  // here as the version the backend records: the form gives way to the
+  // explanation. The link keeps its own lifetime meanwhile.
+  const availability = requirements.status === 'ready' ? registrationAvailability(requirements.requirements, legalPublications) : null
+  if (availability !== null && !availability.open) {
+    return (
+      <div className="w-full">
+        {header}
+        <div className="text-center" role="status">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
+            <Mail className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <p className="mt-6 text-eyebrow text-brand-600">Email verification</p>
+          <h1 className="mt-3 text-title text-navy-900">Registration is not open yet</h1>
+          <p className="mx-auto mt-3 max-w-sm text-body text-muted">
+            {availability.reason === 'closed'
+              ? 'Your email address is confirmed by this link, but Upliftra Network is not accepting new accounts until the legal documents have received final approval and are published.'
+              : 'Your email address is confirmed by this link, but accounts cannot be created until the legal documents are published in their final, approved versions.'}{' '}
+            Please come back later; if this link has expired by then, request a new one.
+          </p>
+        </div>
+        <div className="mt-8 flex flex-col items-center gap-3">
+          <ButtonLink to="/terms" variant="outline" className="w-full">
+            Read the legal documents
+          </ButtonLink>
+          <ButtonLink to="/login" variant="ghost" className="w-full">
+            {status === 'authenticated' ? 'Go to your portal' : 'Continue to sign in'}
+          </ButtonLink>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="w-full">
       {header}
@@ -346,31 +453,43 @@ function VerifyEmailPage() {
           disabled={submitting}
         />
 
-        <Checkbox
-          id="acceptLegal"
-          name="acceptLegal"
-          checked={acceptLegal}
-          onChange={(event) => setAcceptLegal(event.target.checked)}
-          error={fieldErrors['acceptLegal']}
-          disabled={submitting}
-          label={
-            <>
-              I have read and accept the{' '}
-              <Link to="/terms" className={linkClass}>
-                Terms and Conditions
-              </Link>{' '}
-              and the{' '}
-              <Link to="/privacy" className={linkClass}>
-                Privacy Policy
-              </Link>
-              .
-            </>
-          }
-        />
+        {versionsChanged && (
+          <Alert variant="warning">
+            The legal documents were updated while this page was open. The current versions are shown below; please
+            confirm each of them again.
+          </Alert>
+        )}
+
+        {requirements.status === 'loading' && <RouteLoading compact />}
+
+        {requirements.status === 'failed' && (
+          <div className="space-y-3">
+            <Alert variant="danger">{LEGAL_REQUIREMENTS_UNAVAILABLE_MESSAGE}</Alert>
+            <Button type="button" variant="outline" onClick={() => requirements.reload()}>
+              Load the legal documents again
+            </Button>
+          </div>
+        )}
+
+        {requirements.status === 'ready' && (
+          <LegalDeclarationFields
+            requirements={requirements.requirements}
+            confirmed={confirmed}
+            onChange={setConfirmation}
+            errors={legalFieldErrors(fieldErrors)}
+            disabled={submitting}
+          />
+        )}
 
         {formError && <Alert variant="danger">{formError}</Alert>}
 
-        <Button type="submit" size="lg" className="w-full" loading={submitting}>
+        <Button
+          type="submit"
+          size="lg"
+          className="w-full"
+          loading={submitting}
+          disabled={submitting || requirements.status !== 'ready' || !allConfirmed(confirmed)}
+        >
           {submitting ? 'Creating account…' : 'Create account'}
         </Button>
       </form>

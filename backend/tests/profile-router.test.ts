@@ -13,7 +13,7 @@ import { COMPLETION_WEIGHTS } from '../src/profile/completion.js'
 import type { ProfileResponse, PublicEducation, PublicExperience, PublicAchievement, PublicSkill } from '../src/profile/contracts.js'
 import { PROFILE_ERROR_CODES } from '../src/profile/errors.js'
 import { DATE_RULES } from '../src/profile/rules.js'
-import { createAuthHarness, TEST_EPOCH, TEST_ORIGIN, tokenFromEmail, UUID_PATTERN, type AuthHarness } from './helpers.js'
+import { createAuthHarness, legalDeclarations, TEST_EPOCH, TEST_ORIGIN, tokenFromEmail, UUID_PATTERN, type AuthHarness } from './helpers.js'
 
 /**
  * HTTP tests of `/api/v1/profile` over the in-memory stores: the full
@@ -32,7 +32,7 @@ async function signUp(h: AuthHarness, email: string, displayName = 'Member One')
   const agent = request(h.app)
   assert.equal((await agent.post(`${AUTH}/register/start`).set('Origin', TEST_ORIGIN).send({ email })).status, 202)
   const token = tokenFromEmail(h.email.sent.at(-1)!.text)
-  const complete = await agent.post(`${AUTH}/register/complete`).set('Origin', TEST_ORIGIN).send({ token, displayName, category: 'student', password: PASSWORD, acceptLegal: true })
+  const complete = await agent.post(`${AUTH}/register/complete`).set('Origin', TEST_ORIGIN).send({ token, displayName, category: 'student', password: PASSWORD, legal: legalDeclarations() })
   assert.equal(complete.status, 201)
   const login = await agent.post(`${AUTH}/login`).set('Origin', TEST_ORIGIN).send({ email, password: PASSWORD, rememberMe: false })
   assert.equal(login.status, 200)
@@ -188,7 +188,7 @@ describe('profile router: GET and PATCH /me', () => {
 
   it('rejects protected account fields and reports each invalid field once', async () => {
     const { api } = await member()
-    for (const body of [{ status: 'active' }, { category: 'mentor' }, { email: 'a@b.test' }, { id: MISSING_ID }, { capabilities: [] }, { acceptLegal: true }]) {
+    for (const body of [{ status: 'active' }, { category: 'mentor' }, { email: 'a@b.test' }, { id: MISSING_ID }, { capabilities: [] }, { legal: legalDeclarations() }]) {
       const res = await api.patch('/me', body)
       assert.equal(res.status, 400, JSON.stringify(body))
       assert.deepEqual(errorOf(res).details, [{ path: 'body', message: 'contains unknown fields' }])

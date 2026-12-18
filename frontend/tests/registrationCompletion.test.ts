@@ -4,7 +4,7 @@ import { describe, it } from 'node:test'
 import { ApiError, NetworkError } from '../src/lib/auth/api.ts'
 import { createAuthController } from '../src/lib/auth/controller.ts'
 import { afterRegistration, switchToNewAccount } from '../src/lib/auth/registrationCompletion.ts'
-import { createFakeApi, sampleUser } from './support/fakeApi.ts'
+import { createFakeApi, sampleDeclarations, sampleUser } from './support/fakeApi.ts'
 
 describe('registration completion while another account is signed in', () => {
   it('sends an anonymous visitor straight to sign-in and a signed-in one to the choice', () => {
@@ -22,7 +22,7 @@ describe('registration completion while another account is signed in', () => {
     const auth = createAuthController(api)
     await auth.restore()
 
-    const account = await api.registerComplete({ token: 'x', displayName: 'New Person', category: 'student', password: 'a long enough password' })
+    const account = await api.registerComplete({ token: 'x', displayName: 'New Person', category: 'student', password: 'a long enough password', legal: sampleDeclarations })
     const next = afterRegistration(auth.getState().status)
 
     assert.equal(account.email, 'new.person@example.test')

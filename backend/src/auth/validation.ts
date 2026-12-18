@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ACCOUNT_CATEGORIES, DISPLAY_NAME_LIMITS, EMAIL_LIMITS } from '../db/constants.js'
+import { LEGAL_FIELD_RULES, legalDeclarationsSchema } from '../legal/validation.js'
 import { AppError, type ErrorDetail } from '../lib/errors.js'
 import { PASSWORD_POLICY } from './policy.js'
 import { TOKEN_ENCODED_LENGTH, parseToken } from './tokens.js'
@@ -53,7 +54,8 @@ export const registerCompleteBodySchema = z.strictObject({
   displayName: displayNameSchema,
   category: categorySchema,
   password: passwordInputSchema,
-  acceptLegal: z.literal(true),
+  /** Explicit, versioned acceptance of every legal document (Phase 8A.2 step B); replaces the former `acceptLegal: true`. */
+  legal: legalDeclarationsSchema,
 })
 
 export const loginBodySchema = z.strictObject({
@@ -82,8 +84,8 @@ const FIELD_RULES: Readonly<Record<string, string>> = {
   displayName: `must be ${DISPLAY_NAME_LIMITS.minLength} to ${DISPLAY_NAME_LIMITS.maxLength} characters without control characters`,
   category: `must be one of ${ACCOUNT_CATEGORIES.join(', ')}`,
   token: 'must be the token from the link you received',
-  acceptLegal: 'must be true to accept the terms and privacy policy',
   rememberMe: 'must be true or false',
+  ...LEGAL_FIELD_RULES,
 }
 
 export const VALIDATION_FAILED_CODE = 'VALIDATION_FAILED'

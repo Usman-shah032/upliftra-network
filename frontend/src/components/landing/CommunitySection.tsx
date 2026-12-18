@@ -18,7 +18,7 @@ function CommunitySection() {
           id="community-heading"
           eyebrow="Community"
           title="Grow with the Upliftra community."
-          description="Connections, conversations and announcements happen in the community today; the in-platform community opens with accounts."
+          description="Connections, conversations and announcements happen in the WhatsApp community today; the in-platform community is planned."
         />
 
         <div className="mt-10 grid gap-4 md:grid-cols-2">
@@ -29,8 +29,8 @@ function CommunitySection() {
             <h3 className="mt-5 text-subheading text-navy-900">Join the WhatsApp community</h3>
             <p className="mt-2 flex-1 text-supporting text-muted">
               Session announcements, opportunity alerts and discussions happen
-              in our WhatsApp community while the in-platform community is being
-              built.
+              in our WhatsApp community until the planned in-platform community
+              opens.
             </p>
             <div className="mt-6">
               <ButtonLink to={site.links.whatsappCommunity} external>
@@ -48,9 +48,9 @@ function CommunitySection() {
               Your experience can help someone move forward.
             </h3>
             <p className="mt-2 flex-1 text-supporting text-muted">
-              Mentor a student, speak at a session or run a workshop. Mentors
-              and trainers will get a verified profile and a place in the
-              ecosystem once accounts launch.
+              Mentor a student, speak at a session or run a workshop. Register
+              as a mentor to record your interest; mentor access is confirmed
+              separately by Upliftra Network, and mentor profiles are planned.
             </p>
             <div className="mt-6">
               <Link

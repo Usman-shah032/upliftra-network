@@ -8,31 +8,31 @@ export const faqs: Faq[] = [
   {
     question: 'What is Upliftra Network?',
     answer:
-      'Upliftra Network is a career development and professional networking platform. It connects students, graduates and professionals with opportunities, mentors, practical learning and events, and gives companies, universities and organizations a structured way to reach talent.',
+      'Upliftra Network is a career development and professional networking platform. Today it offers member accounts and private profiles, informational career pathways, course outlines and session listings. Mentorship, recruitment tools and the other modules are planned.',
   },
   {
     question: 'Who can join?',
     answer:
-      'Students, graduates, working professionals, mentors, trainers, recruiters, companies, universities and organizations. You choose your role when you register, and your dashboard is built around it.',
+      'Students, graduates, working professionals, mentors, trainers, recruiters, companies, universities and organizations. You choose how you are joining when you register; mentor and recruiter access is confirmed separately by Upliftra Network, and the role-specific tools in your portal are planned.',
   },
   {
     question: 'Is Upliftra free to use?',
     answer:
-      'Core services for students and job seekers, such as browsing opportunities, registering for events and requesting mentorship, are planned to stay accessible. Any paid services for organizations or premium programs will be clearly labelled.',
+      'Browsing the website and creating an account are free. In-platform event registration and mentorship requests are planned and are intended to stay accessible. There are no paid services today; any paid services for organizations or premium programs introduced later will be clearly labelled.',
   },
   {
     question: 'What kinds of opportunities are listed?',
     answer:
-      'Jobs, internships, scholarships, fellowships, training programs, competitions and graduate programs. Listings are reviewed before they are published, and each one links to its official application route.',
+      'The Opportunities page describes career pathways across jobs, internships, scholarships, fellowships, training programs, competitions and graduate programs: what each involves, who it suits and the skills that help. They are informational pathways, not live vacancies, so confirm availability and deadlines with the provider. Live listings with official application routes are planned.',
   },
   {
     question: 'How does mentorship work?',
     answer:
-      'You browse verified mentor profiles, send a request that explains your goal, and the mentor accepts, reschedules or declines. Sessions are then held on the platform or through an agreed tool, and both sides can leave feedback.',
+      'Mentorship on the platform is planned. The Mentors page explains the kinds of guidance it is intended to offer. Mentor profiles, mentor search, mentorship requests and session scheduling are not available yet; until then the WhatsApp community is the place to connect with people.',
   },
   {
     question: 'How can companies and universities collaborate?',
     answer:
-      'Organizations can publish opportunities, run recruitment drives, sponsor workshops and bootcamps, nominate speakers and mentors, or set up campus programs. Register as a company or recruiter, or reach the team through the Contact page.',
+      'Collaboration is arranged directly with the team: sponsoring workshops and bootcamps, nominating speakers and mentors, setting up campus programs or discussing recruitment drives. Publishing opportunities and running recruitment drives through the platform are planned. Register as a company or recruiter to record your interest, or reach the team through the Contact page.',
   },
 ]

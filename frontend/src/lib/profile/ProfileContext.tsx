@@ -19,7 +19,7 @@ type ProfileProviderProps = {
 }
 
 export function ProfileProvider({ children, api = profileApi }: ProfileProviderProps) {
-  const { status, account, markSignedOut, updateAccount } = useAuth()
+  const { status, account, markSignedOut, markLegalAcceptanceRequired, updateAccount } = useAuth()
   const accountId = status === 'authenticated' ? account.id : null
 
   // `accountId` is a deliberate dependency: a new account gets a new
@@ -27,9 +27,14 @@ export function ProfileProvider({ children, api = profileApi }: ProfileProviderP
   // A picture change the backend confirmed is published to the account
   // summary, so the navigation and the dashboard follow the same answer.
   const controller = useMemo(
-    () => createProfileController(api, { onSessionEnded: markSignedOut, onPictureChanged: (picture) => updateAccount({ picture }) }),
+    () =>
+      createProfileController(api, {
+        onSessionEnded: markSignedOut,
+        onLegalAcceptanceRequired: markLegalAcceptanceRequired,
+        onPictureChanged: (picture) => updateAccount({ picture }),
+      }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [api, markSignedOut, updateAccount, accountId],
+    [api, markSignedOut, markLegalAcceptanceRequired, updateAccount, accountId],
   )
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState)
 

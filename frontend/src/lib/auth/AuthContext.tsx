@@ -40,6 +40,8 @@ export function AuthProvider({ children, api = authApi }: AuthProviderProps) {
       refresh: controller.restore,
       markSignedOut: controller.markSignedOut,
       updateAccount: controller.updateAccount,
+      acceptLegal: controller.acceptLegal,
+      markLegalAcceptanceRequired: controller.markLegalAcceptanceRequired,
     }),
     [state, controller],
   )

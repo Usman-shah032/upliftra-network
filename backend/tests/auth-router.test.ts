@@ -8,7 +8,8 @@ import { ORIGIN_NOT_TRUSTED_CODE } from '../src/auth/trustedOrigin.js'
 import { VALIDATION_FAILED_CODE } from '../src/auth/validation.js'
 import { createManualClock } from '../src/lib/clock.js'
 import type { ErrorResponseBody } from '../src/lib/errors.js'
-import { createAuthHarness, createTestApp, TEST_EPOCH, TEST_ORIGIN, tokenFromEmail, type AuthHarness } from './helpers.js'
+import { createAuthHarness, createTestApp, legalDeclarations, TEST_EPOCH, TEST_LEGAL, TEST_ORIGIN, tokenFromEmail, type AuthHarness } from './helpers.js'
+import { MemoryAuthStore } from './support/memory-auth-store.js'
 
 const BASE = '/api/v1/auth'
 const EMAIL = 'member@example.test'
@@ -41,7 +42,7 @@ async function register(h: AuthHarness, email = EMAIL): Promise<string> {
   const { post } = api(h)
   assert.equal((await post('/register/start', { email })).status, 202)
   const token = tokenFromEmail(h.email.sent.at(-1)!.text)
-  const res = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD, acceptLegal: true })
+  const res = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD, legal: legalDeclarations() })
   assert.equal(res.status, 201)
   h.email.clear()
   return (res.body as { account: { id: string } }).account.id
@@ -93,23 +94,60 @@ describe('auth router: registration', () => {
     const { post } = api(h)
     await post('/register/start', { email: EMAIL })
     const token = tokenFromEmail(h.email.sent[0]!.text)
-    const res = await post('/register/complete', { token, displayName: 'Member One', category: 'recruiter', password: PASSWORD, acceptLegal: true })
+    const res = await post('/register/complete', { token, displayName: 'Member One', category: 'recruiter', password: PASSWORD, legal: legalDeclarations() })
     assert.equal(res.status, 201)
     const body = res.body as { account: Record<string, unknown> }
     assert.deepEqual(Object.keys(body.account).sort(), ['category', 'createdAt', 'displayName', 'email', 'id', 'picture', 'status'])
     assert.equal(body.account['email'], EMAIL)
     assert.equal(body.account['createdAt'], TEST_EPOCH.toISOString())
     assert.equal(cookieOf(res), undefined, 'no session cookie on completion')
-    const replay = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD, acceptLegal: true })
+    const replay = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD, legal: legalDeclarations() })
     assert.equal(replay.status, 400)
     assert.equal(errorOf(replay).code, AUTH_ERROR_CODES.registrationTokenInvalid)
-    const unaccepted = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD, acceptLegal: false })
+    const unaccepted = await post('/register/complete', {
+      token,
+      displayName: 'Member One',
+      category: 'student',
+      password: PASSWORD,
+      legal: { ...legalDeclarations(), terms: { version: TEST_LEGAL.termsVersion, accepted: false } },
+    })
     assert.equal(unaccepted.status, 400)
-    assert.equal(errorOf(unaccepted).details?.[0]?.path, 'acceptLegal')
+    assert.equal(errorOf(unaccepted).code, VALIDATION_FAILED_CODE)
+    assert.deepEqual(errorOf(unaccepted).details, [{ path: 'legal.terms.accepted', message: 'must be true to accept this document' }])
+    const undeclared = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD })
+    assert.equal(undeclared.status, 400)
+    assert.equal(errorOf(undeclared).details?.[0]?.path, 'legal')
+    const former = await post('/register/complete', { token, displayName: 'Member One', category: 'student', password: PASSWORD, acceptLegal: true })
+    assert.equal(former.status, 400, 'the pre-step-B body is refused: a bare flag is not a versioned declaration')
+    assert.deepEqual(errorOf(former).details?.map((d) => d.path).sort(), ['body', 'legal'])
   })
 })
 
 describe('auth router: sessions', () => {
+  it('writes the session cookie only once everything in the answer was read: a failed legal lookup answers 500 without one', async () => {
+    const clock = createManualClock(TEST_EPOCH)
+    class FailingLegalStore extends MemoryAuthStore {
+      failLegalLookups = false
+      override async findLegalAcceptances(accountId: string) {
+        if (this.failLegalLookups) throw new Error('legal history unavailable')
+        return super.findLegalAcceptances(accountId)
+      }
+    }
+    const store = new FailingLegalStore(clock)
+    const h = createAuthHarness({ store, clock })
+    await register(h)
+    store.failLegalLookups = true
+
+    const res = await api(h).post('/login', { email: EMAIL, password: PASSWORD, rememberMe: false })
+    assert.equal(res.status, 500)
+    assert.equal(cookieOf(res), undefined, 'the browser never holds a session the client was told did not start')
+
+    store.failLegalLookups = false
+    const ok = await api(h).post('/login', { email: EMAIL, password: PASSWORD, rememberMe: false })
+    assert.equal(ok.status, 200)
+    assert.ok(cookieOf(ok))
+  })
+
   it('logs in, sets the cookie, serves /me, logs out without a body, and clears the cookie', async () => {
     const h = createAuthHarness()
     const accountId = await register(h)
@@ -149,7 +187,7 @@ describe('auth router: sessions', () => {
     const { post } = api(h)
     await post('/register/start', { email: EMAIL }, { Origin: 'https://app.example.test' })
     const token = tokenFromEmail(h.email.sent[0]!.text)
-    await post('/register/complete', { token, displayName: 'M', category: 'student', password: PASSWORD, acceptLegal: true }, { Origin: 'https://app.example.test' })
+    await post('/register/complete', { token, displayName: 'M', category: 'student', password: PASSWORD, legal: legalDeclarations() }, { Origin: 'https://app.example.test' })
     const res = await post('/login', { email: EMAIL, password: PASSWORD, rememberMe: true }, { Origin: 'https://app.example.test' })
     assert.equal(res.status, 200)
     const header = cookieOf(res)!

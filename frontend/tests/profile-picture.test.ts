@@ -363,7 +363,7 @@ describe('profile picture: the account summary follows', () => {
   })
 
   it('the reducer never applies a picture to another account', () => {
-    const signedIn = authReducer({ status: 'loading', account: null, session: null, authorization: null }, { type: 'signed_in', ...sampleUser })
+    const signedIn = authReducer({ status: 'loading', account: null, session: null, authorization: null, legal: null }, { type: 'signed_in', ...sampleUser })
     const other = authReducer(signedIn, { type: 'account_updated', account: { ...sampleUser.account, id: 'someone-else', picture: samplePicture } })
     assert.equal(other, signedIn)
   })

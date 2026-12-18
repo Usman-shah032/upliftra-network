@@ -40,26 +40,35 @@ the application schema, bounded every HTTP connection, moved e-mail
 delivery off the request path into a bounded dispatcher, and corrected
 this documentation. See "Production foundation" below.
 
-Phase 8A.2 step A (17 December 2026, offline, uncommitted until the owner
-authorises) prepared the legal acceptance database foundation: migration
-0010 (`legal_acceptances`, an append-only history of terms, privacy and
-adult-eligibility acceptances per account, with the existing acceptance
-evidence of every account copied in as `legacy` rows) and the column-level
-`UPDATE` on the four legal columns of `accounts` that the future
-re-acceptance transaction needs. **0010 is not applied anywhere.** A backend
-built from this revision must not be started against the real database
-before the owner has applied and verified 0010: `/ready` reports 503 until
-the table and the four `UPDATE` grants exist. No consent API, legal page or
-re-acceptance flow exists yet (steps B to F are not authorised), so this
-revision's registration still writes only the `accounts` columns: an
-account registered after 0010 is applied and before step B ships has no
-history rows, and the runtime role can never add `legacy` rows later. The
-owner therefore keeps registration and the backend services stopped between
-the execution of 0010 and the verification of step B (owner decision of
-17 December 2026; see "Deployment sequence for 0010" under "Migrations");
-no catch-up migration is introduced unless missing acceptance records are
-actually identified, and all legacy evidence is preserved. See
-"Migrations", "Migration 0010".
+Phase 8A.2 step A (17 December 2026) added the legal acceptance database
+foundation: migration 0010 (`legal_acceptances`, an append-only history of
+terms, privacy and adult-eligibility acceptances per account, with the
+existing acceptance evidence of every account copied in as `legacy` rows)
+and the column-level `UPDATE` on the four legal columns of `accounts` that
+the re-acceptance transaction needs. The owner applied 0010 through the
+Supabase SQL Editor and verified it on 17 December 2026 (sixteen tables,
+thirty-four indexes, one sequence, ten migration history entries, the
+canonical checksum, two existing accounts with four unchanged legacy rows
+and no explicit rows, zero legacy evidence mismatches); the owner-executed
+row-security correction left zero RLS-enabled tables, zero forced-RLS
+tables and zero policies in the private schema, and the ownership and
+runtime grants were verified. See "Migrations", "Migration 0010".
+
+Phase 8A.2 step B (17-18 December 2026, offline, awaiting review) added the
+legal consent backend on that foundation: a third versioned requirement
+(the explicit adult eligibility declaration, minimum age 18), explicit
+versioned acceptance of all three documents at registration, `/api/v1/legal`
+(requirements, the member's own standing, re-acceptance), the `legal`
+standing on login and `GET /me`, and mandatory re-acceptance enforcement:
+every member whose explicit history lacks the current version of any
+document is in a restricted state in which member functionality answers
+`403 LEGAL_ACCEPTANCE_REQUIRED` until they accept. Legacy evidence never
+satisfies the requirement, so both existing accounts must accept
+explicitly once. The registration body changed (`legal` declarations
+replace `acceptLegal`), which the frontend adopts in step C. See "Legal
+acceptance". The owner's deployment sequence (registration and the backend
+stay stopped from the execution of 0010 until step B is deployed and
+verified) still stands until step B is reviewed and deployed.
 
 Phase 7C (10-11 December 2026) added the authentication backend on top of
 that schema: e-mail-first registration, login with host-only session
@@ -194,6 +203,8 @@ its default. Summary:
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | 1000-120000 |
 | `LEGAL_TERMS_VERSION` | `2026-12-draft` outside production; **required in production** | 1-64 chars `[A-Za-z0-9._-]`, starting alphanumeric; a value containing `draft` is refused in production |
 | `LEGAL_PRIVACY_VERSION` | same as above | same rule |
+| `LEGAL_ADULT_ELIGIBILITY_VERSION` | same as above | same rule (Phase 8A.2 step B); the owner approved `1.0` as the initial production identifier of each of the three |
+| `REGISTRATION_OPEN` | `true` outside production; **`false` in production** | `true` or `false` (exact lower-case words). While `false`, `POST /register/start`, `/register/resend` and `/register/complete` answer `403 REGISTRATION_CLOSED` before the limiter and the body, and `GET /legal/requirements` reports `registrationOpen: false`; signing in, `/me`, re-acceptance, logout and recovery stay available to existing members. The owner sets it to `true` only once the five legal documents are approved and published and the three version identifiers match the published versions. |
 | `EMAIL_PROVIDER` | none | `resend` (any environment; the only value accepted in production) or `file` (development and test only); never a fallback between them |
 | `EMAIL_FROM` | none | bare ASCII address (`local@domain`), always required; the display name `Upliftra Network` is added by the server; with `resend` it must be on the verified sending domain |
 | `RESEND_API_KEY` | none | server-only Resend API key, required when `EMAIL_PROVIDER=resend`; shape `re_` + 16-250 letters, digits or underscores; never logged |
@@ -238,8 +249,10 @@ security boundary, not a convenience:
   which is attacker-controlled.
 
 Production therefore requires the value to be stated; no default is safe
-for an unknown topology, and this repository does not choose one because
-the hosting topology is deferred. When a topology is chosen, the owner must
+for an unknown topology, and this repository does not choose one. The
+chosen topology (browser, Vercel rewrite, Render load balancer, this
+server) and the procedure for determining and verifying the count are in
+`docs/DEPLOYMENT.md`, section 6. The owner must
 also ensure that (1) the proxy **replaces or sanitises** incoming
 `X-Forwarded-*` headers rather than appending blindly to a client-supplied
 one, (2) the backend port is reachable **only** from the proxy (firewall or
@@ -318,6 +331,7 @@ administrator credentials never go in either file: the API cannot use them.
 | `GET /health` | Liveness: `200 { "success": true, "message": "Upliftra Network API is running." }`. It proves the process serves HTTP and nothing more; it never touches the database. |
 | `GET /ready` | Readiness: one bounded, read-only catalogue query through the managed pool that answers every privilege the runtime role needs according to the privilege matrix: `USAGE` on schema `upliftra`, table-level SELECT/INSERT/DELETE and column-level INSERT/UPDATE on the fourteen runtime-accessible tables (`src/db/pool.ts`, `READINESS_REQUIRED_CHECKS`, 91 checks). `200 {"status":"ready","checks":{"database":"ok"}}` only when every object exists and every privilege is held; `503` with the standard error body and code `NOT_READY` when the query fails, the schema, a table, a column or a privilege is missing (the names are logged, never answered), the check times out (2 s), the server is shutting down, or no database is attached. Both responses carry `Cache-Control: no-store` and never include host, user, version, SQL or exception text. |
 | `/api/v1/auth/*` | Authentication (Phase 7C); see the table in "Authentication" below. |
+| `/api/v1/legal/*` | Legal requirements, the signed-in member's standing and re-acceptance (Phase 8A.2 step B); see "Legal acceptance" below. |
 | `/api/v1/profile/*` | The signed-in member's own profile (Phase 7G step C); see the table in "Profiles" below. |
 | `/api/v1/*` | Every other path returns the JSON 404 below. |
 
@@ -337,9 +351,9 @@ The lifetimes, token policy and table privileges are the approved ones in
 |---|---|---|---|
 | `POST /register/start` | `{ email }` | `202 { "accepted": true }` | Always the same answer. Creates or refreshes the single `registration_intents` row and e-mails the link only when one was issued (60 s cooldown, at most 5 links per 60-minute window; an existing account gets a `registration_duplicate` event and no e-mail). |
 | `POST /register/resend` | `{ email }` | `202` | Identical to `/start`; exists so the UI can label it honestly. |
-| `POST /register/complete` | `{ token, displayName, category, password, acceptLegal: true }` | `201 { account }` | Consumes the proof, creates the account, password, pending role request (mentor, recruiter) and events in one transaction. **Does not create a session**; the user signs in afterwards. |
-| `POST /login` | `{ email, password, rememberMe? }` | `200 { account, session }` + cookie | `401 INVALID_CREDENTIALS` for an unknown address or wrong password (same message); `403 ACCOUNT_INACTIVE` for suspended or deactivated accounts after the password verified. |
-| `GET /me` | none | `200 { account, session, authorization }` | `401 AUTHENTICATION_REQUIRED` without a live session; a dead cookie is cleared. `authorization` is read fresh from the role tables on every call (see "Authorization"). |
+| `POST /register/complete` | `{ token, displayName, category, password, legal }` | `201 { account }` | `legal` is the three explicit declarations (see "Legal acceptance"): a missing, false or malformed declaration is `400 VALIDATION_FAILED`, a declaration of a version that is not the current one is `409 LEGAL_VERSION_MISMATCH` (nothing is consumed or hashed; the proof survives for a retry with the current version). Consumes the proof, creates the account, password, the three `registration` acceptance rows, pending role request (mentor, recruiter) and events in one transaction. **Does not create a session**; the user signs in afterwards. |
+| `POST /login` | `{ email, password, rememberMe? }` | `200 { account, session, legal }` + cookie | `401 INVALID_CREDENTIALS` for an unknown address or wrong password (same message); `403 ACCOUNT_INACTIVE` for suspended or deactivated accounts after the password verified. |
+| `GET /me` | none | `200 { account, session, authorization, legal }` | `401 AUTHENTICATION_REQUIRED` without a live session; a dead cookie is cleared. `authorization` is read fresh from the role tables on every call (see "Authorization"). |
 | `POST /logout` | none required | `204` + cleared cookie | Revokes the current session. A body-less request is accepted; the Origin check still applies. |
 | `POST /logout-all` | none required | `204` + cleared cookie | Revokes every session of the account. |
 | `POST /password/forgot` | `{ email }` | `202 { "accepted": true }` | Always the same answer; an unknown or inactive account gets no e-mail. Issuing a new token supersedes the previous live one. |
@@ -348,12 +362,20 @@ The lifetimes, token policy and table privileges are the approved ones in
 `account` is `{ id, email, displayName, category, status, createdAt }`;
 `session` is `{ remembered, createdAt, expiresAt }`; `authorization` is
 `{ capabilities, roleRequests }` (additive since Phase 7G step A, see
-"Authorization"). Additional error codes: `FORBIDDEN` (403, signed in but
-without the capability a route demands; the message never names it),
+"Authorization"); `legal` is the member's own legal standing
+`{ compliant, documents }` (additive since Phase 8A.2 step B, see "Legal
+acceptance"; login succeeds whether or not it is compliant, because
+acceptance is a signed-in action). Additional error codes: `FORBIDDEN`
+(403, signed in but without the capability a route demands; the message
+never names it), `LEGAL_ACCEPTANCE_REQUIRED` (403, signed in but without a
+current explicit acceptance of every legal document; `details` names the
+outstanding documents), `LEGAL_VERSION_MISMATCH` (409, a declaration names
+a version that is not the current one; `details` names the field),
 `VALIDATION_FAILED` (400, with `details`), `PASSWORD_REJECTED` (400, with a
 `details` entry naming the rule), `REGISTRATION_TOKEN_INVALID` (400),
 `ACCOUNT_EXISTS` (409, an account was created for the address while the
-proof was pending; the proof is kept), `ORIGIN_NOT_TRUSTED` (403),
+proof was pending; the proof is kept), `REGISTRATION_CLOSED` (403, the
+three registration routes while `REGISTRATION_OPEN` is false), `ORIGIN_NOT_TRUSTED` (403),
 `RATE_LIMITED` (429 with `Retry-After`), `SERVER_BUSY` (503 with
 `Retry-After`, the hashing queue is full). The picture upload adds
 `REQUEST_TIMEOUT` (408, the body did not arrive within its deadline) and
@@ -364,7 +386,149 @@ E-mail links point at the existing frontend routes
 (reset). The approved design names `/register/complete`; the route is
 changed together with the frontend integration, in `src/auth/policy.ts`.
 
-### Authorization
+## Legal acceptance (Phase 8A.2 step B)
+
+Three versioned legal requirements apply to every member: the terms of
+service (`terms`), the privacy policy (`privacy`) and the explicit adult
+eligibility declaration (`adult_eligibility`, minimum age 18, see
+`ADULT_ELIGIBILITY_MINIMUM_AGE` in `src/db/constants.ts`). Each has one
+current version identifier from configuration (`LEGAL_TERMS_VERSION`,
+`LEGAL_PRIVACY_VERSION`, `LEGAL_ADULT_ELIGIBILITY_VERSION`; the owner
+approved `1.0` as the initial production identifier of each approved
+document). A member is **compliant** when the append-only history
+`legal_acceptances` holds an explicit row (`origin` `registration` or
+`reacceptance`) of exactly the current version of every document;
+otherwise the member is in the **restricted** state. Nothing else counts:
+not a login, not the account's own `terms_version` columns, not a `legacy`
+row of the very same version (migration 0010 copied the pre-existing
+evidence of every account as `legacy` rows, so every account that existed
+before step B must accept explicitly once), not a category or role. No
+date of birth, age, IP address or user agent is recorded as acceptance
+evidence; a declaration is the version identifier shown plus
+`accepted: true`.
+
+A **declaration** is `{ version, accepted: true }`; a declarations object
+names all three documents, keyed by document identifier:
+
+```json
+{ "terms": { "version": "1.0", "accepted": true },
+  "privacy": { "version": "1.0", "accepted": true },
+  "adult_eligibility": { "version": "1.0", "accepted": true } }
+```
+
+Validation is strict (`400 VALIDATION_FAILED`, one fixed value-free rule
+per failing field): every document must be present, `accepted` must be the
+literal `true` (a false or missing declaration is refused, never treated as
+a decline to record), `version` must have the identifier shape, and no
+other field is accepted (no account identifier, no timestamp, no
+signature). A well-formed declaration of a version that is not the current
+one is `409 LEGAL_VERSION_MISMATCH` with `details` naming the field
+(`legal.terms.version` at registration, `terms.version` on re-acceptance),
+so a client that cached old requirements learns to reload them. The
+declarations prove what the member saw; the versions recorded are always
+the configured current ones.
+
+| Method and path | Access | Success | Notes |
+|---|---|---|---|
+| `GET /api/v1/legal/requirements` | public, reads limiter | `200 { minimumAge, documents, registrationOpen }` | `documents` is `{ terms: { version }, privacy: { version }, adult_eligibility: { version } }`; `minimumAge` is 18; `registrationOpen` is the configured `REGISTRATION_OPEN`. The frontend builds the registration and re-acceptance forms from this answer and shows registration as closed while the flag is false or while its published document versions do not match the versions here. |
+| `GET /api/v1/legal/status` | session (restricted state allowed), reads limiter | `200 { legal }` | The signed-in member's own standing, the same object login and `GET /me` return. `401 AUTHENTICATION_REQUIRED` without a live session. |
+| `POST /api/v1/legal/accept` | trusted origin, legal writes limiter (30 per 15 minutes per client, 429 with `Retry-After`), session (restricted state allowed), JSON | `200 { legal }` | Body: a declarations object. Records the member's explicit acceptance of the current versions and answers the new standing, which is compliant. Idempotent: repeating it, concurrently or later, records nothing new and keeps the original timestamps. `409 LEGAL_VERSION_MISMATCH` for stale declarations (nothing written). An account suspended before the request answers `401 AUTHENTICATION_REQUIRED` like every session route (the session no longer resolves); `403 ACCOUNT_INACTIVE` is answered only when the account was suspended between authentication and the row lock. |
+
+`legal` is `{ compliant, documents }` with `documents` keyed by document
+identifier: `{ version, accepted, acceptedAt }`, where `version` is the
+current version, `accepted` says whether an explicit acceptance of exactly
+that version exists, and `acceptedAt` is its PostgreSQL timestamp (ISO
+8601) or `null`. Origins and legacy evidence are never serialised, and the
+object is always the caller's own: no route reads an account identifier
+from the path, query or body.
+
+**Restricted state.** `requireLegalCompliance` (in
+`src/middleware/legalCompliance.ts`) runs after the session and
+authentication checks and before any member functionality: without a
+session `401 AUTHENTICATION_REQUIRED`, with a session whose explicit
+history lacks a current acceptance `403 LEGAL_ACCEPTANCE_REQUIRED` (stable
+code; `details` is one `{ path: <document>, message }` entry per
+outstanding document, no versions echoed). The standing is read from the
+history on every request, so acceptance restores access at once with the
+same session and a version change restricts at once without revoking
+anything. Every `/api/v1/profile/*` route (reads and writes, pictures
+included) demands compliance, and any capability-gated route must chain
+`session, requireAuthenticated(), requireLegalCompliance(auth.legal),
+requireCapability(...)` in that order; `requireCapability` is unchanged and
+acceptance grants no capability. The restricted member keeps: login, `GET
+/me`, `GET /legal/requirements`, `GET /legal/status`, `POST /legal/accept`,
+logout, logout-all, and password recovery (forgot and reset), none of which
+records or implies an acceptance. There is therefore no dead end: a
+restricted member signs in, reads the requirements, accepts, and continues.
+
+**Transaction and idempotency.** Registration writes the three
+`registration` rows in the same transaction as the account, password, role
+request and events (a failed history insert rolls the account back; a
+fresh account has nothing to collide with, so the insert has no conflict
+clause and a conflict fails the transaction). Re-acceptance is one
+transaction in `DrizzleAuthStore.recordLegalAcceptance`: lock the
+`accounts` row (`FOR NO KEY UPDATE`) and re-check `status = 'active'`; one
+`INSERT ... ON CONFLICT ("account_id", "document", "version") WHERE
+"origin" <> 'legacy' DO NOTHING RETURNING "document"` of the three
+`reacceptance` rows (the partial unique index of 0010 is the arbiter, so a
+retry, a concurrent request or a document already accepted at this version
+inserts nothing for it and never touches the earlier row's timestamps);
+a read-back of the explicit rows for the current versions that verifies
+exactly one per document (anything else rolls back); then an `UPDATE` of
+the `accounts` legal columns (`terms_version` / `terms_accepted_at`,
+`privacy_version` / `privacy_acknowledged_at`, with `now()`) only for the
+documents inserted in this transaction, plus `updated_at`, so the columns
+always describe the member's latest explicit acceptance and a no-op
+re-acceptance updates nothing. The adult eligibility declaration has no
+`accounts` column; the history is its only record. Timestamps are the
+transaction's PostgreSQL clock (`accepted_at` and `recorded_at` default to
+`now()`; the runtime role may insert neither). `legal_acceptances` is never
+updated or deleted, and the transaction is retried once on a serialization
+failure or deadlock like the other write transactions. No `account_events`
+row is written for an acceptance: the event vocabulary fixed by migration
+0006 has no acceptance type and none is invented; the history row itself
+is the record.
+
+**Step C (frontend) integration requirements.** The registration completion
+body sends `legal` (the declarations built from `GET /legal/requirements`)
+instead of `acceptLegal: true`, which is now refused as an unknown field
+(a bare flag is not a versioned declaration); the registration UI collects
+three explicit, unchecked-by-default confirmations, the adult eligibility
+one worded as a declaration that the member is at least 18. Login and `GET
+/me` carry `legal`; when `legal.compliant` is false the frontend routes the
+member to a re-acceptance page built from the current requirements that
+posts `/legal/accept`, and treats `403 LEGAL_ACCEPTANCE_REQUIRED` from any
+member route the same way; `409 LEGAL_VERSION_MISMATCH` means reload the
+requirements and show them again. Only approved, published document texts
+may be shown as effective; the backend holds version identifiers, not the
+texts or their publication dates.
+
+**Registration gate (beta launch).** `REGISTRATION_OPEN` (configuration
+table above) decides whether `POST /register/start`, `/register/resend`
+and `/register/complete` accept anyone: while it is `false` (the
+production default) they answer `403 REGISTRATION_CLOSED` before the
+limiter and the body, and `GET /legal/requirements` reports
+`registrationOpen: false`, which the frontend shows as "registration is
+not open yet". The frontend adds a second, independent condition from its
+own document registry: it offers registration completion and
+re-acceptance only when the terms, the privacy policy and the adult
+eligibility declaration are published there as exactly the versions this
+server records (`frontend/src/data/legalDocuments.ts`,
+`frontend/src/lib/legal/publication.ts`), so the owner opens registration
+by publishing the approved texts, setting the three `LEGAL_*_VERSION`
+variables to the published identifiers, and then setting
+`REGISTRATION_OPEN=true`. The owner-operated retention and data-rights
+procedures the published policies commit to (eligibility thresholds of 24
+hours for abandoned intents, 30 days for sessions and reset tokens, 90 days
+for event IP addresses and 12 months for event records, applied by a daily
+run for the intents and a monthly run for the rest; identity-verified
+access, export and deletion through the contact address, with deletion
+confirmed only after the Storage folder is emptied and checked) are the
+dry-run-first, rollback-by-default SQL scripts and runbook under
+`db/maintenance/` (owner-executed in the Supabase SQL Editor; the runtime
+role cannot run them).
+
+## Authorization
 
 `src/auth/authorization.ts` is the policy; `src/middleware/authorize.ts`
 applies it. Capabilities are a closed vocabulary, `mentor:access`,
@@ -597,8 +761,9 @@ separate from, and never replaced by, the offline results.
 ## Profiles (Phase 7G step C)
 
 `/api/v1/profile` serves the signed-in member's own profile and nothing
-else: every route requires an authenticated **active** account, the account
-acted on is always the session's, and no route reads an account identifier
+else: every route requires an authenticated **active** account whose legal
+standing is current (403 `LEGAL_ACCEPTANCE_REQUIRED` otherwise, see "Legal
+acceptance"), the account acted on is always the session's, and no route reads an account identifier
 from the path, query or body. The module mirrors the authentication layout
 (`src/profile/` for types, validation, rules, store interface, Drizzle
 store, services and completion; `src/modules/profile/router.ts` for HTTP)
@@ -622,12 +787,14 @@ profile, and the row is created by the first write of a head field.
 | `DELETE /api/v1/profile/me/picture` | Removes it; `204`, or `404 PROFILE_PICTURE_NOT_FOUND`. |
 
 Every response carries `Cache-Control: no-store`. `GET` runs the reads
-limiter (120 per minute per client), resolves the session and requires it.
-Every state-changing route, the body-less `DELETE` included, runs in order:
-trusted-origin check (403 `ORIGIN_NOT_TRUSTED`), writes limiter (60 per
-minute per client, 429 with `Retry-After`), session resolution,
-authentication requirement (401 `AUTHENTICATION_REQUIRED`), then, where a
-body exists, the JSON requirement (415) and strict validation (400
+limiter (120 per minute per client), resolves the session, requires it and
+requires a current legal standing. Every state-changing route, the
+body-less `DELETE` included, runs in order: trusted-origin check (403
+`ORIGIN_NOT_TRUSTED`), writes limiter (60 per minute per client, 429 with
+`Retry-After`), session resolution, authentication requirement (401
+`AUTHENTICATION_REQUIRED`), legal-compliance requirement (403
+`LEGAL_ACCEPTANCE_REQUIRED`, see "Legal acceptance"), then, where a body
+exists, the JSON requirement (415) and strict validation (400
 `VALIDATION_FAILED`, one fixed value-free rule per failing field). Because
 the session lookup only resolves active accounts, a suspended or deactivated
 account is answered 401 before any handler; the store re-checks
@@ -1142,7 +1309,7 @@ asserting the intended state rather than assuming it.
 | `profile_skills` (0008) | At most 50 per account: PK `(account_id, skill_key)` with `skill_key` `COLLATE "C"` (the canonical key the application derives), `skill` (display label, 1-60), `level` (beginner, intermediate, advanced, expert, optional), `position` (0-49). | Runtime role: SELECT, INSERT, DELETE; no UPDATE at all (the list is replaced as a whole). |
 | `profile_achievements` (0008) | At most 30 per account: `position` (0-29), `kind` (qualification, certification, award, publication, other), `title` (1-160), `issuer`, `issued_year` and optional `issued_month`, `description` (1-1000). No credential URL (deferred). | Same pattern as education. |
 | `profile_pictures` (0009) | Picture metadata, one row per account (`account_id` PK and FK, cascade): `version` (`^[0-9a-f]{32}$`), `object_key` (unique; CHECK `= account_id::text || '/' || version || '.jpg'`), `content_type` (CHECK `= 'image/jpeg'`), `byte_size` (1 to 524288), `width` and `height` (CHECK `= 256`), `created_at`, `updated_at` (`>= created_at`). The bytes live in private object storage, never here. | Runtime role: SELECT, INSERT, DELETE, UPDATE of `version`, `object_key`, `byte_size`, `width`, `height`, `updated_at`; never `content_type`, `account_id`, `created_at`. |
-| `legal_acceptances` (0010, not applied) | Append-only acceptance history, one row per `(account_id, document, version, origin)` (composite PK; `account_id` FK, cascade; partial unique index `legal_acceptances_explicit_key` on `(account_id, document, version) WHERE origin <> 'legacy'`, so legacy evidence and an explicit acceptance of the same version coexist while registration and re-acceptance can never duplicate an explicit record): `document` (terms, privacy, adult_eligibility), `version` (same identifier shape as the `accounts` columns), `origin` (registration, reacceptance, legacy), `accepted_at` and `recorded_at` (`now()` defaults; the runtime role may insert neither). CHECKs: `recorded_at >= accepted_at`; a `legacy` row is terms or privacy only and strictly retrospective (`accepted_at < recorded_at`). No IP address, user agent, date of birth or free-form metadata. | Runtime: SELECT and column-level INSERT (`account_id`, `document`, `version`, `origin`) only; never UPDATE or DELETE. |
+| `legal_acceptances` (0010) | Append-only acceptance history, one row per `(account_id, document, version, origin)` (composite PK; `account_id` FK, cascade; partial unique index `legal_acceptances_explicit_key` on `(account_id, document, version) WHERE origin <> 'legacy'`, so legacy evidence and an explicit acceptance of the same version coexist while registration and re-acceptance can never duplicate an explicit record): `document` (terms, privacy, adult_eligibility), `version` (same identifier shape as the `accounts` columns), `origin` (registration, reacceptance, legacy), `accepted_at` and `recorded_at` (`now()` defaults; the runtime role may insert neither). CHECKs: `recorded_at >= accepted_at`; a `legacy` row is terms or privacy only and strictly retrospective (`accepted_at < recorded_at`). No IP address, user agent, date of birth or free-form metadata. | Runtime: SELECT and column-level INSERT (`account_id`, `document`, `version`, `origin`) only; never UPDATE or DELETE. |
 
 Vocabularies, limits, lifetimes, the privilege matrix and every constraint
 name are declared once in `src/db/constants.ts` and checked against the SQL.
@@ -1234,17 +1401,20 @@ by 7G.2, which record no event.
   `privacy_acknowledged_at` record the latest accepted documents (at
   registration today; after re-acceptance once that flow exists). No
   version strings are invented here; the application supplies them.
-  Migration 0010 (authored 17 December 2026, **not applied**) adds the
+  Migration 0010 (applied and owner-verified 17 December 2026) adds the
   append-only history `legal_acceptances` and grants the runtime role
-  column-level `UPDATE` on exactly these four columns for the future
-  re-acceptance transaction (step B, not yet implemented); the historical
-  privacy acknowledgment is a record that the policy was acknowledged, not
-  blanket consent to processing. Step B must distinguish explicit acceptance
-  (`registration`, `reacceptance`) from `legacy` evidence, which never
-  satisfies a current explicit acceptance requirement, and must handle
-  retries without rewriting acceptance history (the partial unique index
-  rejects a duplicate explicit record; the application treats that as
-  already recorded). There are no optional consent fields.
+  column-level `UPDATE` on exactly these four columns for the
+  re-acceptance transaction (Phase 8A.2 step B, see "Legal acceptance");
+  the historical privacy acknowledgment is a record that the policy was
+  acknowledged, not blanket consent to processing. Step B distinguishes
+  explicit acceptance (`registration`, `reacceptance`) from `legacy`
+  evidence, which never satisfies a current explicit acceptance
+  requirement, keeps these four columns equal to the member's latest
+  explicit acceptance of terms and privacy, and handles retries without
+  rewriting acceptance history (the partial unique index rejects a
+  duplicate explicit record; the insert skips it and the earlier row's
+  timestamps stand). The adult eligibility declaration lives only in the
+  history. There are no optional consent fields.
 * Deletion is a hard delete at the approved purge time, not a tombstone:
   `deletion_requested_at` is set while the account is deactivated or
   suspended (CHECK), the grace period is provisional, and the purge
@@ -1487,7 +1657,7 @@ never leave the server.
 
 ## Migrations
 
-Nine plain-SQL files under `db/migrations/` plus `journal.json`:
+Ten plain-SQL files under `db/migrations/` plus `journal.json`:
 
 | File | Creates | Runtime grants |
 |---|---|---|
@@ -1500,21 +1670,27 @@ Nine plain-SQL files under `db/migrations/` plus `journal.json`:
 | `0007_registration_intents.sql` | `registration_intents` (unique `email`, unique `token_hash`) | see matrix |
 | `0008_profiles.sql` | `profiles`, `profile_education`, `profile_experience`, `profile_skills`, `profile_achievements`, the four unique `*_position_key` indexes | see matrix |
 | `0009_profile_pictures.sql` | `profile_pictures`, the unique `profile_pictures_object_key_key` index (authored 15 December 2026) | see matrix |
-| `0010_legal_acceptances.sql` | `legal_acceptances` (composite primary key), the partial unique `legal_acceptances_explicit_key` index, the `legacy` evidence rows copied from `accounts`; also column-level `UPDATE` on the four legal columns of `accounts` (authored 17 December 2026, **not applied**) | see matrix |
+| `0010_legal_acceptances.sql` | `legal_acceptances` (composite primary key), the partial unique `legal_acceptances_explicit_key` index, the `legacy` evidence rows copied from `accounts`; also column-level `UPDATE` on the four legal columns of `accounts` (authored, applied by the owner and verified 17 December 2026) | see matrix |
 
-Applied state (owner-confirmed): all nine migrations, 0001 to 0009, are
-applied to the cloud project, which now holds fifteen tables; 0009 was
-applied by the owner through the Supabase SQL Editor after 0008 and
-verified (the details are recorded outside this repository). A backend
-built from this revision must not be started against a database without
-0009: the auth and profile reads query `profile_pictures` on every call,
-and `/ready` reports 503 until the table exists (see "Profile pictures",
-"Owner setup for live use"). Likewise, a backend built from this revision
-must not be started against the real database before the owner has applied
-and verified 0010: the readiness probe requires `legal_acceptances` with
-its grants and the four legal `UPDATE` columns on `accounts`, and reports
-503 until they exist; readiness was not weakened to let a database without
-0010 appear ready. The owner applied 0008 manually through the Supabase SQL Editor on
+Applied state (owner-confirmed): all ten migrations, 0001 to 0010, are
+applied to the cloud project, which now holds sixteen tables, thirty-four
+indexes, one sequence and ten migration history entries; 0009 and 0010
+were each applied by the owner through the Supabase SQL Editor and
+verified (the details are recorded outside this repository). The 0010
+verification of 17 December 2026 confirmed the canonical checksum
+(`935185e4070e721838e78f40336c761fd8ad7d98ecc419f9a4b281316604893f`), two
+existing accounts with their four unchanged legacy acceptance rows, zero
+explicit acceptance rows, zero adult eligibility rows and zero legacy
+evidence mismatches; the owner-executed row-security correction left zero
+RLS-enabled tables, zero forced-RLS tables and zero policies in the private
+schema, and the existing ownership and runtime grants were verified. A
+backend built from this revision must not be started against a database
+without 0009 and 0010: the auth and profile reads query `profile_pictures`
+and `legal_acceptances` on every call, the readiness probe requires both
+tables with their grants and the four legal `UPDATE` columns on
+`accounts`, and `/ready` reports 503 until they exist (see "Profile
+pictures", "Legal acceptance", "Owner setup for live use"); readiness was
+not weakened for either. The owner applied 0008 manually through the Supabase SQL Editor on
 14 December 2026 (recorded in the Supabase migration history at
 15:23:36.535508 UTC) and verified afterwards, with the final row-security
 correction verification received on 15 December 2026 (Pakistan time):
@@ -1553,9 +1729,11 @@ offline, including that 0009's guard reads exactly 0008's declared end
 state and that its matrix lines are 0008's, byte for byte.
 
 **Migration 0010** (`legal_acceptances`, journal digest
-`6d975cb12046f5a6fe283ed80a284b54e3ebf29a64c5735098514f26cb8b68fb`,
-1626 lines, LF; authored 17 December 2026, Phase 8A.2 step A; **not
-applied** to any environment) follows the 0009 pattern: the shared
+`935185e4070e721838e78f40336c761fd8ad7d98ecc419f9a4b281316604893f`,
+1637 lines, LF; authored 17 December 2026, Phase 8A.2 step A; applied by
+the owner through the Supabase SQL Editor and verified on 17 December
+2026, after which it and its digest are immutable like 0001 to 0009)
+follows the 0009 pattern: the shared
 preamble and the byte-identical `$precheck$` block; a `$history$` block
 that requires all nine earlier versions with their recorded checksums,
 refuses a history row for 0010 and refuses to run if
@@ -1609,12 +1787,14 @@ that the readiness probe requires the new table and grants.
 
 **Deployment sequence for 0010** (owner decision of 17 December 2026).
 Registration and the backend services stay stopped from the moment 0010 is
-executed until step B has been deployed and verified, so that no account is
-registered without history rows in between. No catch-up migration is
-introduced unless missing acceptance records are actually identified after
-step B is verified. All legacy evidence is preserved as written by 0010;
-nothing rewrites it. Step B must distinguish explicit acceptance from
-legacy evidence and handle retries without rewriting acceptance history.
+executed (done, 17 December 2026) until step B has been deployed and
+verified, so that no account is registered without history rows in
+between. No catch-up migration is introduced unless missing acceptance
+records are actually identified after step B is verified. All legacy
+evidence is preserved as written by 0010; nothing rewrites it. Step B
+(implemented, see "Legal acceptance") distinguishes explicit acceptance
+from legacy evidence and handles retries without rewriting acceptance
+history.
 
 The email-first correction and the final SQL security review (both
 8 December 2026) were integrated into the then-unapplied sequence rather than
@@ -2022,6 +2202,8 @@ src/
   db/testGuard.ts       fail-closed identity checks for the integration tests
   modules/readiness/    GET /ready
   modules/auth/router.ts /api/v1/auth routes
+  modules/legal/router.ts
+                        /api/v1/legal routes: requirements, status, accept (Phase 8A.2 step B)
   modules/profile/router.ts
                         /api/v1/profile routes (Phase 7G step C)
   profile/types.ts      profile records, aggregate, inputs and patches
@@ -2058,13 +2240,20 @@ src/
   auth/store.ts         AuthStore interface (what the services need from storage)
   auth/store.drizzle.ts Drizzle implementation: transactions, locks, outcome mapping
   auth/services.ts      registration, session and password-reset services
-  auth/config.ts        LEGAL_* parsing and the cookie Secure rule
+  auth/config.ts        LEGAL_* parsing (three versions) and the cookie Secure rule
+  legal/requirements.ts legal documents, versions, compliance computation (explicit rows of the current version only)
+  legal/validation.ts   declaration schemas and their fixed rules
+  legal/errors.ts       LEGAL_ACCEPTANCE_REQUIRED (403) and LEGAL_VERSION_MISMATCH (409)
+  legal/contracts.ts    public shapes of the requirements and of a member's standing
+  legal/services.ts     requirements, status and the re-acceptance use case
   auth/module.ts        wires store, hasher, e-mail dispatcher, limiters into one AuthModule
   auth/workLimiter.ts   admission control for hashing
   email/                EmailSender interface, fake, file outbox, templates, EMAIL_* parsing,
                         bounded background dispatcher (dispatcher.ts)
   middleware/authenticate.ts
                         resolves the cookie into res.locals.auth; requireAuthenticated
+  middleware/legalCompliance.ts
+                        requireLegalCompliance: 403 LEGAL_ACCEPTANCE_REQUIRED in the restricted state
   lib/clock.ts          injectable clock (manual clock in tests)
   lib/logger.ts         pino logger factory and redaction paths
   lib/errors.ts         AppError and the error response type
@@ -2072,11 +2261,13 @@ src/
                         notFound, errorHandler
   modules/health/       GET /health
   api/v1/router.ts      /api/v1 mount point
-db/migrations/          0001..0009 plain-SQL migrations + journal.json (authoritative schema; all nine applied and owner-verified)
+db/migrations/          0001..0010 plain-SQL migrations + journal.json (authoritative schema; all ten applied and owner-verified)
+db/maintenance/         owner-executed retention, export and account-deletion SQL (dry run first, apply scripts end in ROLLBACK) + runbook README
 tests/                  offline node:test + supertest suites
                         (db-schema, db-migrations, errors-database cover Phase 7B3-B;
                         auth-*, email cover Phase 7C; profile-* cover Phase 7G step C;
-                        storage-*, profile-picture-* cover Phase 7G.2)
+                        storage-*, profile-picture-* cover Phase 7G.2;
+                        legal-policy, legal-router and the legal parts of auth-* cover Phase 8A.2 step B)
 tests/support/          offline network guard preloaded by npm test; memory auth and
                         profile stores, memory object storage, fake pg pool, fake hasher, shared SQL audit
 tests/integration/      owner-run local database tests (npm run test:db, npm run test:db:schema)

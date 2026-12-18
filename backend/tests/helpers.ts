@@ -19,6 +19,8 @@ import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.j
 import { createManualClock, type ManualClock } from '../src/lib/clock.js'
 import { createProfileModule, type ProfileModule } from '../src/profile/module.js'
 import type { ObjectStorage } from '../src/storage/types.js'
+import type { LegalDocument } from '../src/db/constants.js'
+import type { LegalVersions } from '../src/legal/requirements.js'
 import { createFakeHasher, type FakeHasher } from './support/fake-hasher.js'
 import { MemoryAuthStore } from './support/memory-auth-store.js'
 import { MemoryProfileStore } from './support/memory-profile-store.js'
@@ -149,8 +151,17 @@ export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestA
 /* Authentication harness: memory store, fake hasher, fake e-mail, clock     */
 /* ------------------------------------------------------------------------ */
 
-export const TEST_LEGAL = { termsVersion: '2026-12-draft', privacyVersion: '2026-12-draft' } as const
+export const TEST_LEGAL: LegalVersions = { termsVersion: '2026-12-draft', privacyVersion: '2026-12-draft', adultEligibilityVersion: '2026-12-draft' }
 export const TEST_EPOCH = new Date('2026-12-10T10:00:00.000Z')
+
+/** The declarations a client sends when it accepts the given versions (the `legal` body of registration, the body of `/legal/accept`). */
+export function legalDeclarations(versions: LegalVersions = TEST_LEGAL): Record<LegalDocument, { version: string; accepted: true }> {
+  return {
+    terms: { version: versions.termsVersion, accepted: true },
+    privacy: { version: versions.privacyVersion, accepted: true },
+    adult_eligibility: { version: versions.adultEligibilityVersion, accepted: true },
+  }
+}
 
 export interface AuthHarness extends TestApp {
   readonly store: MemoryAuthStore
@@ -184,11 +195,19 @@ export interface AuthHarnessOptions {
   readonly processPicture?: Parameters<typeof createProfileModule>[0]['processPicture']
   /** Deterministic picture version generator for assertions on object keys. */
   readonly newPictureVersion?: () => string
+  /** The current legal versions the module is built with; omitted means `TEST_LEGAL`. */
+  readonly legal?: LegalVersions
+  /** Whether the registration routes accept new accounts; omitted means open. */
+  readonly registrationOpen?: boolean
+  /** An existing store to build on (a second module over the same accounts, as after a deployment with new versions); omitted means a fresh one. */
+  readonly store?: MemoryAuthStore
+  /** The clock to build on, with `store`; omitted means a fresh manual clock at `TEST_EPOCH`. */
+  readonly clock?: ManualClock
 }
 
 export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness {
-  const clock = createManualClock(TEST_EPOCH)
-  const store = new MemoryAuthStore(clock)
+  const clock = options.clock ?? createManualClock(TEST_EPOCH)
+  const store = options.store ?? new MemoryAuthStore(clock)
   const email = createFakeEmailSender()
   const hasher = createFakeHasher()
   const appOrigin = options.appOrigin ?? TEST_ORIGIN
@@ -202,8 +221,9 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
     hasher,
     clock,
     appOrigin,
-    legal: TEST_LEGAL,
+    legal: options.legal ?? TEST_LEGAL,
     cookieSecure: options.cookieSecure ?? false,
+    registrationOpen: options.registrationOpen,
     limiters: options.limiters,
   })
   const profileStore = new MemoryProfileStore(store, clock)

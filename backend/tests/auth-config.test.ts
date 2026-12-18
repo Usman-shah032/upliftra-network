@@ -17,29 +17,58 @@ function issues(fn: () => unknown): string[] {
 }
 
 describe('parseAuthEnv', () => {
-  it('defaults both legal versions to the draft identifier outside production', () => {
+  it('defaults all three legal versions to the draft identifier outside production', () => {
     const config = parseAuthEnv({}, 'development', 'http://localhost:5173')
-    assert.deepEqual(config, { legal: { termsVersion: DEFAULT_DRAFT_LEGAL_VERSION, privacyVersion: DEFAULT_DRAFT_LEGAL_VERSION }, cookieSecure: false })
+    assert.deepEqual(config, {
+      legal: { termsVersion: DEFAULT_DRAFT_LEGAL_VERSION, privacyVersion: DEFAULT_DRAFT_LEGAL_VERSION, adultEligibilityVersion: DEFAULT_DRAFT_LEGAL_VERSION },
+      cookieSecure: false,
+      registrationOpen: true,
+    })
     assert.equal(DEFAULT_DRAFT_LEGAL_VERSION, '2026-12-draft')
-    assert.deepEqual(AUTH_ENV_VARIABLES, ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'])
+    assert.deepEqual(AUTH_ENV_VARIABLES, ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION', 'LEGAL_ADULT_ELIGIBILITY_VERSION', 'REGISTRATION_OPEN'])
   })
 
   it('accepts explicit versions matching the storage pattern and rejects others', () => {
-    const config = parseAuthEnv({ LEGAL_TERMS_VERSION: '2027-01', LEGAL_PRIVACY_VERSION: 'v2.1_final' }, 'development', 'http://localhost:5173')
-    assert.deepEqual(config.legal, { termsVersion: '2027-01', privacyVersion: 'v2.1_final' })
+    const config = parseAuthEnv(
+      { LEGAL_TERMS_VERSION: '2027-01', LEGAL_PRIVACY_VERSION: 'v2.1_final', LEGAL_ADULT_ELIGIBILITY_VERSION: '1.0' },
+      'development',
+      'http://localhost:5173',
+    )
+    assert.deepEqual(config.legal, { termsVersion: '2027-01', privacyVersion: 'v2.1_final', adultEligibilityVersion: '1.0' })
     assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_TERMS_VERSION: '-bad' }, 'test', 'http://localhost:5173')), ['LEGAL_TERMS_VERSION'])
     assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_PRIVACY_VERSION: 'x'.repeat(65) }, 'test', 'http://localhost:5173')), ['LEGAL_PRIVACY_VERSION'])
     assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_PRIVACY_VERSION: 'has space' }, 'test', 'http://localhost:5173')), ['LEGAL_PRIVACY_VERSION'])
+    assert.deepEqual(issues(() => parseAuthEnv({ LEGAL_ADULT_ELIGIBILITY_VERSION: '.1' }, 'test', 'http://localhost:5173')), ['LEGAL_ADULT_ELIGIBILITY_VERSION'])
   })
 
-  it('requires finalised versions in production', () => {
-    assert.deepEqual(issues(() => parseAuthEnv({}, 'production', 'https://app.example.test')), ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'])
+  it('requires finalised versions of all three in production, the adult eligibility declaration included', () => {
+    assert.deepEqual(issues(() => parseAuthEnv({}, 'production', 'https://app.example.test')), [
+      'LEGAL_TERMS_VERSION',
+      'LEGAL_PRIVACY_VERSION',
+      'LEGAL_ADULT_ELIGIBILITY_VERSION',
+    ])
     assert.deepEqual(
-      issues(() => parseAuthEnv({ LEGAL_TERMS_VERSION: '2026-12-draft', LEGAL_PRIVACY_VERSION: 'DRAFT-2' }, 'production', 'https://app.example.test')),
+      issues(() => parseAuthEnv({ LEGAL_TERMS_VERSION: '2026-12-draft', LEGAL_PRIVACY_VERSION: 'DRAFT-2', LEGAL_ADULT_ELIGIBILITY_VERSION: '1.0' }, 'production', 'https://app.example.test')),
       ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION'],
     )
-    const config = parseAuthEnv({ LEGAL_TERMS_VERSION: '2027-01', LEGAL_PRIVACY_VERSION: '2027-01' }, 'production', 'https://app.example.test')
-    assert.deepEqual(config, { legal: { termsVersion: '2027-01', privacyVersion: '2027-01' }, cookieSecure: true })
+    assert.deepEqual(
+      issues(() => parseAuthEnv({ LEGAL_TERMS_VERSION: '1.0', LEGAL_PRIVACY_VERSION: '1.0' }, 'production', 'https://app.example.test')),
+      ['LEGAL_ADULT_ELIGIBILITY_VERSION'],
+      'two finalised documents never stand in for the third',
+    )
+    const config = parseAuthEnv({ LEGAL_TERMS_VERSION: '1.0', LEGAL_PRIVACY_VERSION: '1.0', LEGAL_ADULT_ELIGIBILITY_VERSION: '1.0' }, 'production', 'https://app.example.test')
+    assert.deepEqual(config, { legal: { termsVersion: '1.0', privacyVersion: '1.0', adultEligibilityVersion: '1.0' }, cookieSecure: true, registrationOpen: false })
+  })
+
+  it('keeps registration closed in production unless REGISTRATION_OPEN is exactly true, and open by default elsewhere', () => {
+    const finalised = { LEGAL_TERMS_VERSION: '1.0', LEGAL_PRIVACY_VERSION: '1.0', LEGAL_ADULT_ELIGIBILITY_VERSION: '1.0' }
+    assert.equal(parseAuthEnv(finalised, 'production', 'https://app.example.test').registrationOpen, false, 'closed by default in production')
+    assert.equal(parseAuthEnv({ ...finalised, REGISTRATION_OPEN: 'true' }, 'production', 'https://app.example.test').registrationOpen, true)
+    assert.equal(parseAuthEnv({ ...finalised, REGISTRATION_OPEN: 'false' }, 'production', 'https://app.example.test').registrationOpen, false)
+    assert.equal(parseAuthEnv({}, 'development', 'http://localhost:5173').registrationOpen, true)
+    assert.equal(parseAuthEnv({ REGISTRATION_OPEN: 'false' }, 'development', 'http://localhost:5173').registrationOpen, false)
+    assert.deepEqual(issues(() => parseAuthEnv({ REGISTRATION_OPEN: 'yes' }, 'development', 'http://localhost:5173')), ['REGISTRATION_OPEN'])
+    assert.deepEqual(issues(() => parseAuthEnv({ ...finalised, REGISTRATION_OPEN: 'TRUE' }, 'production', 'https://app.example.test')), ['REGISTRATION_OPEN'], 'only the exact lower-case words')
   })
 
   it('omits Secure only for a loopback http origin outside production', () => {

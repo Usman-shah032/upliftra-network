@@ -215,7 +215,12 @@ describe('startServer', () => {
         res.status(202).json({ accepted: true })
       }, 120)
     })
-    let resourcesClosedAt: number | undefined
+    // What the handler had done by the time resources were closed. The
+    // drain cannot finish before the in-flight response has been written,
+    // and the handler enqueues before it answers, so a correct shutdown
+    // always sees the e-mail queued here. This is an ordering fact, not a
+    // timing one, so it holds however slowly the machine runs the timers.
+    let outcomesWhenResourcesClosed: string[] | undefined
     const running = await startServer({
       app,
       logger: logs.logger,
@@ -223,7 +228,7 @@ describe('startServer', () => {
       port: 0,
       shutdownTimeoutMs: 2_000,
       closeResources: async (budgetMs) => {
-        resourcesClosedAt = Date.now()
+        outcomesWhenResourcesClosed = [...outcomes]
         const drained = await dispatcher.drain(budgetMs)
         return { forced: drained.forced }
       },
@@ -240,13 +245,13 @@ describe('startServer', () => {
       socket.on('error', reject)
     })
     await new Promise((resolve) => setTimeout(resolve, 30))
-    const shutdownStartedAt = Date.now()
+    assert.deepEqual(outcomes, [], 'the request is still in flight when shutdown starts')
     const result = await running.shutdown('test')
     assert.equal(await response, 202, 'the in-flight request finished during the drain')
     assert.deepEqual(outcomes, ['queued'], 'intake was still open when the request completed')
     assert.equal(sender.sent.length, 1, 'the message was delivered before shutdown completed')
     assert.equal(result.forced, false)
-    assert.ok(resourcesClosedAt !== undefined && resourcesClosedAt - shutdownStartedAt >= 90, 'resources closed only after the HTTP drain')
+    assert.deepEqual(outcomesWhenResourcesClosed, ['queued'], 'resources closed only after the HTTP drain let the request finish')
     assert.equal(dispatcher.enqueue({ kind: 'registration', to: 'late@example.test', subject: 'dummy', text: 'dummy' }, { operation: 'auth.register.email', log: logs.logger }), 'dropped', 'intake is closed once resources are closed')
     assert.ok(!logs.raw().includes('member@') && !logs.raw().includes('dummy-token'))
   })

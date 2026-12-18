@@ -249,6 +249,8 @@ export type AchievementPatch = Partial<{
 export const PROFILE_ERROR_CODES = {
   authenticationRequired: 'AUTHENTICATION_REQUIRED',
   accountInactive: 'ACCOUNT_INACTIVE',
+  /** Every profile route in the restricted legal state (Phase 8A.2 step B): the member must accept the current legal documents first. */
+  legalAcceptanceRequired: 'LEGAL_ACCEPTANCE_REQUIRED',
   originNotTrusted: 'ORIGIN_NOT_TRUSTED',
   validationFailed: 'VALIDATION_FAILED',
   recordNotFound: 'PROFILE_RECORD_NOT_FOUND',

@@ -1,4 +1,5 @@
-import type { AccountCategory, AccountEventType, AccountStatus, SessionRevokedReason } from '../db/constants.js'
+import type { AccountCategory, AccountEventType, AccountStatus, LegalDocument, SessionRevokedReason } from '../db/constants.js'
+import type { LegalAcceptanceRecord, LegalVersions } from '../legal/requirements.js'
 import type { AuthorizationRecords } from './authorization.js'
 
 /**
@@ -6,7 +7,9 @@ import type { AuthorizationRecords } from './authorization.js'
  * and, where it writes more than one row, one database transaction with
  * the approved lock order (`registration_intents`, then the `accounts` row
  * with `FOR NO KEY UPDATE`, then `account_passwords`, `sessions`,
- * `account_tokens`; `account_events` last, INSERT only, no RETURNING).
+ * `account_tokens`, `legal_acceptances`; `account_events` last, INSERT only,
+ * no RETURNING). `legal_acceptances` is append-only history: the store
+ * inserts rows and reads them, never updates or deletes one.
  * Services never see SQL; the Drizzle implementation lives in
  * `store.drizzle.ts` and an in-memory double in `tests/support/`.
  *
@@ -73,8 +76,10 @@ export interface CompleteRegistrationInput {
   readonly displayName: string
   readonly category: AccountCategory
   readonly passwordHash: string
+  /** The current versions, recorded on the account and as three `registration` history rows in the same transaction. */
   readonly termsVersion: string
   readonly privacyVersion: string
+  readonly adultEligibilityVersion: string
   readonly ip: string | null
 }
 
@@ -154,6 +159,24 @@ export interface CompletePasswordResetInput {
 
 export type CompletePasswordResetOutcome = 'completed' | 'invalid_token' | 'account_inactive'
 
+export interface RecordLegalAcceptanceInput {
+  /** From the authenticated server context, never from the request. */
+  readonly accountId: string
+  /** The current versions from configuration; the store writes exactly these. */
+  readonly versions: LegalVersions
+}
+
+/**
+ * - `recorded`: every current version now has an explicit history row.
+ *   `acceptances` are those rows (read back after the insert, so a retry
+ *   returns the original timestamps); `inserted` names the documents this
+ *   call added, empty when everything was already recorded.
+ * - `account_inactive`: the account is not active under the lock; nothing written.
+ */
+export type RecordLegalAcceptanceOutcome =
+  | { readonly kind: 'recorded'; readonly acceptances: readonly LegalAcceptanceRecord[]; readonly inserted: readonly LegalDocument[] }
+  | { readonly kind: 'account_inactive' }
+
 export interface AuthStore {
   findAccountByEmail(email: string): Promise<AccountLookup | undefined>
   findCredentialsByEmail(email: string): Promise<CredentialLookup | undefined>
@@ -174,4 +197,16 @@ export interface AuthStore {
   issuePasswordReset(input: IssuePasswordResetInput): Promise<IssuePasswordResetOutcome>
   findPasswordResetToken(tokenHash: Buffer): Promise<PasswordResetTokenLookup | undefined>
   completePasswordReset(input: CompletePasswordResetInput): Promise<CompletePasswordResetOutcome>
+
+  /** Every `legal_acceptances` row of one account, legacy evidence included (the policy decides what counts); SELECT only, no transaction. */
+  findLegalAcceptances(accountId: string): Promise<readonly LegalAcceptanceRecord[]>
+  /**
+   * Explicit re-acceptance of the current versions in one transaction:
+   * account lock and active check, one `INSERT ... ON CONFLICT DO NOTHING`
+   * on the partial unique index (a retry or a concurrent acceptance neither
+   * duplicates history nor rewrites a timestamp), a read-back that verifies
+   * one explicit row per current version, and the `accounts` legal columns
+   * set only for the documents this call recorded, from the same `now()`.
+   */
+  recordLegalAcceptance(input: RecordLegalAcceptanceInput): Promise<RecordLegalAcceptanceOutcome>
 }

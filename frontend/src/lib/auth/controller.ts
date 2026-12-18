@@ -1,3 +1,5 @@
+import { legalApi as defaultLegalApi, type LegalApi } from '../legal/api.ts'
+import type { LegalDeclarations, LegalStanding } from '../legal/types.ts'
 import { ApiError, isAbortError, type AuthApi } from './api.ts'
 import { authReducer, createSequence, initialAuthState, type AuthAction, type AuthState } from './state.ts'
 import { AUTH_ERROR_CODES, type AuthAccount, type AuthenticatedUser, type LoginInput } from './types.ts'
@@ -26,6 +28,18 @@ export type AuthController = {
    * request the frontend made up.
    */
   updateAccount(patch: Partial<Pick<AuthAccount, 'displayName' | 'picture'>>): void
+  /**
+   * `POST /legal/accept` for the signed-in account; on success the standing
+   * the backend answered replaces the one held here, for that account only.
+   * Throws on failure (a 409 means the versions changed: reload them).
+   */
+  acceptLegal(declarations: LegalDeclarations): Promise<LegalStanding>
+  /**
+   * Applies a `LEGAL_ACCEPTANCE_REQUIRED` answer noticed by any caller: the
+   * standing held here is dropped so the legal guard asks the backend again
+   * and sends the person to accept. Never signs anyone out.
+   */
+  markLegalAcceptanceRequired(): void
   /** Cancels any request in flight; later answers are ignored. */
   dispose(): void
 }
@@ -38,11 +52,16 @@ export type AuthControllerOptions = {
    * where sign-in still works.
    */
   restoreTimeoutMs?: number
+  /** Replaced in tests; the application uses the real legal client. */
+  legalApi?: LegalApi
 }
 
 export const DEFAULT_RESTORE_TIMEOUT_MS = 10_000
 
-export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_RESTORE_TIMEOUT_MS }: AuthControllerOptions = {}): AuthController {
+export function createAuthController(
+  api: AuthApi,
+  { restoreTimeoutMs = DEFAULT_RESTORE_TIMEOUT_MS, legalApi = defaultLegalApi }: AuthControllerOptions = {},
+): AuthController {
   let state: AuthState = initialAuthState
   const listeners = new Set<() => void>()
   // Every operation takes a ticket; only the newest may publish a result,
@@ -78,7 +97,7 @@ export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_
     try {
       const user = await api.me(controller.signal)
       if (!sequence.isCurrent(ticket)) return
-      dispatch({ type: 'signed_in', account: user.account, session: user.session, authorization: user.authorization })
+      dispatch({ type: 'signed_in', account: user.account, session: user.session, authorization: user.authorization, legal: user.legal })
     } catch (error) {
       if (isAbortError(error) || !sequence.isCurrent(ticket)) return
       if (error instanceof ApiError && error.code === AUTH_ERROR_CODES.authenticationRequired) {
@@ -105,9 +124,21 @@ export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_
       throw error
     }
     if (sequence.isCurrent(ticket)) {
-      dispatch({ type: 'signed_in', account: user.account, session: user.session, authorization: user.authorization })
+      dispatch({ type: 'signed_in', account: user.account, session: user.session, authorization: user.authorization, legal: user.legal })
     }
     return user
+  }
+
+  async function acceptLegal(declarations: LegalDeclarations) {
+    if (state.status !== 'authenticated') throw new ApiError(401, AUTH_ERROR_CODES.authenticationRequired, 'Sign in to continue.')
+    // The acceptance belongs to the account signed in when it started. It
+    // does not take a ticket of its own: a restore that runs meanwhile
+    // publishes the same backend truth, and a logout or another login
+    // changes the account, after which the answer is discarded below.
+    const accountId = state.account.id
+    const legal = await legalApi.accept(declarations)
+    dispatch({ type: 'legal_updated', accountId, legal })
+    return legal
   }
 
   async function signOutWith(call: () => Promise<void>) {
@@ -146,6 +177,10 @@ export function createAuthController(api: AuthApi, { restoreTimeoutMs = DEFAULT_
     updateAccount(patch) {
       if (state.status !== 'authenticated') return
       dispatch({ type: 'account_updated', account: { ...state.account, ...patch } })
+    },
+    acceptLegal,
+    markLegalAcceptanceRequired() {
+      dispatch({ type: 'legal_unknown' })
     },
     dispose() {
       cancelRestore()

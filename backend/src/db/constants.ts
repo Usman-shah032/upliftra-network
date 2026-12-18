@@ -2,7 +2,8 @@
  * Shared vocabularies, limits and privilege declarations for the account
  * schema (Phase 7B3-B), the profile schema (Phase 7G step B), the
  * profile-picture metadata table (Phase 7G.2, migration 0009, applied) and
- * the legal-acceptance history (Phase 8A.2 step A, migration 0010, not applied).
+ * the legal-acceptance history (Phase 8A.2 step A, migration 0010, applied and
+ * owner-verified on 17 December 2026).
  *
  * The SQL migrations under `backend/db/migrations/` are the authoritative
  * database definitions; the Drizzle modules under `src/db/schema/` are their
@@ -201,7 +202,7 @@ export const PROFILE_PICTURE_LIMITS = {
 export const PROFILE_PICTURE_VERSION_PATTERN = /^[0-9a-f]{32}$/
 
 /* ------------------------------------------------------------------------ */
-/* Legal acceptances (Phase 8A.2 step A; migration 0010, authored 17 December 2026, not applied) */
+/* Legal acceptances (Phase 8A.2; migration 0010, authored, applied and owner-verified 17 December 2026) */
 /* ------------------------------------------------------------------------ */
 
 /**
@@ -225,6 +226,14 @@ export type LegalAcceptanceOrigin = (typeof LEGAL_ACCEPTANCE_ORIGINS)[number]
 
 /** Shape of a document or declaration version identifier (CHECK on `accounts` and `legal_acceptances`, and the env validation). */
 export const LEGAL_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+/**
+ * The minimum age the adult eligibility declaration asserts (owner decision,
+ * 17 December 2026). It is published with the requirements so the client
+ * shows the figure the declaration's version stands for; a change of the
+ * threshold is a new declaration version, never a silent edit here.
+ */
+export const ADULT_ELIGIBILITY_MINIMUM_AGE = 18
 
 /* ------------------------------------------------------------------------ */
 /* Migrations                                                                */

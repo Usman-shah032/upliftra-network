@@ -4,22 +4,22 @@ const steps = [
   {
     number: '01',
     title: 'Create your account',
-    text: 'Join as a student, professional, mentor, or recruiter and company. Your role shapes what you see once accounts launch.',
+    text: 'Join as a student, professional, mentor, or recruiter and company. Your role is recorded now; mentor and recruiter access is confirmed separately, and role-specific tools are planned.',
   },
   {
     number: '02',
     title: 'Complete your profile',
-    text: 'Add your education, skills, experience and goals so opportunities and mentors can find you.',
+    text: 'Add your education, skills, experience and achievements to your private profile, ready for member discovery and mentor matching when they open.',
   },
   {
     number: '03',
     title: 'Explore and learn',
-    text: 'Browse opportunities, follow learning paths, register for events and discover mentors in your field.',
+    text: 'Browse career pathways, read course outlines and see upcoming sessions. Mentor discovery and in-platform event registration are planned.',
   },
   {
     number: '04',
     title: 'Connect and take action',
-    text: 'Apply through official routes, connect with mentors, attend sessions and build the connections that move your career forward.',
+    text: 'Confirm pathways with their providers, attend sessions and join the community; mentor connections on the platform are planned.',
   },
 ]
 

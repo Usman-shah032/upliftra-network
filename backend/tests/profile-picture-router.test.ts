@@ -17,7 +17,7 @@ import type { ProfileResponse, PublicPicture } from '../src/profile/contracts.js
 import { PROFILE_ERROR_CODES, STORAGE_RETRY_AFTER_SECONDS } from '../src/profile/errors.js'
 import { PICTURE_REJECTION_MESSAGES, type ProcessedPicture } from '../src/profile/pictureImage.js'
 import { StorageError } from '../src/storage/types.js'
-import { createAuthHarness, TEST_EPOCH, TEST_ORIGIN, tokenFromEmail, type AuthHarness, type AuthHarnessOptions } from './helpers.js'
+import { createAuthHarness, legalDeclarations, TEST_EPOCH, TEST_ORIGIN, tokenFromEmail, type AuthHarness, type AuthHarnessOptions } from './helpers.js'
 import { MemoryObjectStorage } from './support/memory-object-storage.js'
 
 /**
@@ -61,7 +61,7 @@ async function signUp(h: AuthHarness, email: string, displayName = 'Member One')
   const agent = request(h.app)
   assert.equal((await agent.post(`${AUTH}/register/start`).set('Origin', TEST_ORIGIN).send({ email })).status, 202)
   const token = tokenFromEmail(h.email.sent.at(-1)!.text)
-  const complete = await agent.post(`${AUTH}/register/complete`).set('Origin', TEST_ORIGIN).send({ token, displayName, category: 'student', password: PASSWORD, acceptLegal: true })
+  const complete = await agent.post(`${AUTH}/register/complete`).set('Origin', TEST_ORIGIN).send({ token, displayName, category: 'student', password: PASSWORD, legal: legalDeclarations() })
   assert.equal(complete.status, 201)
   const login = await agent.post(`${AUTH}/login`).set('Origin', TEST_ORIGIN).send({ email, password: PASSWORD, rememberMe: false })
   assert.equal(login.status, 200)

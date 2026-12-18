@@ -7,5 +7,5 @@
     "lib": ["ES2023", "DOM"],
     "types": ["node"]
   },
-  "include": ["./**/*.ts", "../src/lib/api/**/*.ts", "../src/lib/auth/**/*.ts", "../src/lib/profile/**/*.ts"]
+  "include": ["./**/*.ts", "../src/lib/api/**/*.ts", "../src/lib/auth/**/*.ts", "../src/lib/legal/**/*.ts", "../src/lib/profile/**/*.ts"]
 }

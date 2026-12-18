@@ -1,4 +1,6 @@
-import { loginPathFor, safeRedirectPath } from './redirect.ts'
+import { needsAcceptance } from '../legal/declarations.ts'
+import type { LegalStanding } from '../legal/types.ts'
+import { LEGAL_ACCEPT_PATH, legalAcceptPathFor, loginPathFor, safeRedirectPath } from './redirect.ts'
 import type { AuthStatus } from './state.ts'
 import type { AccountRoleName, AuthAuthorization, Capability, RoleRequest } from './types.ts'
 
@@ -44,6 +46,34 @@ export function guardAnonymousOnly(status: AuthStatus, next: string | null): Gua
     case 'unavailable':
       return { kind: 'render' }
   }
+}
+
+export type LegalDecision =
+  | GuardDecision
+  /** Signed in, but the standing is not known (the answer carried none, or a protected request said it changed): ask `GET /me` first. */
+  | { kind: 'refresh' }
+
+/**
+ * Member pages (everything under the portal). The backend answers
+ * `403 LEGAL_ACCEPTANCE_REQUIRED` on every member route until the current
+ * version of each legal document has been explicitly accepted; this guard
+ * sends the person to the acceptance page first, with a safe way back, so
+ * nobody meets that answer inside a page. It is navigation only: the
+ * standing comes from the backend's own answers, an unknown standing is
+ * refreshed rather than assumed, and the backend enforces the requirement
+ * on every request regardless of what this guard decided.
+ */
+export function guardLegalCompliance(status: AuthStatus, legal: LegalStanding | null, currentPath: string): LegalDecision {
+  const base = guardProtected(status, currentPath)
+  if (base.kind !== 'render') return base
+  if (legal === null) return { kind: 'refresh' }
+  if (needsAcceptance(legal)) return { kind: 'redirect', to: legalAcceptPathFor(currentPath) }
+  return { kind: 'render' }
+}
+
+/** True for the acceptance page itself, which must stay reachable in the restricted state. */
+export function isLegalAcceptPath(pathname: string): boolean {
+  return pathname === LEGAL_ACCEPT_PATH
 }
 
 /** The member capabilities a person can hold through an approved role request. */

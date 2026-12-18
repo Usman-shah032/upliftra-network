@@ -1,4 +1,5 @@
 import { createJsonClient, unexpectedResponse, type FetchLike } from '../api/client.ts'
+import { parseLegalStanding } from '../legal/api.ts'
 import {
   ACCOUNT_ROLE_NAMES,
   ACCOUNT_ROLE_STATUSES,
@@ -53,7 +54,12 @@ export function createAuthApi({ fetch: fetchImpl, baseUrl = AUTH_API_BASE }: Aut
     if (!record || typeof record !== 'object' || !isAccount(record.account) || !isSession(record.session)) {
       throw unexpectedResponse(200)
     }
-    return { account: withPicture(record.account), session: record.session, authorization: parseAuthorization(record.authorization) }
+    return {
+      account: withPicture(record.account),
+      session: record.session,
+      authorization: parseAuthorization(record.authorization),
+      legal: parseLegalStanding(record.legal),
+    }
   }
 
   return {
@@ -64,9 +70,12 @@ export function createAuthApi({ fetch: fetchImpl, baseUrl = AUTH_API_BASE }: Aut
       await request('/register/resend', { method: 'POST', body: { email }, signal })
     },
     async registerComplete(input, signal) {
+      // The declarations travel exactly as built from the requirements the
+      // form showed; the backend refuses a stale version with 409 and a
+      // missing or unconfirmed document with 400.
       const result = (await request('/register/complete', {
         method: 'POST',
-        body: { ...input, acceptLegal: true },
+        body: { token: input.token, displayName: input.displayName, category: input.category, password: input.password, legal: input.legal },
         signal,
       })) as { account?: unknown } | undefined
       if (!result || !isAccount(result.account)) throw unexpectedResponse(201)

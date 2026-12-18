@@ -42,7 +42,7 @@ function FeaturedCoursesSection() {
             id="featured-courses-heading"
             eyebrow="Learning Hub"
             title="Start with a course outline."
-            description="Course outlines are free to browse: each one lists its level, the skills and tools it covers, learning modules and related career paths. Enrolment, progress tracking and certificates are not available yet and will arrive with accounts."
+            description="Course outlines are free to browse: each one lists its level, the skills and tools it covers, learning modules and related career paths. Enrolment, progress tracking and certificates are planned and not available yet."
           />
           <ButtonLink to="/learning" variant="outline" className="shrink-0">
             Browse all {courses.length} courses

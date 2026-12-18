@@ -6,7 +6,7 @@ import RouteLoading from '../components/feedback/RouteLoading'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
 import ButtonLink from '../components/ui/ButtonLink'
-import { CAPABILITY_ROLES, guardAnonymousOnly, guardCapability, guardProtected, type MemberCapability } from '../lib/auth/guards.ts'
+import { CAPABILITY_ROLES, guardAnonymousOnly, guardCapability, guardLegalCompliance, guardProtected, type MemberCapability } from '../lib/auth/guards.ts'
 import { NEXT_PARAMETER } from '../lib/auth/redirect.ts'
 import { useAuth, type RoleRequest } from '../lib/auth'
 import { ProfileProvider } from '../lib/profile'
@@ -61,6 +61,58 @@ export function RedirectIfAuthenticated() {
     case 'render':
     case 'unavailable':
       return <Outlet />
+  }
+}
+
+/**
+ * Member pages: a signed-in person whose explicit acceptance of the current
+ * legal documents is missing or outdated is sent to the acceptance page
+ * first and comes back afterwards. While the standing is unknown (the
+ * answer carried none, or a protected request just answered
+ * `LEGAL_ACCEPTANCE_REQUIRED`) one `GET /me` fetches it before deciding;
+ * when that settles without an answer the retry state is shown, never the
+ * page. The backend enforces the same requirement on every request, so this
+ * is navigation, not authorization.
+ */
+export function RequireLegalCompliance() {
+  const { status, legal, refresh } = useAuth()
+  const location = useLocation()
+  const decision = guardLegalCompliance(status, legal, `${location.pathname}${location.search}`)
+  const needsRefresh = decision.kind === 'refresh'
+  const [attempt, setAttempt] = useState(0)
+  const [settled, setSettled] = useState(false)
+
+  useEffect(() => {
+    if (!needsRefresh) return
+    let active = true
+    void refresh().finally(() => {
+      if (active) setSettled(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [needsRefresh, attempt, refresh])
+
+  switch (decision.kind) {
+    case 'wait':
+      return <RouteLoading />
+    case 'refresh':
+      return settled ? (
+        <SessionUnavailable
+          onRetry={() => {
+            setSettled(false)
+            setAttempt((count) => count + 1)
+          }}
+        />
+      ) : (
+        <RouteLoading />
+      )
+    case 'render':
+      return <Outlet />
+    case 'redirect':
+      return <Navigate to={decision.to} replace />
+    case 'unavailable':
+      return <SessionUnavailable onRetry={() => void refresh()} />
   }
 }
 

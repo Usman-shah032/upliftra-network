@@ -98,7 +98,7 @@ export default function EventsPage() {
 
   usePageMeta(
     "Events",
-    "Upcoming and past Upliftra Network sessions and workshops with industry speakers, with topics, dates and registration links.",
+    "Upcoming and past Upliftra Network sessions and workshops with industry speakers, with topics, dates and speakers.",
   );
 
   const eventList = useMemo(() => {
@@ -193,7 +193,7 @@ export default function EventsPage() {
       <PageHeader
         eyebrow="Events"
         title="Events and practical sessions."
-        description="Learn from industry speakers, explore practical skills and discover sessions designed to support your professional growth. Upcoming sessions open for registration; completed ones stay listed for reference."
+        description="Learn from industry speakers, explore practical skills and discover sessions designed to support your professional growth. Upcoming sessions link to the organiser's registration form where one is available; completed ones stay listed for reference."
       />
 
       <section className="bg-canvas" aria-labelledby="event-controls-heading">

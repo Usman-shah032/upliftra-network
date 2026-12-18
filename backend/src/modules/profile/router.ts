@@ -5,6 +5,7 @@ import type { SessionLookup } from '../../auth/store.js'
 import { PROFILE_PICTURE_LIMITS } from '../../db/constants.js'
 import { trustedOrigin } from '../../auth/trustedOrigin.js'
 import { authenticate, requireAuthenticated } from '../../middleware/authenticate.js'
+import { requireLegalCompliance } from '../../middleware/legalCompliance.js'
 import { requireJson } from '../../middleware/requireJson.js'
 import { publicAchievement, publicEducation, publicExperience, publicPicture, publicProfileResponse, publicSkill } from '../../profile/contracts.js'
 import { pictureMediaTypeUnsupported, profilePictureInvalid, profilePictureNotFound, profileRecordNotFound, storageUnavailable } from '../../profile/errors.js'
@@ -39,10 +40,12 @@ function recordId(req: Request): string {
  * `/api/v1/profile/*`: the signed-in member's own profile and nothing else.
  *
  * Every response is `Cache-Control: no-store`. `GET /me` runs the reads
- * limiter, resolves the session cookie and demands a session. Every
- * state-changing route (`PATCH`, `POST`, `PUT` and the body-less `DELETE`)
- * runs, in order: trusted-origin check (CSRF), per-IP writes limiter,
- * session resolution, authentication requirement, then the JSON
+ * limiter, resolves the session cookie, demands a session and demands legal
+ * compliance. Every state-changing route (`PATCH`, `POST`, `PUT` and the
+ * body-less `DELETE`) runs, in order: trusted-origin check (CSRF), per-IP
+ * writes limiter, session resolution, authentication requirement, legal
+ * compliance requirement (`403 LEGAL_ACCEPTANCE_REQUIRED` until every current
+ * legal document is explicitly accepted; Phase 8A.2 step B), then the JSON
  * requirement and body validation where a body exists, then the service.
  * The account acted on is always the session's; no route reads an account
  * identifier from the path, query or body.
@@ -67,6 +70,7 @@ export function createProfileRouter(profile: ProfileModule, auth: AuthModule): R
   const writes = rateLimitByClient(profile.limiters.writesPerIp)
   const session = authenticate(auth.sessions, auth.cookies)
   const signedIn = requireAuthenticated()
+  const compliant = requireLegalCompliance(auth.legal)
   const json = requireJson()
   const pictureWrites = rateLimitByClient(profile.limiters.picturesPerIp)
   const service = profile.service
@@ -83,12 +87,12 @@ export function createProfileRouter(profile: ProfileModule, auth: AuthModule): R
     return { log: req.log, account: current.account }
   }
 
-  router.get('/me', reads, session, signedIn, async (req, res) => {
+  router.get('/me', reads, session, signedIn, compliant, async (req, res) => {
     const view = await service.get(context(req))
     res.status(200).json(publicProfileResponse(view.displayName, view.aggregate, view.completion, view.picture))
   })
 
-  router.patch('/me', origin, writes, session, signedIn, json, async (req, res) => {
+  router.patch('/me', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const patch = parseProfileBody(profilePatchSchema, req.body)
     const view = await service.update({ ...context(req), patch })
     res.status(200).json(publicProfileResponse(view.displayName, view.aggregate, view.completion, view.picture))
@@ -118,7 +122,7 @@ export function createProfileRouter(profile: ProfileModule, auth: AuthModule): R
   }
   const uploadLimits = { maxBytes: PROFILE_PICTURE_LIMITS.maxUploadBytes, deadlineMs: profile.uploadDeadlineMs } as const
 
-  router.get('/me/picture', reads, session, signedIn, async (req, res) => {
+  router.get('/me/picture', reads, session, signedIn, compliant, async (req, res) => {
     const version = req.query['v']
     if (!isPictureVersion(version)) throw profilePictureNotFound()
     const { bytes } = await pictures.get({ ...context(req), version })
@@ -133,7 +137,7 @@ export function createProfileRouter(profile: ProfileModule, auth: AuthModule): R
     res.end(bytes)
   })
 
-  router.put('/me/picture', origin, writes, pictureWrites, session, signedIn, requireStorage, pictureHeaders, async (req, res) => {
+  router.put('/me/picture', origin, writes, pictureWrites, session, signedIn, compliant, requireStorage, pictureHeaders, async (req, res) => {
     const declared = req.is([...ACCEPTED_PICTURE_TYPES]) as string
     // Receiving the body and decoding it are admitted separately: the body is buffered under
     // `uploads` (bounded concurrent buffers, absolute deadline), and only a complete body asks
@@ -154,59 +158,59 @@ export function createProfileRouter(profile: ProfileModule, auth: AuthModule): R
     res.status(200).json({ picture: publicPicture(record) })
   })
 
-  router.delete('/me/picture', origin, writes, pictureWrites, session, signedIn, async (req, res) => {
+  router.delete('/me/picture', origin, writes, pictureWrites, session, signedIn, compliant, async (req, res) => {
     await pictures.remove(context(req))
     res.status(204).end()
   })
 
   /* Education */
-  router.post('/me/education', origin, writes, session, signedIn, json, async (req, res) => {
+  router.post('/me/education', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const record = parseProfileBody(educationCreateSchema, req.body)
     res.status(201).json({ education: publicEducation(await service.addEducation({ ...context(req), record })) })
   })
-  router.patch('/me/education/:id', origin, writes, session, signedIn, json, async (req, res) => {
+  router.patch('/me/education/:id', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const id = recordId(req)
     const patch = parseProfileBody(educationPatchSchema, req.body)
     res.status(200).json({ education: publicEducation(await service.updateEducation({ ...context(req), id, patch })) })
   })
-  router.delete('/me/education/:id', origin, writes, session, signedIn, async (req, res) => {
+  router.delete('/me/education/:id', origin, writes, session, signedIn, compliant, async (req, res) => {
     await service.deleteEducation({ ...context(req), id: recordId(req) })
     res.status(204).end()
   })
 
   /* Experience */
-  router.post('/me/experience', origin, writes, session, signedIn, json, async (req, res) => {
+  router.post('/me/experience', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const record = parseProfileBody(experienceCreateSchema, req.body)
     res.status(201).json({ experience: publicExperience(await service.addExperience({ ...context(req), record })) })
   })
-  router.patch('/me/experience/:id', origin, writes, session, signedIn, json, async (req, res) => {
+  router.patch('/me/experience/:id', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const id = recordId(req)
     const patch = parseProfileBody(experiencePatchSchema, req.body)
     res.status(200).json({ experience: publicExperience(await service.updateExperience({ ...context(req), id, patch })) })
   })
-  router.delete('/me/experience/:id', origin, writes, session, signedIn, async (req, res) => {
+  router.delete('/me/experience/:id', origin, writes, session, signedIn, compliant, async (req, res) => {
     await service.deleteExperience({ ...context(req), id: recordId(req) })
     res.status(204).end()
   })
 
   /* Skills: the whole list, replaced atomically */
-  router.put('/me/skills', origin, writes, session, signedIn, json, async (req, res) => {
+  router.put('/me/skills', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const body = parseProfileBody(skillsReplaceSchema, req.body)
     const skills = await service.replaceSkills({ ...context(req), skills: body.skills })
     res.status(200).json({ skills: skills.map(publicSkill) })
   })
 
   /* Achievements */
-  router.post('/me/achievements', origin, writes, session, signedIn, json, async (req, res) => {
+  router.post('/me/achievements', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const record = parseProfileBody(achievementCreateSchema, req.body)
     res.status(201).json({ achievement: publicAchievement(await service.addAchievement({ ...context(req), record })) })
   })
-  router.patch('/me/achievements/:id', origin, writes, session, signedIn, json, async (req, res) => {
+  router.patch('/me/achievements/:id', origin, writes, session, signedIn, compliant, json, async (req, res) => {
     const id = recordId(req)
     const patch = parseProfileBody(achievementPatchSchema, req.body)
     res.status(200).json({ achievement: publicAchievement(await service.updateAchievement({ ...context(req), id, patch })) })
   })
-  router.delete('/me/achievements/:id', origin, writes, session, signedIn, async (req, res) => {
+  router.delete('/me/achievements/:id', origin, writes, session, signedIn, compliant, async (req, res) => {
     await service.deleteAchievement({ ...context(req), id: recordId(req) })
     res.status(204).end()
   })

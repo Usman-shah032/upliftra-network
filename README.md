@@ -190,3 +190,4 @@ Run `npm audit fix` (without `--force`) inside the affected folder. Never use `-
 - `docs/AUDIT-2026-11-12.md` – first full audit
 - `docs/CHANGES-2026-11-12-structure-and-landing.md` – restructure and landing page change log
 - `docs/PHASE-0-ANALYSIS-2026-11-24.md` – architecture analysis and phased roadmap
+- `docs/DEPLOYMENT.md` – deployment guide: Vercel (frontend, same-origin `/api` rewrite), Render (backend), Supabase, Resend, domain, environment checklist and smoke tests

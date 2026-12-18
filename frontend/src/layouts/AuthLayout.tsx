@@ -8,7 +8,7 @@ import { useRoutePending } from '../hooks/useRoutePending'
 
 const pillars = [
   { title: 'Learn', text: 'Practical skills, courses and sessions' },
-  { title: 'Connect', text: 'Mentors, professionals and organizations' },
+  { title: 'Connect', text: 'Professionals, organizations and, as it opens, mentors' },
   { title: 'Grow', text: 'Opportunities that turn skills into progress' },
 ]
 
@@ -16,7 +16,7 @@ const footerLinkClass =
   'inline-flex min-h-9 items-center rounded-sm transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
 
 /**
- * Two-column shell for the authentication previews: a calm brand panel on
+ * Two-column shell for the authentication pages: a calm brand panel on
  * large screens and the form column everywhere. The form pages carry their
  * own logo on small screens, so this layout shows none there.
  */
@@ -62,9 +62,9 @@ function AuthLayout({ pending = false }: AuthLayoutProps) {
             </p>
 
             <p className="mt-4 text-body text-white/75">
-              Connect with opportunities, mentors, practical learning,
-              professionals and organizations through one growing career
-              ecosystem.
+              Explore career pathways, practical learning and sessions, and
+              build your profile in one growing career ecosystem; mentorship
+              and organization connections are planned.
             </p>
 
             <ul className="mt-8 divide-y divide-white/10 border-y border-white/10">
@@ -103,12 +103,24 @@ function AuthLayout({ pending = false }: AuthLayoutProps) {
           <footer className="flex flex-wrap items-center justify-center gap-x-2 px-5 py-5 text-caption text-subtle">
             <span>{site.name}</span>
             <span aria-hidden="true">•</span>
+            <Link to="/terms" className={footerLinkClass}>
+              Terms
+            </Link>
+            <span aria-hidden="true">•</span>
             <Link to="/privacy" className={footerLinkClass}>
               Privacy
             </Link>
             <span aria-hidden="true">•</span>
-            <Link to="/terms" className={footerLinkClass}>
-              Terms
+            <Link to="/cookies" className={footerLinkClass}>
+              Cookies
+            </Link>
+            <span aria-hidden="true">•</span>
+            <Link to="/community-guidelines" className={footerLinkClass}>
+              Guidelines
+            </Link>
+            <span aria-hidden="true">•</span>
+            <Link to="/data-rights" className={footerLinkClass}>
+              Data rights
             </Link>
           </footer>
         </section>

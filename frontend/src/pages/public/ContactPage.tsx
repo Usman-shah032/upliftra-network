@@ -55,7 +55,7 @@ const inquiries = [
     icon: Briefcase,
     title: 'Recruitment and hiring',
     description:
-      'For companies and recruiters who want to publish internships, jobs or graduate programs, or run a recruitment drive with the community.',
+      'For companies and recruiters who want to share internships, jobs or graduate programs with the community or run a recruitment drive; publishing listings on the platform is planned.',
     include: [
       'Your organization and the roles you are hiring for',
       'Location, format and eligibility',

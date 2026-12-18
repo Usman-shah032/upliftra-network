@@ -6,11 +6,14 @@ import Alert from '../../components/feedback/Alert'
 import Button from '../../components/ui/Button'
 import ButtonLink from '../../components/ui/ButtonLink'
 import Input from '../../components/ui/Input'
+import RouteLoading from '../../components/feedback/RouteLoading'
+import { legalDocumentList, legalPublications } from '../../data/legalDocuments'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { authApi, describeAuthError, fieldErrorsFrom, isAbortError, type FieldErrors } from '../../lib/auth'
 import { parseRegistrationRole, rememberRegistrationRole } from '../../lib/auth/registrationRole.ts'
 import type { AccountCategory } from '../../lib/auth/types.ts'
 import { checkEmail } from '../../lib/auth/validation.ts'
+import { registrationAvailability, useLegalRequirements } from '../../lib/legal'
 
 /**
  * Roles the portal cards on the homepage preselect through `?role=`. The
@@ -58,6 +61,11 @@ function RegisterPage() {
   const [resent, setResent] = useState(false)
   const mounted = useRef(true)
   const controller = useRef<AbortController | null>(null)
+  // Registration is offered only when the backend has it open and the legal
+  // documents are published here as the versions it records; otherwise the
+  // page says so instead of asking for an address the backend would refuse.
+  const requirements = useLegalRequirements()
+  const availability = requirements.status === 'ready' ? registrationAvailability(requirements.requirements, legalPublications) : null
 
   useEffect(() => {
     mounted.current = true
@@ -103,7 +111,7 @@ function RegisterPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting) return
+    if (submitting || availability?.open !== true) return
     const emailCheck = checkEmail(email)
     if (!emailCheck.ok) {
       setFieldErrors({ email: emailCheck.message })
@@ -127,7 +135,51 @@ function RegisterPage() {
         />
       </div>
 
-      {sentTo === undefined ? (
+      {sentTo === undefined && requirements.status === 'loading' && <RouteLoading compact />}
+
+      {sentTo === undefined && requirements.status === 'failed' && (
+        <div className="space-y-4">
+          <div className="mb-7">
+            <p className="text-eyebrow text-brand-600">Join Upliftra</p>
+            <h1 className="mt-3 text-title text-navy-900">Create your account</h1>
+          </div>
+          <Alert variant="danger">We could not check whether registration is open right now. Please try again.</Alert>
+          <Button type="button" variant="outline" onClick={() => requirements.reload()}>
+            Try again
+          </Button>
+        </div>
+      )}
+
+      {sentTo === undefined && availability !== null && !availability.open && (
+        <div role="status">
+          <div className="mb-7">
+            <p className="text-eyebrow text-brand-600">Join Upliftra</p>
+            <h1 className="mt-3 text-title text-navy-900">Registration is not open yet</h1>
+            <p className="mt-3 text-body text-muted">
+              {availability.reason === 'closed'
+                ? 'Upliftra Network is preparing its public beta. Public registration opens once the legal documents have received final approval and are published; nothing is needed from you until then.'
+                : 'Public registration opens once the legal documents are published in their final, approved versions. The texts are available to read now.'}
+            </p>
+          </div>
+          <ul className="flex flex-wrap gap-x-5 gap-y-2 text-supporting">
+            {legalDocumentList.map((document) => (
+              <li key={document.id}>
+                <Link to={document.path} className={linkClass}>
+                  {document.title}
+                </Link>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-8 text-center text-supporting text-muted">
+            Already a member?{' '}
+            <Link to="/login" className={linkClass}>
+              Sign in
+            </Link>
+          </p>
+        </div>
+      )}
+
+      {sentTo === undefined && availability?.open === true ? (
         <>
           <div className="mb-7">
             <p className="text-eyebrow text-brand-600">Join Upliftra</p>
@@ -196,7 +248,9 @@ function RegisterPage() {
             </Link>
           </p>
         </>
-      ) : (
+      ) : null}
+
+      {sentTo !== undefined && (
         <div className="text-center" role="status">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand-50 text-brand-600">
             <Mail className="h-6 w-6" aria-hidden="true" />

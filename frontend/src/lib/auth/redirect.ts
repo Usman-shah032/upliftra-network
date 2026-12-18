@@ -10,7 +10,7 @@ export const DEFAULT_AFTER_LOGIN = '/portal'
 export const NEXT_PARAMETER = 'next'
 
 const MAX_LENGTH = 2048
-const AUTH_ENTRY_PATHS = ['/login', '/register', '/verify-email', '/forgot-password', '/reset-password']
+const AUTH_ENTRY_PATHS = ['/login', '/register', '/verify-email', '/forgot-password', '/reset-password', '/legal/accept']
 
 function hasControlOrSpace(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {
@@ -48,4 +48,18 @@ export function safeRedirectPath(value: string | null | undefined, fallback: str
 export function loginPathFor(path: string): string {
   const safe = safeRedirectPath(path, '')
   return safe.length === 0 ? '/login' : `/login?${NEXT_PARAMETER}=${encodeURIComponent(safe)}`
+}
+
+/** The page where a signed-in member accepts the current legal documents. */
+export const LEGAL_ACCEPT_PATH = '/legal/accept'
+
+/**
+ * Builds the acceptance URL that returns to `path` afterwards. The
+ * acceptance page is never its own return target, so a loop cannot form.
+ */
+export function legalAcceptPathFor(path: string): string {
+  const safe = safeRedirectPath(path, '')
+  const pathname = safe.split(/[?#]/, 1)[0] ?? ''
+  if (safe.length === 0 || pathname === LEGAL_ACCEPT_PATH) return LEGAL_ACCEPT_PATH
+  return `${LEGAL_ACCEPT_PATH}?${NEXT_PARAMETER}=${encodeURIComponent(safe)}`
 }

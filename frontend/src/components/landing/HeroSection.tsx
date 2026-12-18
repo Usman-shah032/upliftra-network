@@ -176,9 +176,10 @@ function HeroSection() {
           </h1>
 
           <p className="mt-5 container-reading text-body text-white/80 sm:text-body-lg">
-            One platform for opportunities, mentorship, practical learning and
-            events. Discover your next step, learn from experienced people and
-            connect with companies and universities that are looking for you.
+            One platform for career pathways, practical learning and events,
+            with mentorship and recruiter connections planned. Discover your
+            next step, learn from experienced speakers and build a profile
+            ready for the companies and universities joining the ecosystem.
           </p>
 
           <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -187,7 +188,7 @@ function HeroSection() {
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </ButtonLink>
             <ButtonLink to="/mentors" size="lg" variant="inverse">
-              Find a mentor
+              Explore mentorship
             </ButtonLink>
             <Link
               to="/register"

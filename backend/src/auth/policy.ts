@@ -74,6 +74,8 @@ export const AUTH_RATE_LIMITS = {
   deliveryPerEmail: { limit: 5, windowMs: 15 * MINUTE_MS },
   /** Authenticated reads and logouts (`GET /me`, `POST /logout`), per IP; kept apart from attempt budgets. */
   readsPerIp: { limit: 120, windowMs: MINUTE_MS },
+  /** Legal re-acceptance (`POST /legal/accept`), per IP: one locked transaction each, rarely more than once per member and version. */
+  legalWritesPerIp: { limit: 30, windowMs: 15 * MINUTE_MS },
 } as const satisfies Record<string, RateLimitRule>
 
 /** Upper bound on distinct keys one limiter remembers; see `rateLimit.ts` for eviction. */

@@ -7,7 +7,7 @@ import AuthLayout, { AuthLayoutFallback } from '../layouts/AuthLayout'
 import PortalLayout, { PortalLayoutFallback } from '../layouts/PortalLayout'
 import ErrorLayout from '../layouts/ErrorLayout'
 import NotFoundPage from '../pages/public/NotFoundPage'
-import { PortalProfile, RedirectIfAuthenticated, RequireAuth, RequireCapability } from './guards'
+import { PortalProfile, RedirectIfAuthenticated, RequireAuth, RequireCapability, RequireLegalCompliance } from './guards'
 
 /*
  * Route modules are loaded on demand through React Router's `lazy` so the
@@ -55,8 +55,12 @@ export const router = createBrowserRouter([
           { path: '/about', lazy: lazyFrom(infoPages, 'AboutPage') },
           { path: '/contact', lazy: lazyFrom(infoPages, 'ContactPage') },
           { path: '/faq', lazy: lazyFrom(infoPages, 'FaqPage') },
+          // Each legal document is its own chunk: the text is downloaded only when that page is opened.
           { path: '/privacy', lazy: lazyPage(() => import('../pages/public/PrivacyPage')) },
           { path: '/terms', lazy: lazyPage(() => import('../pages/public/TermsPage')) },
+          { path: '/cookies', lazy: lazyPage(() => import('../pages/public/CookiesPage')) },
+          { path: '/community-guidelines', lazy: lazyPage(() => import('../pages/public/CommunityGuidelinesPage')) },
+          { path: '/data-rights', lazy: lazyPage(() => import('../pages/public/DataRightsPage')) },
           // Catch-all stays last so every unknown path renders the 404 page.
           // It is part of the entry chunk so recovery never depends on a
           // further download.
@@ -85,6 +89,14 @@ export const router = createBrowserRouter([
           { path: '/forgot-password', lazy: lazyFrom(authPages, 'ForgotPasswordPage') },
           { path: '/reset-password', lazy: lazyFrom(authPages, 'ResetPasswordPage') },
           { path: '/verify-email', lazy: lazyFrom(authPages, 'VerifyEmailPage') },
+          {
+            // Accepting the current legal documents needs a session but is
+            // exactly what the restricted state allows, so it sits outside
+            // the legal guard and outside the portal's profile state (whose
+            // reads the backend refuses until the acceptance is recorded).
+            element: <RequireAuth />,
+            children: [{ path: '/legal/accept', lazy: lazyFrom(authPages, 'LegalAcceptPage') }],
+          },
         ],
       },
       {
@@ -98,20 +110,28 @@ export const router = createBrowserRouter([
             element: <RequireAuth />,
             children: [
               {
-                // One profile state for every portal page of the session.
-                element: <PortalProfile />,
+                // Every member page needs the current legal documents
+                // accepted; the backend answers 403 otherwise. The guard
+                // sends the person to /legal/accept and back.
+                element: <RequireLegalCompliance />,
                 children: [
-                  { path: '/portal', lazy: lazyFrom(portalPages, 'PortalHomePage') },
-                  { path: '/portal/profile', lazy: lazyFrom(portalPages, 'ProfilePage') },
                   {
-                    // Capability-gated areas: the guard decides from the
-                    // backend's authorization, never from the category.
-                    element: <RequireCapability capability="mentor:access" areaLabel="the mentor portal" />,
-                    children: [{ path: '/portal/mentor', lazy: lazyFrom(portalPages, 'MentorPortalPage') }],
-                  },
-                  {
-                    element: <RequireCapability capability="recruiter:access" areaLabel="the recruiter portal" />,
-                    children: [{ path: '/portal/recruiter', lazy: lazyFrom(portalPages, 'RecruiterPortalPage') }],
+                    // One profile state for every portal page of the session.
+                    element: <PortalProfile />,
+                    children: [
+                      { path: '/portal', lazy: lazyFrom(portalPages, 'PortalHomePage') },
+                      { path: '/portal/profile', lazy: lazyFrom(portalPages, 'ProfilePage') },
+                      {
+                        // Capability-gated areas: the guard decides from the
+                        // backend's authorization, never from the category.
+                        element: <RequireCapability capability="mentor:access" areaLabel="the mentor portal" />,
+                        children: [{ path: '/portal/mentor', lazy: lazyFrom(portalPages, 'MentorPortalPage') }],
+                      },
+                      {
+                        element: <RequireCapability capability="recruiter:access" areaLabel="the recruiter portal" />,
+                        children: [{ path: '/portal/recruiter', lazy: lazyFrom(portalPages, 'RecruiterPortalPage') }],
+                      },
+                    ],
                   },
                 ],
               },

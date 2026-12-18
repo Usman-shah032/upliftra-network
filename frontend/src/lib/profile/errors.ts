@@ -42,6 +42,13 @@ export function isSessionEnded(error: unknown): boolean {
   return error instanceof ApiError && error.code === PROFILE_ERROR_CODES.authenticationRequired
 }
 
+/** True for the 403 of the restricted legal state: the member must accept the current documents before any profile route answers. */
+export function isLegalAcceptanceRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.code === PROFILE_ERROR_CODES.legalAcceptanceRequired
+}
+
+export const LEGAL_ACCEPTANCE_REQUIRED_MESSAGE = 'The current legal documents must be accepted before continuing.'
+
 /** True for the 404 of a record the person (or another session) already removed. */
 export function isRecordNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.code === PROFILE_ERROR_CODES.recordNotFound
@@ -94,6 +101,8 @@ export function describeProfileError(error: unknown, shownFields: readonly strin
   switch (error.code) {
     case PROFILE_ERROR_CODES.authenticationRequired:
       return SESSION_ENDED_MESSAGE
+    case PROFILE_ERROR_CODES.legalAcceptanceRequired:
+      return LEGAL_ACCEPTANCE_REQUIRED_MESSAGE
     case PROFILE_ERROR_CODES.accountInactive:
       return 'This account is not active. If you think this is a mistake, contact Upliftra Network.'
     case PROFILE_ERROR_CODES.validationFailed: {

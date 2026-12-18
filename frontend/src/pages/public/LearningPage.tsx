@@ -239,8 +239,8 @@ export default function LearningPage() {
               </ul>
 
               <InfoNotice title="Course outlines are free to browse." className="mt-8">
-                Enrolment, progress tracking and certificates are not available
-                yet and will arrive with accounts.
+                Enrolment, progress tracking and certificates are planned and
+                not available yet.
               </InfoNotice>
             </article>
 
@@ -308,7 +308,7 @@ export default function LearningPage() {
       <PageHeader
         eyebrow="Learning Hub"
         title="Explore learning opportunities."
-        description="Discover courses, develop practical skills and explore learning paths for your academic and professional growth. Course outlines are free to browse; enrolment, progress tracking and certificates arrive with accounts."
+        description="Discover courses, develop practical skills and explore learning paths for your academic and professional growth. Course outlines are free to browse; enrolment, progress tracking and certificates are planned."
       />
 
       <section className="bg-canvas" aria-labelledby="course-controls-heading">

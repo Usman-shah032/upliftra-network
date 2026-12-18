@@ -1,7 +1,7 @@
 import { ApiError, NetworkError, isAbortError } from '../api/client.ts'
 import { createSequence } from '../auth/state.ts'
 import type { ProfileApi } from './api.ts'
-import { isPictureNotFound, isRecordNotFound, isSessionEnded } from './errors.ts'
+import { isLegalAcceptanceRequired, isPictureNotFound, isRecordNotFound, isSessionEnded } from './errors.ts'
 import { initialProfileState, profileReducer, type ProfileAction, type ProfileFailure, type ProfileState } from './state.ts'
 import {
   PROFILE_ERROR_CODES,
@@ -87,6 +87,13 @@ export type ProfileControllerOptions = {
   /** Called once when a request answers 401: the session is gone and the caller (the auth state) must know. */
   onSessionEnded?: () => void
   /**
+   * Called when a request answers `403 LEGAL_ACCEPTANCE_REQUIRED`: the
+   * member must accept the current legal documents before any profile
+   * route answers. The caller (the auth state) drops its standing so the
+   * legal guard sends the person to accept; the session is kept.
+   */
+  onLegalAcceptanceRequired?: () => void
+  /**
    * Called with the picture summary a backend answer carried whenever it
    * differs from what this controller last reported: after an upload or a
    * removal, and after a read that found a different picture (changed from
@@ -113,7 +120,7 @@ const samePicture = (a: ProfilePicture | null, b: ProfilePicture | null) => a ==
 
 export function createProfileController(
   api: ProfileApi,
-  { onSessionEnded, onPictureChanged, loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS }: ProfileControllerOptions = {},
+  { onSessionEnded, onLegalAcceptanceRequired, onPictureChanged, loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS }: ProfileControllerOptions = {},
 ): ProfileController {
   let state: ProfileState = initialProfileState
   const listeners = new Set<() => void>()
@@ -168,7 +175,10 @@ export function createProfileController(
     } catch (error) {
       if (isAbortError(error) || !sequence.isCurrent(ticket)) return
       if (isSessionEnded(error)) sessionEnded()
-      else dispatch({ type: 'load_failed', failure: classify(error) })
+      else {
+        dispatch({ type: 'load_failed', failure: classify(error) })
+        if (isLegalAcceptanceRequired(error)) onLegalAcceptanceRequired?.()
+      }
     } finally {
       clearTimeout(timer)
       if (loadController === controller) loadController = null
@@ -192,6 +202,7 @@ export function createProfileController(
       // logout must not end the session that may have started since.
       if (detached) throw error
       if (isSessionEnded(error)) sessionEnded()
+      else if (isLegalAcceptanceRequired(error)) onLegalAcceptanceRequired?.()
       else if (gone !== undefined && gone.matches(error)) {
         dispatch(gone.action)
         void load()

@@ -5,17 +5,17 @@ const pillars = [
   {
     icon: BookOpen,
     title: 'Learn',
-    text: 'Practical, career-oriented learning through courses, workshops and industry sessions.',
+    text: 'Practical, career-oriented learning through course outlines, workshops and industry sessions.',
   },
   {
     icon: Users,
     title: 'Connect',
-    text: 'Mentors, professionals, recruiters, universities and a growing professional community.',
+    text: 'A growing professional community today, with mentor and recruiter connections on the platform planned.',
   },
   {
     icon: TrendingUp,
     title: 'Grow',
-    text: 'Internships, jobs, scholarships and collaborations that turn skills into real progress.',
+    text: 'Pathways into internships, jobs, scholarships and collaborations that turn skills into real progress.',
   },
 ]
 
@@ -33,13 +33,13 @@ function IntroSection() {
             One platform for your whole career journey.
           </h2>
           <p className="mt-4 container-reading text-body-lg text-muted">
-            Upliftra Network brings career development, professional
+            Upliftra Network is bringing career development, professional
             networking, mentorship, learning and opportunities into one
             connected ecosystem.
           </p>
           <p className="mt-3 container-reading text-body text-muted">
             Start as a student, grow as a professional, give back as a mentor,
-            or hire and collaborate as an organization.
+            or collaborate as an organization.
           </p>
           <Link
             to="/about"

@@ -11,7 +11,13 @@ export const AUTH_ERROR_CODES = {
   accountExists: 'ACCOUNT_EXISTS',
   passwordRejected: 'PASSWORD_REJECTED',
   forbidden: 'FORBIDDEN',
+  /** Public registration is closed by configuration (`REGISTRATION_OPEN`); existing members are unaffected. */
+  registrationClosed: 'REGISTRATION_CLOSED',
 } as const
+
+export function registrationClosed(): AppError {
+  return new AppError(AUTH_ERROR_CODES.registrationClosed, 403, 'Public registration is not open yet.')
+}
 
 export function invalidCredentials(): AppError {
   return new AppError(AUTH_ERROR_CODES.invalidCredentials, 401, 'The e-mail address or password is incorrect.')

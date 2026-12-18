@@ -47,7 +47,7 @@ const guidanceOptions: GuidanceOption[] = [
       'Get practical feedback and guidance based on your situation',
       'Build a clearer and more confident path toward your goals',
     ],
-    actionLabel: 'Find a Mentor',
+    actionLabel: 'Join Upliftra',
   },
   {
     id: 'build-skills',
@@ -66,7 +66,7 @@ const guidanceOptions: GuidanceOption[] = [
       'Prioritize learning instead of trying to learn everything',
       'Turn your knowledge into practical portfolio projects',
     ],
-    actionLabel: 'Start Your Learning Path',
+    actionLabel: 'Join Upliftra',
   },
   {
     id: 'career-guidance',
@@ -85,7 +85,7 @@ const guidanceOptions: GuidanceOption[] = [
       'Explore possible career directions',
       'Create practical next steps instead of staying stuck',
     ],
-    actionLabel: 'Find Career Guidance',
+    actionLabel: 'Join Upliftra',
   },
   {
     id: 'industry-insights',
@@ -104,7 +104,7 @@ const guidanceOptions: GuidanceOption[] = [
       'Learn about real workplace challenges and expectations',
       'Gain perspective from professionals with practical experience',
     ],
-    actionLabel: 'Connect With Professionals',
+    actionLabel: 'Join Upliftra',
   },
 ]
 
@@ -186,7 +186,7 @@ function MentorsPage() {
 
   usePageMeta(
     'Mentors',
-    'Mentorship on Upliftra Network: one-to-one guidance, skill building, career direction and industry insights from experienced professionals.',
+    'What mentorship on Upliftra Network is planned to offer: one-to-one guidance, skill building, career direction and industry insights from experienced professionals.',
   )
 
   const selectedGuidanceId =
@@ -243,9 +243,10 @@ function MentorsPage() {
               <span className="block text-brand-600">Move forward with purpose.</span>
             </h1>
             <p className="mt-5 container-reading text-body-lg text-muted">
-              Connect with experienced professionals who can help you build
-              skills, make better career decisions, and understand the industry
-              with greater clarity.
+              Mentorship on Upliftra Network is planned to connect you with
+              experienced professionals who can help you build skills, make
+              better career decisions and understand the industry with greater
+              clarity. Mentor profiles and requests are not available yet.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <ButtonLink to="/register" size="lg">
@@ -312,8 +313,8 @@ function MentorsPage() {
       <section className="bg-canvas" aria-label="Mentor search status">
         <div className="container-page py-8 sm:py-10">
           <InfoNotice title="Mentor search is not available yet.">
-            Searching for mentors by expertise, industry or career area opens
-            when account-based mentorship launches. Until then, choose a focus
+            Searching for mentors by expertise, industry or career area is
+            planned and not available yet. Until then, choose a focus
             above to see how mentorship can help, or{' '}
             <a
               href={site.links.whatsappCommunity}

@@ -76,6 +76,12 @@ export function describeAuthError(error: unknown, shownFields: readonly string[]
       const allShown = fields.length > 0 && fields.every((field) => shownFields.includes(field))
       return allShown ? undefined : INVALID_DETAILS_MESSAGE
     }
+    case AUTH_ERROR_CODES.legalAcceptanceRequired:
+      return 'The current legal documents must be accepted before continuing.'
+    case AUTH_ERROR_CODES.legalVersionMismatch:
+      return 'The documents were updated while this page was open. Please review the current versions and confirm them again.'
+    case AUTH_ERROR_CODES.registrationClosed:
+      return 'Public registration is not open yet. Existing members can still sign in.'
     case AUTH_ERROR_CODES.originNotTrusted:
       return 'The request was not accepted. Reload the page and try again.'
     case AUTH_ERROR_CODES.rateLimited:

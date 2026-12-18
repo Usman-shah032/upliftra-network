@@ -15,7 +15,7 @@ const values = [
     number: '02',
     title: 'Connect',
     description:
-      'Connect with students, professionals, mentors, recruiters and organizations.',
+      'Meet students, professionals, mentors, recruiters and organizations through sessions and the community.',
   },
   {
     number: '03',
@@ -42,7 +42,7 @@ const audiences = [
     number: '03',
     title: 'Companies & Recruiters',
     description:
-      'Connect with emerging talent and discover potential candidates.',
+      'Reach emerging talent through sessions and partnerships; candidate discovery on the platform is planned.',
   },
   {
     number: '04',
@@ -180,7 +180,7 @@ function AboutPage() {
                 </p>
               </div>
               <ButtonLink to="/register" variant="inverse" size="lg" className="shrink-0">
-                Join the community
+                Join Upliftra
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </ButtonLink>
             </div>

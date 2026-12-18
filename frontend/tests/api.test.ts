@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { ApiError, AUTH_API_BASE, NetworkError, createAuthApi, type FetchLike } from '../src/lib/auth/api.ts'
-import { sampleUser } from './support/fakeApi.ts'
+import { sampleDeclarations, sampleUser } from './support/fakeApi.ts'
 
 type Recorded = { input: string; init: RequestInit }
 
@@ -66,7 +66,7 @@ describe('auth API client: request shape', () => {
     assert.equal(headersOf(requests[0]!)['Content-Type'], undefined)
   })
 
-  it('sends the registration completion with acceptLegal fixed to true and the token in the body only', async () => {
+  it('sends the registration completion with the legal declarations as built and the token in the body only', async () => {
     const { fetch, requests } = recordingFetch(jsonResponse(201, { account: sampleUser.account }))
     const api = createAuthApi({ fetch })
     const token = 'A'.repeat(42) + 'Q'
@@ -76,6 +76,7 @@ describe('auth API client: request shape', () => {
       displayName: 'Test User',
       category: 'student',
       password: 'correct horse battery staple',
+      legal: sampleDeclarations,
     })
 
     assert.deepEqual(account, sampleUser.account)
@@ -84,8 +85,9 @@ describe('auth API client: request shape', () => {
       displayName: 'Test User',
       category: 'student',
       password: 'correct horse battery staple',
-      acceptLegal: true,
+      legal: sampleDeclarations,
     })
+    assert.ok(!('acceptLegal' in (bodyOf(requests[0]!) as object)), 'the retired acceptLegal flag is never sent')
     assert.ok(!requests[0]!.input.includes(token), 'the token never appears in the URL')
   })
 

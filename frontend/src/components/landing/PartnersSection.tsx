@@ -8,8 +8,8 @@ const partnerTypes = [
     icon: Building2,
     title: 'Companies & recruiters',
     points: [
-      'Publish internships, jobs and graduate programs',
-      'Run recruitment drives and discover candidates',
+      'Publish internships, jobs and graduate programs (planned)',
+      'Run recruitment drives with the community; candidate discovery on the platform is planned',
       'Nominate experts for workshops and mentorship',
     ],
   },
@@ -18,8 +18,8 @@ const partnerTypes = [
     title: 'Universities',
     points: [
       'Joint workshops, career sessions and industry talks',
-      'Campus Ambassador program for student engagement',
-      'Internship awareness and placement support',
+      'Campus Ambassador program for student engagement (planned)',
+      'Internship awareness and placement support (planned)',
     ],
   },
   {
@@ -27,7 +27,7 @@ const partnerTypes = [
     title: 'Organizations & institutes',
     points: [
       'Volunteer programs, training initiatives and competitions',
-      'Incubation, startup mentorship and accelerator programs',
+      'Incubation, startup mentorship and accelerator programs (planned)',
       'Sector-specific networking and career programs',
     ],
   },

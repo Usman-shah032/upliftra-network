@@ -200,10 +200,11 @@ describe('DrizzleAuthStore: registration completion', () => {
     passwordHash: '$scrypt$ln=17,r=8,p=1$c$h',
     termsVersion: '2026-12-draft',
     privacyVersion: '2026-12-draft',
+    adultEligibilityVersion: '2026-12-draft',
     ip: IP,
   }
 
-  it('consumes the proof, inserts the account, password, role (two columns only) and events', async () => {
+  it('consumes the proof, inserts the account, password, the three registration acceptance rows (four columns only), role (two columns only) and events', async () => {
     const { pool, store } = harness()
     pool.respond(/^delete from "upliftra"\."registration_intents"/, { rows: [[EMAIL]] })
     pool.respond(/^insert into "upliftra"\."accounts"/, { rows: [[ACCOUNT_ID, EMAIL, 'Member One', 'mentor', 'active', T0]] })
@@ -223,11 +224,22 @@ describe('DrizzleAuthStore: registration completion', () => {
     )
     assert.deepEqual(pool.queries[2]!.values, [EMAIL, 'Member One', 'mentor', '2026-12-draft', '2026-12-draft'])
     assert.match(texts[3]!, /^insert into "upliftra"\."account_passwords" \("account_id", "password_hash", "updated_at"\) values \(\$1, \$2, default\)$/)
-    assert.equal(texts[4], 'insert into "upliftra"."account_roles" ("account_id", "role") values ($1, $2)')
-    assert.deepEqual(pool.queries[4]!.values, [ACCOUNT_ID, 'mentor'])
-    assert.deepEqual(pool.queries[5]!.values, [ACCOUNT_ID, ACCOUNT_ID, 'registered', IP])
-    assert.deepEqual(pool.queries[6]!.values, [ACCOUNT_ID, ACCOUNT_ID, 'role_requested', IP])
-    assert.equal(texts[7], 'commit')
+    assert.equal(
+      texts[4],
+      'insert into "upliftra"."legal_acceptances" ("account_id", "document", "version", "origin") values ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12)',
+      'the history insert names exactly the four grantable columns; both timestamps are the transaction clock',
+    )
+    assert.deepEqual(pool.queries[4]!.values, [
+      ACCOUNT_ID, 'terms', '2026-12-draft', 'registration',
+      ACCOUNT_ID, 'privacy', '2026-12-draft', 'registration',
+      ACCOUNT_ID, 'adult_eligibility', '2026-12-draft', 'registration',
+    ])
+    assert.ok(!texts[4]!.includes('on conflict'), 'a fresh account has no history to collide with; a collision is a defect that must fail the transaction')
+    assert.equal(texts[5], 'insert into "upliftra"."account_roles" ("account_id", "role") values ($1, $2)')
+    assert.deepEqual(pool.queries[5]!.values, [ACCOUNT_ID, 'mentor'])
+    assert.deepEqual(pool.queries[6]!.values, [ACCOUNT_ID, ACCOUNT_ID, 'registered', IP])
+    assert.deepEqual(pool.queries[7]!.values, [ACCOUNT_ID, ACCOUNT_ID, 'role_requested', IP])
+    assert.equal(texts[8], 'commit')
     assertTransaction(pool, 'commit')
     auditPrivileges(pool.queries)
   })
@@ -256,6 +268,190 @@ describe('DrizzleAuthStore: registration completion', () => {
     pool.respond(/^insert into "upliftra"\."account_passwords"/, new Error('disk on fire'))
     await assert.rejects(store.completeRegistration(input), (error: Error & { cause?: Error }) => /disk on fire/.test(error.cause?.message ?? error.message))
     assertTransaction(pool, 'rollback')
+  })
+
+  it('rolls the account back when the acceptance history cannot be written, so no account exists without its explicit records', async () => {
+    const { pool, store } = harness()
+    pool.respond(/^delete from "upliftra"\."registration_intents"/, { rows: [[EMAIL]] })
+    pool.respond(/^insert into "upliftra"\."accounts"/, { rows: [[ACCOUNT_ID, EMAIL, 'Member One', 'student', 'active', T0]] })
+    pool.respond(/^insert into "upliftra"\."legal_acceptances"/, FakePool.pgError('23514', 'legal_acceptances_version_check'))
+    await assert.rejects(store.completeRegistration({ ...input, category: 'student' }), (error: { cause?: { code?: string } }) => error.cause?.code === '23514')
+    assertTransaction(pool, 'rollback')
+    assert.ok(!pool.texts().some((t) => t.startsWith('insert into "upliftra"."account_events"')), 'no event for an account that does not exist')
+  })
+})
+
+describe('DrizzleAuthStore: legal acceptance history', () => {
+  const VERSIONS = { termsVersion: '1.0', privacyVersion: '1.0', adultEligibilityVersion: '1.0' }
+  const input = { accountId: ACCOUNT_ID, versions: VERSIONS }
+  const explicit = (document: string, version = '1.0', origin = 'reacceptance', at = T1) => [document, version, origin, at, at]
+  const INSERT =
+    'insert into "upliftra"."legal_acceptances" ("account_id", "document", "version", "origin") values ($1, $2, $3, $4), ($5, $6, $7, $8), ($9, $10, $11, $12) on conflict ("account_id", "document", "version") where "origin" <> \'legacy\' do nothing returning "document"'
+
+  it('reads every history row of one account with SELECT only, outside any transaction, dropping values outside the vocabularies', async () => {
+    const { pool, store } = harness()
+    pool.respond(/from "upliftra"\."legal_acceptances"/, {
+      rows: [['terms', '2026-12-draft', 'legacy', T0, T1], ['privacy', '2026-12-draft', 'legacy', T0, T1], ['terms', '1.0', 'reacceptance', T1, T1], ['cookies', '1.0', 'reacceptance', T1, T1], ['terms', '1.0', 'imported', T1, T1]],
+    })
+    const found = await store.findLegalAcceptances(ACCOUNT_ID)
+    assert.deepEqual(found, [
+      { document: 'terms', version: '2026-12-draft', origin: 'legacy', acceptedAt: new Date(T0), recordedAt: new Date(T1) },
+      { document: 'privacy', version: '2026-12-draft', origin: 'legacy', acceptedAt: new Date(T0), recordedAt: new Date(T1) },
+      { document: 'terms', version: '1.0', origin: 'reacceptance', acceptedAt: new Date(T1), recordedAt: new Date(T1) },
+    ])
+    assert.equal(pool.queries.length, 1)
+    assert.equal(
+      pool.queries[0]!.text,
+      'select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"."legal_acceptances" where "upliftra"."legal_acceptances"."account_id" = $1',
+    )
+    assert.deepEqual(pool.queries[0]!.values, [ACCOUNT_ID])
+    assert.equal(pool.queries[0]!.client, 'pool', 'no transaction for a read')
+    auditPrivileges(pool.queries)
+    const empty = harness()
+    assert.deepEqual(await empty.store.findLegalAcceptances(ACCOUNT_ID), [])
+  })
+
+  it('records a first re-acceptance: lock, one conditional insert, read-back, then the account columns from the same clock', async () => {
+    const { pool, store } = harness()
+    pool.respond(/for no key update$/, { rows: [[ACCOUNT_ID, 'active']] })
+    pool.respond(/^insert into "upliftra"\."legal_acceptances"/, { rows: [{ document: 'terms' }, { document: 'privacy' }, { document: 'adult_eligibility' }] })
+    pool.respond(/^select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"\."legal_acceptances" where \(/, {
+      rows: [explicit('terms'), explicit('privacy'), explicit('adult_eligibility')],
+    })
+    const outcome = await store.recordLegalAcceptance(input)
+    assert.deepEqual(outcome, {
+      kind: 'recorded',
+      inserted: ['terms', 'privacy', 'adult_eligibility'],
+      acceptances: [
+        { document: 'terms', version: '1.0', origin: 'reacceptance', acceptedAt: new Date(T1), recordedAt: new Date(T1) },
+        { document: 'privacy', version: '1.0', origin: 'reacceptance', acceptedAt: new Date(T1), recordedAt: new Date(T1) },
+        { document: 'adult_eligibility', version: '1.0', origin: 'reacceptance', acceptedAt: new Date(T1), recordedAt: new Date(T1) },
+      ],
+    })
+    const texts = pool.texts()
+    assert.deepEqual(
+      texts.map((t) => t.split(' ').slice(0, 3).join(' ')),
+      ['begin', 'select "id", "status"', 'insert into "upliftra"."legal_acceptances"', 'select "document", "version",', 'update "upliftra"."accounts" set', 'commit'],
+    )
+    assert.match(texts[1]!, /^select "id", "status" from "upliftra"\."accounts" where "upliftra"\."accounts"\."id" = \$1 limit \$2 for no key update$/)
+    assert.equal(texts[2], INSERT)
+    assert.deepEqual(pool.queries[2]!.values, [
+      ACCOUNT_ID, 'terms', '1.0', 'reacceptance',
+      ACCOUNT_ID, 'privacy', '1.0', 'reacceptance',
+      ACCOUNT_ID, 'adult_eligibility', '1.0', 'reacceptance',
+    ])
+    assert.equal(
+      texts[3],
+      'select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"."legal_acceptances" where ("upliftra"."legal_acceptances"."account_id" = $1 and "upliftra"."legal_acceptances"."origin" <> $2 and (("upliftra"."legal_acceptances"."document" = $3 and "upliftra"."legal_acceptances"."version" = $4) or ("upliftra"."legal_acceptances"."document" = $5 and "upliftra"."legal_acceptances"."version" = $6) or ("upliftra"."legal_acceptances"."document" = $7 and "upliftra"."legal_acceptances"."version" = $8)))',
+    )
+    assert.deepEqual(pool.queries[3]!.values, [ACCOUNT_ID, 'legacy', 'terms', '1.0', 'privacy', '1.0', 'adult_eligibility', '1.0'])
+    assert.equal(
+      texts[4],
+      'update "upliftra"."accounts" set "terms_version" = $1, "terms_accepted_at" = now(), "privacy_version" = $2, "privacy_acknowledged_at" = now(), "updated_at" = now() where "upliftra"."accounts"."id" = $3',
+    )
+    assert.deepEqual(pool.queries[4]!.values, ['1.0', '1.0', ACCOUNT_ID])
+    assert.ok(!texts.some((t) => t.startsWith('insert into "upliftra"."account_events"')), 'no event type exists for acceptance; none is invented')
+    assert.ok(!texts.some((t) => /^(update|delete)[^"]*"upliftra"\."legal_acceptances"/.test(t)), 'history is never updated or deleted')
+    assertTransaction(pool, 'commit')
+    auditPrivileges(pool.queries)
+  })
+
+  it('on a retry or a concurrent acceptance the insert skips every recorded row, the read-back verifies them, and nothing is rewritten', async () => {
+    const { pool, store } = harness()
+    pool.respond(/for no key update$/, { rows: [[ACCOUNT_ID, 'active']] })
+    pool.respond(/^insert into "upliftra"\."legal_acceptances"/, { rows: [] })
+    pool.respond(/^select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"\."legal_acceptances" where \(/, {
+      rows: [explicit('terms', '1.0', 'registration', T0), explicit('privacy', '1.0', 'registration', T0), explicit('adult_eligibility', '1.0', 'registration', T0)],
+    })
+    const outcome = await store.recordLegalAcceptance(input)
+    assert.ok(outcome.kind === 'recorded')
+    assert.deepEqual(outcome.inserted, [])
+    assert.deepEqual(outcome.acceptances.map((a) => [a.document, a.origin, a.acceptedAt]), [
+      ['terms', 'registration', new Date(T0)],
+      ['privacy', 'registration', new Date(T0)],
+      ['adult_eligibility', 'registration', new Date(T0)],
+    ])
+    const texts = pool.texts()
+    assert.deepEqual(
+      texts.map((t) => t.split(' ')[0]),
+      ['begin', 'select', 'insert', 'select', 'commit'],
+      'no accounts update: the original transaction set the columns, and its timestamps stand',
+    )
+    assertTransaction(pool, 'commit')
+    auditPrivileges(pool.queries)
+  })
+
+  it('updates only the columns of the documents written now when one document changed version', async () => {
+    const { pool, store } = harness()
+    pool.respond(/for no key update$/, { rows: [[ACCOUNT_ID, 'active']] })
+    pool.respond(/^insert into "upliftra"\."legal_acceptances"/, { rows: [{ document: 'privacy' }] })
+    pool.respond(/^select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"\."legal_acceptances" where \(/, {
+      rows: [explicit('terms', '1.0', 'registration', T0), explicit('privacy'), explicit('adult_eligibility', '1.0', 'registration', T0)],
+    })
+    const outcome = await store.recordLegalAcceptance(input)
+    assert.ok(outcome.kind === 'recorded')
+    assert.deepEqual(outcome.inserted, ['privacy'])
+    assert.equal(
+      pool.texts()[4],
+      'update "upliftra"."accounts" set "privacy_version" = $1, "privacy_acknowledged_at" = now(), "updated_at" = now() where "upliftra"."accounts"."id" = $2',
+    )
+    assert.deepEqual(pool.queries[4]!.values, ['1.0', ACCOUNT_ID])
+    const adultOnly = harness()
+    adultOnly.pool.respond(/for no key update$/, { rows: [[ACCOUNT_ID, 'active']] })
+    adultOnly.pool.respond(/^insert into "upliftra"\."legal_acceptances"/, { rows: [{ document: 'adult_eligibility' }] })
+    adultOnly.pool.respond(/^select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"\."legal_acceptances" where \(/, {
+      rows: [explicit('terms', '1.0', 'registration', T0), explicit('privacy', '1.0', 'registration', T0), explicit('adult_eligibility')],
+    })
+    const adult = await adultOnly.store.recordLegalAcceptance(input)
+    assert.ok(adult.kind === 'recorded')
+    assert.deepEqual(adult.inserted, ['adult_eligibility'])
+    assert.ok(!adultOnly.pool.texts().some((t) => t.startsWith('update')), 'the declaration has no accounts column; nothing to update')
+    auditPrivileges(adultOnly.pool.queries)
+  })
+
+  it('refuses an inactive or unknown account under the lock without writing', async () => {
+    for (const row of [[ACCOUNT_ID, 'suspended'], [ACCOUNT_ID, 'deactivated']]) {
+      const { pool, store } = harness()
+      pool.respond(/for no key update$/, { rows: [row] })
+      assert.deepEqual(await store.recordLegalAcceptance(input), { kind: 'account_inactive' })
+      assert.deepEqual(pool.texts().map((t) => t.split(' ')[0]), ['begin', 'select', 'commit'])
+    }
+    const unknown = harness()
+    assert.deepEqual(await unknown.store.recordLegalAcceptance(input), { kind: 'account_inactive' })
+    assert.ok(!unknown.pool.texts().some((t) => t.startsWith('insert')))
+  })
+
+  it('rolls back when the read-back does not show exactly one explicit row per current version', async () => {
+    const missing = harness()
+    missing.pool.respond(/for no key update$/, { rows: [[ACCOUNT_ID, 'active']] })
+    missing.pool.respond(/^insert into "upliftra"\."legal_acceptances"/, { rows: [] })
+    missing.pool.respond(/^select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"\."legal_acceptances" where \(/, {
+      rows: [explicit('terms'), explicit('privacy'), ['adult_eligibility', '1.0', 'legacy', T0, T1]],
+    })
+    await assert.rejects(missing.store.recordLegalAcceptance(input), /explicit legal acceptance missing or duplicated/)
+    assertTransaction(missing.pool, 'rollback')
+
+    const failing = harness()
+    failing.pool.respond(/for no key update$/, { rows: [[ACCOUNT_ID, 'active']] })
+    failing.pool.respond(/^insert into "upliftra"\."legal_acceptances"/, FakePool.pgError('23503', 'legal_acceptances_account_id_fkey'))
+    await assert.rejects(failing.store.recordLegalAcceptance(input), (error: { cause?: { code?: string } }) => error.cause?.code === '23503')
+    assertTransaction(failing.pool, 'rollback')
+  })
+
+  it('retries once on a serialization failure of the acceptance transaction', async () => {
+    const { pool, store } = harness()
+    let attempts = 0
+    pool.respond(/for no key update$/, () => (attempts++ === 0 ? FakePool.pgError('40001') : { rows: [[ACCOUNT_ID, 'active']] }))
+    pool.respond(/^insert into "upliftra"\."legal_acceptances"/, { rows: [] })
+    pool.respond(/^select "document", "version", "origin", "accepted_at", "recorded_at" from "upliftra"\."legal_acceptances" where \(/, {
+      rows: [explicit('terms'), explicit('privacy'), explicit('adult_eligibility')],
+    })
+    const outcome = await store.recordLegalAcceptance(input)
+    assert.equal(outcome.kind, 'recorded')
+    assert.equal(pool.texts().filter((t) => t === 'begin').length, 2)
+    assert.equal(pool.texts().filter((t) => t === 'rollback').length, 1)
+    assert.equal(pool.texts().filter((t) => t === 'commit').length, 1)
+    assert.ok(pool.clients.every((c) => c.released))
   })
 })
 

@@ -3,11 +3,13 @@
  * Keep public URLs here so pages never hard-code them.
  */
 
+import { legalDocumentList } from '../data/legalDocuments'
+
 export const site = {
   name: 'Upliftra Network',
   tagline: 'Connecting talent, knowledge and opportunities.',
   description:
-    'Upliftra Network connects students, graduates, professionals, mentors, companies and universities through opportunities, mentorship, practical learning and events.',
+    'Upliftra Network is a career development platform for students, graduates, professionals, mentors, companies and universities in Pakistan: career pathways, course outlines, sessions and member profiles today, with mentorship and more planned.',
   region: 'Pakistan',
   links: {
     whatsappCommunity: 'https://chat.whatsapp.com/K69DQi8cnpb1XZIGyAyNHT',
@@ -31,7 +33,7 @@ export const primaryNav: NavItem[] = [
 export const footerNav = {
   platform: [
     { label: 'Opportunities', path: '/opportunities' },
-    { label: 'Mentorship', path: '/mentors' },
+    { label: 'Mentors', path: '/mentors' },
     { label: 'Learning Hub', path: '/learning' },
     { label: 'Events & Workshops', path: '/events' },
   ],
@@ -44,8 +46,6 @@ export const footerNav = {
     { label: 'Join Upliftra', path: '/register' },
     { label: 'Sign in', path: '/login' },
   ],
-  legal: [
-    { label: 'Privacy', path: '/privacy' },
-    { label: 'Terms and Conditions', path: '/terms' },
-  ],
+  /** The five legal documents, from the registry, so the footer never names one that has no page. */
+  legal: legalDocumentList.map((document) => ({ label: document.shortTitle, path: document.path })),
 } satisfies Record<string, NavItem[]>

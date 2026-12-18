@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, eq, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 import {
   ACCOUNT_CATEGORIES,
@@ -6,14 +6,19 @@ import {
   ACCOUNT_ROLE_STATUSES,
   ACCOUNT_STATUSES,
   ADMIN_ROLE_NAMES,
+  LEGAL_ACCEPTANCE_ORIGINS,
+  LEGAL_DOCUMENTS,
   type AccountCategory,
   type AccountRoleName,
   type AccountRoleStatus,
   type AccountStatus,
   type AdminRoleName,
+  type LegalAcceptanceOrigin,
+  type LegalDocument,
 } from '../db/constants.js'
 import { classifyThrown, withRetry } from '../db/retry.js'
-import { accountEvents, accountPasswords, accountRoles, accountTokens, accounts, adminRoles, registrationIntents, sessions, type Schema } from '../db/schema/index.js'
+import { accountEvents, accountPasswords, accountRoles, accountTokens, accounts, adminRoles, legalAcceptances, registrationIntents, sessions, type Schema } from '../db/schema/index.js'
+import { LEGAL_VERSION_KEYS, type LegalAcceptanceRecord, type LegalVersions } from '../legal/requirements.js'
 import type { AdminRoleRecord, AuthorizationRecords, MemberRoleRecord } from './authorization.js'
 import type {
   AccountEventInput,
@@ -30,6 +35,8 @@ import type {
   IssuePasswordResetInput,
   IssuePasswordResetOutcome,
   PasswordResetTokenLookup,
+  RecordLegalAcceptanceInput,
+  RecordLegalAcceptanceOutcome,
   RegistrationIntentLookup,
   RevokeAllSessionsInput,
   RevokeSessionInput,
@@ -47,8 +54,11 @@ import type {
  * consumption are judged by one clock. Lock order follows the README:
  * `registration_intents` row (`FOR UPDATE`), then the `accounts` row
  * (`FOR NO KEY UPDATE`), then `account_passwords`, `sessions`,
- * `account_tokens`; `account_events` is written last and never with
- * `RETURNING` (the runtime role has INSERT only there). Serialization
+ * `account_tokens`, `legal_acceptances`; `account_events` is written last
+ * and never with `RETURNING` (the runtime role has INSERT only there).
+ * `legal_acceptances` is appended with a column-level INSERT naming exactly
+ * the four grantable columns, so both timestamps are the transaction's
+ * `now()`; it is never updated or deleted. Serialization
  * failures and deadlocks are retried once; integrity violations are
  * classified by constraint name and mapped to outcomes, never exposed.
  *
@@ -95,6 +105,53 @@ function asStatus(value: string): AccountStatus {
 function asCategory(value: string): AccountCategory {
   if ((ACCOUNT_CATEGORIES as readonly string[]).includes(value)) return value as AccountCategory
   throw new RangeError('unexpected account category in database row')
+}
+
+function isLegalDocument(value: string): value is LegalDocument {
+  return (LEGAL_DOCUMENTS as readonly string[]).includes(value)
+}
+
+function isLegalOrigin(value: string): value is LegalAcceptanceOrigin {
+  return (LEGAL_ACCEPTANCE_ORIGINS as readonly string[]).includes(value)
+}
+
+const LEGAL_ACCEPTANCE_COLUMNS = {
+  document: legalAcceptances.document,
+  version: legalAcceptances.version,
+  origin: legalAcceptances.origin,
+  acceptedAt: legalAcceptances.acceptedAt,
+  recordedAt: legalAcceptances.recordedAt,
+}
+
+/** Rows outside the approved vocabularies are schema drift, never evidence: dropped, not guessed. */
+function toLegalAcceptances(rows: ReadonlyArray<{ document: string; version: string; origin: string; acceptedAt: Date; recordedAt: Date }>): LegalAcceptanceRecord[] {
+  const records: LegalAcceptanceRecord[] = []
+  for (const row of rows) {
+    if (isLegalDocument(row.document) && isLegalOrigin(row.origin)) {
+      records.push({ document: row.document, version: row.version, origin: row.origin, acceptedAt: row.acceptedAt, recordedAt: row.recordedAt })
+    }
+  }
+  return records
+}
+
+/**
+ * The one statement shape the runtime role may run on `legal_acceptances`:
+ * a column-level INSERT naming exactly `account_id`, `document`, `version`
+ * and `origin` (the query builder would list every column with DEFAULT,
+ * which the grant does not cover), one row per document, every value a
+ * parameter. `accepted_at` and `recorded_at` default to the transaction's
+ * `now()`. With `onConflict`, a row whose document version already has an
+ * explicit record (the partial unique index, `origin <> 'legacy'`) is
+ * skipped and only the rows actually written are returned, so a retry or a
+ * concurrent acceptance neither duplicates history nor rewrites a timestamp.
+ */
+function insertExplicitAcceptances(accountId: string, versions: LegalVersions, origin: 'registration' | 'reacceptance', onConflict: 'fail' | 'skip'): SQL {
+  const rows = LEGAL_DOCUMENTS.map((document) => sql`(${accountId}, ${document}, ${versions[LEGAL_VERSION_KEYS[document]]}, ${origin})`)
+  const statement = sql`insert into ${sql.identifier('upliftra')}.${sql.identifier('legal_acceptances')} ("account_id", "document", "version", "origin") values ${sql.join(rows, sql`, `)}`
+  if (onConflict === 'skip') {
+    statement.append(sql` on conflict ("account_id", "document", "version") where "origin" <> 'legacy' do nothing returning "document"`)
+  }
+  return statement
 }
 
 const ACCOUNT_COLUMNS = {
@@ -260,6 +317,8 @@ export class DrizzleAuthStore implements AuthStore {
           if (!created) throw new Error('account insert returned no row')
 
           await tx.insert(accountPasswords).values({ accountId: created.id, passwordHash: input.passwordHash })
+          // The explicit acceptance history of the new account: one `registration` row per document, committed with the account or not at all.
+          await tx.execute(insertExplicitAcceptances(created.id, input, 'registration', 'fail'))
           if (role) {
             // Column-level INSERT grant: name exactly the two permitted columns
             // (the query builder would list every column with DEFAULT).
@@ -497,5 +556,62 @@ export class DrizzleAuthStore implements AuthStore {
       if (error instanceof RollbackSignal) return error.outcome as CompletePasswordResetOutcome
       throw error
     }
+  }
+
+  async findLegalAcceptances(accountId: string): Promise<readonly LegalAcceptanceRecord[]> {
+    const rows = await this.db.select(LEGAL_ACCEPTANCE_COLUMNS).from(legalAcceptances).where(eq(legalAcceptances.accountId, accountId))
+    return toLegalAcceptances(rows)
+  }
+
+  async recordLegalAcceptance(input: RecordLegalAcceptanceInput): Promise<RecordLegalAcceptanceOutcome> {
+    return this.withRetry(() =>
+      this.db.transaction(async (tx): Promise<RecordLegalAcceptanceOutcome> => {
+        const [account] = await tx
+          .select({ id: accounts.id, status: accounts.status })
+          .from(accounts)
+          .where(eq(accounts.id, input.accountId))
+          .limit(1)
+          .for('no key update')
+        if (!account || asStatus(account.status) !== 'active') return { kind: 'account_inactive' }
+
+        const written = await tx.execute<{ document: string }>(insertExplicitAcceptances(input.accountId, input.versions, 'reacceptance', 'skip'))
+        const inserted = LEGAL_DOCUMENTS.filter((document) => written.rows.some((row) => row.document === document))
+
+        // Read back and verify: whether a row was written now or found already
+        // recorded (a retry, a concurrent acceptance, or the registration row
+        // itself), every current version must have exactly one explicit record.
+        const rows = await tx
+          .select(LEGAL_ACCEPTANCE_COLUMNS)
+          .from(legalAcceptances)
+          .where(
+            and(
+              eq(legalAcceptances.accountId, input.accountId),
+              ne(legalAcceptances.origin, 'legacy'),
+              or(...LEGAL_DOCUMENTS.map((document) => and(eq(legalAcceptances.document, document), eq(legalAcceptances.version, input.versions[LEGAL_VERSION_KEYS[document]])))),
+            ),
+          )
+        const acceptances = toLegalAcceptances(rows)
+        for (const document of LEGAL_DOCUMENTS) {
+          const version = input.versions[LEGAL_VERSION_KEYS[document]]
+          const matching = acceptances.filter((record) => record.document === document && record.version === version && record.origin !== 'legacy')
+          if (matching.length !== 1) throw new Error('explicit legal acceptance missing or duplicated after insert')
+        }
+
+        // The account's own legal columns follow the explicit history: set only
+        // for the documents written in this transaction (the same `now()` as
+        // their rows); a document already recorded keeps the columns its own
+        // transaction set, so a retry rewrites nothing.
+        const changes: Partial<{ termsVersion: string; termsAcceptedAt: SQL; privacyVersion: string; privacyAcknowledgedAt: SQL; updatedAt: SQL }> = {}
+        if (inserted.includes('terms')) Object.assign(changes, { termsVersion: input.versions.termsVersion, termsAcceptedAt: nowSql })
+        if (inserted.includes('privacy')) Object.assign(changes, { privacyVersion: input.versions.privacyVersion, privacyAcknowledgedAt: nowSql })
+        if (Object.keys(changes).length > 0) {
+          await tx
+            .update(accounts)
+            .set({ ...changes, updatedAt: nowSql })
+            .where(eq(accounts.id, input.accountId))
+        }
+        return { kind: 'recorded', acceptances, inserted }
+      }),
+    )
   }
 }
