@@ -201,6 +201,11 @@ its default. Summary:
 | `LOG_LEVEL` | `info` | pino level or `silent` |
 | `TRUST_PROXY` | `false` outside production; **required in production** | `false` (clients reach the API directly) or the exact number of trusted reverse-proxy hops as a positive integer (`0` means `false`); `true` is rejected everywhere. See "Reverse proxy". |
 | `SHUTDOWN_TIMEOUT_MS` | `10000` | 1000-120000 |
+| `EDGE_PROTECTION` | `off` outside production; **required in production** | `off`, `observe` or `enforce` (Phase 8B.1). `observe` and `enforce` require `EDGE_SHARED_SECRET`; protection is never on without a secret, and rollback is an explicit `off`, never an unset variable. See "Edge authentication". |
+| `EDGE_SHARED_SECRET` | none | 32-256 printable ASCII characters without spaces, commas or a leading `$`, at least 10 distinct (`openssl rand -hex 32`); validated by shape only, never echoed or logged; the same value is the Vercel Production environment variable of the same name |
+| `EDGE_SHARED_SECRET_PREVIOUS` | none | optional, rotation only: the retiring secret, same rule, must differ from the current one; accepted alongside it until removed |
+| `EMAIL_BUDGET_PER_HOUR` | `60` | process-wide outbound e-mail budget per sliding hour, integer 1-100000 (Phase 8B.1); see "E-mail" |
+| `EMAIL_BUDGET_PER_DAY` | `300` | the same per sliding day, at least `EMAIL_BUDGET_PER_HOUR` |
 | `LEGAL_TERMS_VERSION` | `2026-12-draft` outside production; **required in production** | 1-64 chars `[A-Za-z0-9._-]`, starting alphanumeric; a value containing `draft` is refused in production |
 | `LEGAL_PRIVACY_VERSION` | same as above | same rule |
 | `LEGAL_ADULT_ELIGIBILITY_VERSION` | same as above | same rule (Phase 8A.2 step B); the owner approved `1.0` as the initial production identifier of each of the three |
@@ -249,10 +254,12 @@ security boundary, not a convenience:
   which is attacker-controlled.
 
 Production therefore requires the value to be stated; no default is safe
-for an unknown topology, and this repository does not choose one. The
-chosen topology (browser, Vercel rewrite, Render load balancer, this
-server) and the procedure for determining and verifying the count are in
-`docs/DEPLOYMENT.md`, section 6. The owner must
+for an unknown topology, and this repository does not choose one. In the
+production topology (browser, Vercel edge, Render load balancer, this
+server) the client identity does **not** come from this setting once edge
+authentication is enforced (next section): it comes from the edge's
+forwarded header after the secret check, and `TRUST_PROXY=false` is the
+expected production value (`docs/DEPLOYMENT.md`, section 6). The owner must
 also ensure that (1) the proxy **replaces or sanitises** incoming
 `X-Forwarded-*` headers rather than appending blindly to a client-supplied
 one, (2) the backend port is reachable **only** from the proxy (firewall or
@@ -262,6 +269,69 @@ stays below this server's 65 s keep-alive bound (see "Lifecycle"). The
 forwarded protocol is not used for the cookie `Secure` decision (that
 comes from `APP_ORIGIN`), so a wrong `X-Forwarded-Proto` cannot downgrade
 the cookie.
+
+### Edge authentication (Phase 8B.1)
+
+In production the only intended path to `/api` is through the Vercel edge,
+which rewrites `/api/*` to the Render service. A `routes` transform in
+`frontend/vercel.json` **sets** the request header `x-upliftra-edge-key` to
+the Vercel environment variable `EDGE_SHARED_SECRET` (the `set` operation
+replaces any value a visitor supplied, so a client can never choose the
+header). `src/middleware/edgeAuthentication.ts` is mounted on `/api`
+before the JSON parser, every router and every limiter:
+
+* `EDGE_PROTECTION=enforce`: a request whose header is missing, empty,
+  repeated (a duplicate header arrives comma-joined or as an array),
+  malformed (over 256 characters or not printable ASCII) or wrong is
+  refused with `403 EDGE_AUTHENTICATION_REQUIRED`, `Cache-Control:
+  no-store` and the standard error body, before any body byte is parsed and
+  before any limiter budget is spent. An unknown `/api` path answers 403
+  before 404 on the direct path. `/health` and `/ready` are outside `/api`
+  and never affected. CORS headers and `X-Request-Id` are still applied.
+* `EDGE_PROTECTION=observe`: the same check runs and a failing request is
+  logged (`operation: edge.auth`, the outcome, never the value) but still
+  served with the un-authenticated identity. This is the staged activation
+  mode: the owner confirms from the logs that every request through the
+  site validates before switching to `enforce`.
+* `EDGE_PROTECTION=off`: nothing is mounted.
+
+Comparison: the received value and every accepted secret are hashed with
+SHA-256 and the digests compared with `crypto.timingSafeEqual`, so the time
+taken never depends on how much of the value matched. Two secrets are
+accepted during rotation (`EDGE_SHARED_SECRET_PREVIOUS`).
+
+**Trusted client identity.** Once the check passes, the client address is
+the first entry of the `X-Forwarded-For` header, which the Vercel edge
+overwrites on every request it forwards; nothing a visitor sends can pass
+the secret check without going through the edge, so the entry is
+trustworthy exactly when the secret is. The address is validated and
+normalised (IPv4 unchanged; IPv6 lower-case and compressed; IPv4-mapped
+IPv6 reduced to the IPv4; anything else unresolved). `clientIp()`
+(`src/auth/request.ts`, the audit trail) and `clientKey()`
+(`src/auth/rateLimit.ts`, every per-client limiter) read that one
+identity, so the limiters and the security-event records always agree. A
+request whose key validates but whose address cannot be resolved is never
+authenticated and never pooled under a shared key: in `enforce` it is
+refused with `403 EDGE_CLIENT_UNRESOLVED` (no-store, standard body)
+before the parser and every limiter; in `observe` it is served with the
+un-authenticated identity (`req.ip`). Both are logged on every occurrence
+(`operation: edge.auth`, `outcome: unresolved`, `forwardedResolved:
+false`), and the staged activation treats such a line for site traffic as
+a blocker for `enforce`. When the check did not pass
+(`observe`) or protection is `off`, both fall back to `req.ip` as before.
+The header value never reaches a log line: `x-upliftra-edge-key` is in the
+logger's redaction list, the http logger never logs headers, and the
+middleware logs outcomes only.
+
+What the offline tests prove: every refusal class including the
+unresolved identity, both secrets during rotation, the identity after
+success, the `observe` fallback, the parser not running on a refused
+request, and the probes staying open
+(`tests/edge-authentication.test.ts`, `tests/edge-config.test.ts`). What
+they cannot prove: that Vercel sets the header on every request and
+method, that the external rewrite forwards request bodies of 5 MiB, and
+that previews send the literal `$EDGE_SHARED_SECRET` (refused as a
+mismatch); those are the owner-run checks in `docs/DEPLOYMENT.md`.
 
 ### Database variables
 
@@ -620,8 +690,10 @@ ORIGIN_NOT_TRUSTED`. `GET /me` is a read and is not subject to the check.
 
 ### Rate limiting
 
-In-memory sliding windows, keyed by `req.ip` (which honours `TRUST_PROXY`;
-forwarded headers are never read directly): 20 attempts per IP per 15 min
+In-memory sliding windows, keyed by the trusted client identity
+(`clientKey()`: the edge-forwarded address after edge authentication,
+otherwise `req.ip`, which honours `TRUST_PROXY`; no other header is ever
+read; see "Edge authentication"): 20 attempts per IP per 15 min
 on every credential-bearing or e-mail-sending route, 10 login attempts per
 address per 15 min, 5 link deliveries per address per 15 min, and a separate
 120 reads per IP per minute for `GET /me`, logout and logout-all so a
@@ -668,7 +740,7 @@ registered. Now `enqueue` returns synchronously whether or not a message
 is involved. The dispatcher runs at most 2 sends at once, holds at most 64
 waiting messages, logs every outcome (`e-mail delivered`, `e-mail delivery
 failed` through the safe serializer, `e-mail not queued` with the reason
-`queue_full` or `draining`), never rejects, and is drained explicitly at
+`queue_full`, `draining`, `budget_hour` or `budget_day`), never rejects, and is drained explicitly at
 shutdown within `SHUTDOWN_TIMEOUT_MS`: intake closes only once the HTTP
 server has closed, so a request that completes during the HTTP drain
 still hands its message over; queued and in-flight messages then get the
@@ -687,6 +759,24 @@ a known and an unknown address (a token is generated and stored only for a
 known one), a difference of local work in the same process rather than a
 network round trip. Closing that gap safely would need constant-work
 store paths; it is recorded as a residual risk for separate approval.
+
+**Outbound budget** (Phase 8B.1). On top of the queue bound, the
+dispatcher enforces a process-wide budget of messages handed to the
+provider: 60 per sliding hour and 300 per sliding day by default
+(`EMAIL_BUDGET_PER_HOUR`, `EMAIL_BUDGET_PER_DAY`; integers up to 100 000,
+day at least hour). The per-address and per-client limiters bound one
+sender; the budget bounds the whole process, so an attacker spraying
+registration or recovery requests across many addresses and many client
+addresses cannot exhaust the provider quota or the sending domain's
+reputation. It is checked after the queue bound (a message the queue
+refuses spends no budget), a message over budget is dropped and logged
+with `reason: budget_hour` or `budget_day` and a `retryAfterSeconds`, and
+the response the member already received is unchanged (`202`): the
+registration or reset link simply does not arrive, and the member
+requests a new one later. The budget uses the same bounded sliding-window
+counter as the limiters, so it resets on restart and is per process; a
+too-low value shows up as `budget_*` drops in the logs long before anyone
+is harmed, since legitimate beta traffic is a handful of messages an hour.
 
 **Templates** (`templates.ts`, `html.ts`): registration and password reset
 share one branded layout built from the frontend design tokens (navy header
@@ -1156,7 +1246,9 @@ as authentication. A preflight from a disallowed origin is answered with a
 
 ## Security headers
 
-Helmet defaults apply (`X-Content-Type-Options: nosniff`, `X-Frame-Options:
+The application pages' own policy (Content Security Policy, frame
+ancestors, permissions) is set by Vercel from `frontend/vercel.json`, not
+by this API. Helmet defaults apply (`X-Content-Type-Options: nosniff`, `X-Frame-Options:
 SAMEORIGIN`, `Referrer-Policy: no-referrer`, HSTS, cross-origin isolation
 headers) plus an API-only Content Security Policy of `default-src 'none';
 frame-ancestors 'none'`. `X-Powered-By` is disabled. These headers protect

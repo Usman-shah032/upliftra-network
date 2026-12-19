@@ -1,7 +1,8 @@
-import type { Request, RequestHandler } from 'express'
+import type { RequestHandler } from 'express'
 import type { Clock } from '../lib/clock.js'
 import { AppError } from '../lib/errors.js'
 import { RATE_LIMIT_MAX_KEYS, type RateLimitRule } from './policy.js'
+import { clientIp, type ClientIdentitySource } from './request.js'
 
 export type RateLimitVerdict = { readonly allowed: true } | { readonly allowed: false; readonly retryAfterSeconds: number }
 
@@ -95,14 +96,22 @@ export function rateLimitError(retryAfterSeconds: number): AppError {
   })
 }
 
+/** Key for a request without any literal client address (never the case on a TCP socket). */
+export const UNKNOWN_CLIENT_KEY = 'unknown'
+
 /**
- * The client key for per-IP limits. `req.ip` is the socket address unless
- * `TRUST_PROXY` names the number of trusted hops, in which case Express
- * derives it from `X-Forwarded-For` for those hops only. No other header is
- * ever consulted, so a client cannot choose its own key.
+ * The client key for per-IP limits: the same trusted identity the audit
+ * trail stores (`clientIp` in `request.ts`). After edge authentication it
+ * is the visitor address the edge forwarded (an authenticated state always
+ * carries one; a validated request without a resolvable address is never
+ * authenticated and is refused when enforced); otherwise `req.ip`, which
+ * is the socket address unless `TRUST_PROXY` names the number of trusted
+ * hops, in which case Express derives it from `X-Forwarded-For` for those
+ * hops only. No other header is ever consulted, so a client cannot choose
+ * its own key, and no two visitors are ever pooled under a shared key.
  */
-export function clientKey(req: Pick<Request, 'ip'>): string {
-  return typeof req.ip === 'string' && req.ip.length > 0 ? req.ip : 'unknown'
+export function clientKey(req: ClientIdentitySource): string {
+  return clientIp(req) ?? (typeof req.ip === 'string' && req.ip.length > 0 ? req.ip : UNKNOWN_CLIENT_KEY)
 }
 
 /** Middleware form for per-IP limits; rejects with 429 before the body is read. */

@@ -2,10 +2,11 @@ import { createApp } from './app.js'
 import { parseAuthEnv, type AuthConfig } from './auth/config.js'
 import { createAuthModule } from './auth/module.js'
 import { DrizzleAuthStore } from './auth/store.drizzle.js'
+import { parseEdgeEnv, type EdgeConfig } from './config/edge.js'
 import { EnvValidationError, parseEnv, type AppConfig } from './config/env.js'
 import { parseDatabaseEnv, type DatabaseConfig } from './db/config.js'
 import { createDatabase, DATABASE_TIMEOUTS, type DatabaseHandle } from './db/pool.js'
-import { createEmailSender, parseEmailEnv, type EmailConfig } from './email/index.js'
+import { createEmailDispatcher, createEmailSender, parseEmailBudgetEnv, parseEmailEnv, type EmailConfig, type EmailOutboundBudget } from './email/index.js'
 import { systemClock } from './lib/clock.js'
 import { createLogger } from './lib/logger.js'
 import { createProfileModule } from './profile/module.js'
@@ -42,14 +43,18 @@ const SIGNALS: readonly NodeJS.Signals[] =
 /** Extra time allowed for the event loop to drain after shutdown before forcing exit. */
 const EXIT_GRACE_MS = 1_000
 
-function loadConfig(): { app: AppConfig; database: DatabaseConfig; auth: AuthConfig; email: EmailConfig; storage: StorageConfig } | undefined {
+function loadConfig():
+  | { app: AppConfig; edge: EdgeConfig; database: DatabaseConfig; auth: AuthConfig; email: EmailConfig; emailBudget: EmailOutboundBudget; storage: StorageConfig }
+  | undefined {
   try {
     const app = parseEnv(process.env)
+    const edge = parseEdgeEnv(process.env, app.nodeEnv)
     const database = parseDatabaseEnv(process.env, app.nodeEnv)
     const auth = parseAuthEnv(process.env, app.nodeEnv, app.appOrigin)
     const email = parseEmailEnv(process.env, app.nodeEnv)
+    const emailBudget = parseEmailBudgetEnv(process.env)
     const storage = parseStorageEnv(process.env, app.nodeEnv)
-    return { app, database, auth, email, storage }
+    return { app, edge, database, auth, email, emailBudget, storage }
   } catch (error) {
     if (error instanceof EnvValidationError) {
       createLogger({ level: 'fatal' }).fatal({ issues: error.issues }, 'invalid environment configuration')
@@ -84,9 +89,12 @@ async function main(): Promise<void> {
   // validated configuration only; neither performs I/O until a request
   // needs it (the outbox directory is created on first send).
   const email = createEmailSender(config.email, systemClock)
+  // Background delivery with the process-wide outbound budget (Phase 8B.1).
+  const delivery = createEmailDispatcher({ sender: email, logger, budget: config.emailBudget, clock: systemClock })
   const auth = createAuthModule({
     store: new DrizzleAuthStore(database.orm),
     email,
+    delivery,
     logger,
     appOrigin: config.app.appOrigin,
     legal: config.auth.legal,
@@ -99,7 +107,7 @@ async function main(): Promise<void> {
   const storage = createObjectStorage(config.storage)
   const profile = createProfileModule({ store: new DrizzleProfileStore(database.orm), storage, clock: systemClock })
 
-  const app = createApp({ config: config.app, logger, database, auth, profile })
+  const app = createApp({ config: config.app, logger, edge: config.edge, database, auth, profile })
 
   let running
   try {
@@ -130,6 +138,9 @@ async function main(): Promise<void> {
       appOrigin: config.app.appOrigin,
       logLevel: config.app.logLevel,
       trustProxy: config.app.trustProxy,
+      edgeProtection: config.edge.mode,
+      edgeSecrets: config.edge.secrets.length,
+      emailBudget: config.emailBudget,
       databaseProfile: config.database.profile,
       databaseSsl: config.database.ssl.mode,
       emailProvider: email.provider,
@@ -138,13 +149,23 @@ async function main(): Promise<void> {
     },
     'startup complete',
   )
-  if (config.app.nodeEnv === 'production' && config.app.trustProxy === false) {
+  if (config.app.nodeEnv === 'production' && config.edge.mode !== 'enforce') {
+    // The staged activation (docs/DEPLOYMENT.md, "Edge authentication"):
+    // `off` and `observe` leave the direct path to this host open.
+    logger.warn(
+      { operation: 'startup', edgeProtection: config.edge.mode },
+      `EDGE_PROTECTION=${config.edge.mode} in production: /api accepts requests that did not come through the edge; set enforce once observe shows every request validating`,
+    )
+  }
+  if (config.app.nodeEnv === 'production' && config.app.trustProxy === false && config.edge.mode === 'off') {
     // Not an error: a directly exposed backend is a valid topology. Behind a
     // reverse proxy, though, this setting makes every client share the
-    // proxy's address for rate limiting and the audit trail.
+    // proxy's address for rate limiting and the audit trail. With edge
+    // authentication on, the identity comes from the edge and this value
+    // is expected to be false.
     logger.warn(
       { operation: 'startup', trustProxy: false },
-      'TRUST_PROXY=false in production: clients must reach the API directly; behind a reverse proxy set the exact hop count',
+      'TRUST_PROXY=false in production without edge authentication: clients must reach the API directly; behind a reverse proxy set the exact hop count',
     )
   }
 

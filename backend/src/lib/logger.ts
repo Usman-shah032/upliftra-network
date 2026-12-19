@@ -16,6 +16,7 @@ export const REDACTED_LOG_PATHS: readonly string[] = [
   'req.headers["x-api-key"]',
   'req.headers["proxy-authorization"]',
   'req.headers.apikey',
+  'req.headers["x-upliftra-edge-key"]',
   'res.headers["set-cookie"]',
 ]
 

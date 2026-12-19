@@ -1,6 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from '../config/env.js'
+import { EMAIL_OUTBOUND_BUDGET, type EmailOutboundBudget } from './dispatcher.js'
 
 /**
  * E-mail delivery configuration. Explicit `EMAIL_*` and `RESEND_*`
@@ -23,6 +24,10 @@ import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from 
  */
 
 export const EMAIL_ENV_VARIABLES = ['EMAIL_PROVIDER', 'EMAIL_FROM', 'EMAIL_OUTBOX_DIR', 'RESEND_API_KEY'] as const
+
+/** Process-wide outbound budget (Phase 8B.1); both optional, defaults in `EMAIL_OUTBOUND_BUDGET`. */
+export const EMAIL_BUDGET_ENV_VARIABLES = ['EMAIL_BUDGET_PER_HOUR', 'EMAIL_BUDGET_PER_DAY'] as const
+export const EMAIL_BUDGET_MAX = 100_000
 
 export const EMAIL_PROVIDERS = ['file', 'resend'] as const
 export type EmailProvider = (typeof EMAIL_PROVIDERS)[number]
@@ -85,9 +90,41 @@ export function isAllowedOutboxDirectory(directory: string, forbidden: readonly 
   return !forbidden.some((root) => isInside(target, root))
 }
 
-function pick(source: EnvSource, name: (typeof EMAIL_ENV_VARIABLES)[number]): string | undefined {
+function pick(source: EnvSource, name: (typeof EMAIL_ENV_VARIABLES)[number] | (typeof EMAIL_BUDGET_ENV_VARIABLES)[number]): string | undefined {
   const raw = source[name]
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : undefined
+}
+
+const BUDGET_RULE = `must be an integer between 1 and ${EMAIL_BUDGET_MAX}`
+const BUDGET_DAY_RULE = `${BUDGET_RULE} and at least EMAIL_BUDGET_PER_HOUR`
+
+function budgetValue(source: EnvSource, name: (typeof EMAIL_BUDGET_ENV_VARIABLES)[number], fallback: number, issues: EnvIssue[]): number {
+  const raw = pick(source, name)
+  if (raw === undefined) return fallback
+  if (!/^\d{1,6}$/.test(raw)) {
+    issues.push({ variable: name, message: BUDGET_RULE })
+    return fallback
+  }
+  const value = Number(raw)
+  if (value < 1 || value > EMAIL_BUDGET_MAX) {
+    issues.push({ variable: name, message: BUDGET_RULE })
+    return fallback
+  }
+  return value
+}
+
+/**
+ * The process-wide outbound budget. Independent of the provider so the
+ * same bound applies to the file outbox in development.
+ * @throws {EnvValidationError} naming the variable and rule, never the value.
+ */
+export function parseEmailBudgetEnv(source: EnvSource): EmailOutboundBudget {
+  const issues: EnvIssue[] = []
+  const perHour = budgetValue(source, 'EMAIL_BUDGET_PER_HOUR', EMAIL_OUTBOUND_BUDGET.perHour, issues)
+  const perDay = budgetValue(source, 'EMAIL_BUDGET_PER_DAY', EMAIL_OUTBOUND_BUDGET.perDay, issues)
+  if (issues.length === 0 && perDay < perHour) issues.push({ variable: 'EMAIL_BUDGET_PER_DAY', message: BUDGET_DAY_RULE })
+  if (issues.length > 0) throw new EnvValidationError(issues)
+  return { perHour, perDay }
 }
 
 /**

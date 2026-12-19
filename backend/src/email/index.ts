@@ -5,7 +5,8 @@ import { createResendEmailSender, type HttpTransport } from './resend.js'
 import type { EmailSender } from './types.js'
 
 export type { EmailConfig } from './config.js'
-export { parseEmailEnv } from './config.js'
+export { parseEmailBudgetEnv, parseEmailEnv } from './config.js'
+export { createEmailDispatcher, EMAIL_OUTBOUND_BUDGET, type EmailDispatcher, type EmailOutboundBudget } from './dispatcher.js'
 export { describeDeliveryFailure, EmailDeliveryError } from './resend.js'
 export type { EmailKind, EmailSender, OutboundEmail } from './types.js'
 

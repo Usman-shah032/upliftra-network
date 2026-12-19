@@ -2,10 +2,12 @@ import express, { type Express } from 'express'
 import helmet from 'helmet'
 import { API_V1_PREFIX, createApiV1Router } from './api/v1/router.js'
 import type { AuthModule } from './auth/module.js'
+import type { EdgeConfig } from './config/edge.js'
 import type { AppConfig } from './config/env.js'
 import type { Logger } from './lib/logger.js'
 import type { ProfileModule } from './profile/module.js'
 import { corsPolicy } from './middleware/corsPolicy.js'
+import { EDGE_PROTECTED_PREFIX, edgeAuthentication } from './middleware/edgeAuthentication.js'
 import { errorHandler } from './middleware/errorHandler.js'
 import { httpLogger } from './middleware/httpLogger.js'
 import { notFound } from './middleware/notFound.js'
@@ -24,6 +26,13 @@ export const JSON_BODY_LIMIT = '32kb'
 export interface CreateAppOptions {
   readonly config: AppConfig
   readonly logger: Logger
+  /**
+   * Edge authentication (Phase 8B.1). `observe` or `enforce` mounts the
+   * secret check on `/api` before the JSON parser, every router and every
+   * limiter; absent or `off` mounts nothing. `/health` and `/ready` are
+   * outside `/api` and never affected.
+   */
+  readonly edge?: EdgeConfig
   /**
    * Database probe used by `GET /ready`. Injected so the factory never
    * builds or contacts a database itself; when absent, `/ready` answers 503.
@@ -54,12 +63,14 @@ export interface CreateAppOptions {
  *  2. HTTP logger     - one line per request, bound to the id
  *  3. helmet          - security headers on every response, errors included
  *  4. CORS policy     - before parsing so preflights never read a body
- *  5. JSON parser     - bounded, strict, JSON only
- *  6. routes          - health, readiness, versioned API, optional test routes
- *  7. JSON 404
- *  8. JSON error handler
+ *  5. edge check      - on `/api` only, when configured: refuses or records
+ *                       before any body is read or any limiter is consulted
+ *  6. JSON parser     - bounded, strict, JSON only
+ *  7. routes          - health, readiness, versioned API, optional test routes
+ *  8. JSON 404
+ *  9. JSON error handler
  */
-export function createApp({ config, logger, database, auth, profile, configureTestRoutes }: CreateAppOptions): Express {
+export function createApp({ config, logger, edge, database, auth, profile, configureTestRoutes }: CreateAppOptions): Express {
   const app = express()
 
   app.disable('x-powered-by')
@@ -80,6 +91,7 @@ export function createApp({ config, logger, database, auth, profile, configureTe
     }),
   )
   app.use(corsPolicy({ allowedOrigins: [config.appOrigin] }))
+  if (edge && edge.mode !== 'off') app.use(EDGE_PROTECTED_PREFIX, edgeAuthentication(edge))
   app.use(express.json({ limit: JSON_BODY_LIMIT, strict: true, type: 'application/json' }))
 
   app.use(createHealthRouter())

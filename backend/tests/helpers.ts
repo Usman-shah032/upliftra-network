@@ -7,12 +7,15 @@ import { Writable } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import { createApp } from '../src/app.js'
 import { createAuthModule, type AuthModule } from '../src/auth/module.js'
+import type { EdgeConfig } from '../src/config/edge.js'
 import type { AppConfig } from '../src/config/env.js'
 import type { DatabaseConfig } from '../src/db/config.js'
 import { READINESS_REQUIRED_CHECKS, type PoolClientLike, type PoolLike, type ReadinessRow } from '../src/db/pool.js'
 import { createLogger, type Logger } from '../src/lib/logger.js'
 import { AppError } from '../src/lib/errors.js'
 import { requireJson } from '../src/middleware/requireJson.js'
+import { clientKey } from '../src/auth/rateLimit.js'
+import { clientIp } from '../src/auth/request.js'
 import type { ReadinessDependency } from '../src/modules/readiness/router.js'
 import { createEmailDispatcher, type EmailDispatcher } from '../src/email/dispatcher.js'
 import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.js'
@@ -116,6 +119,13 @@ export function testRoutes(app: Express): void {
   app.get('/__test/items/:id', (req, res) => {
     res.status(200).json({ id: req.params['id'] })
   })
+  // Under the edge-protected prefix: reports the identity every limiter and audit record would use.
+  app.get('/api/v1/__test/identity', (req, res) => {
+    res.status(200).json({ key: clientKey(req), ip: clientIp(req), edge: res.locals.edge ?? null })
+  })
+  app.post('/api/v1/__test/identity', requireJson(), (req, res) => {
+    res.status(200).json({ key: clientKey(req), ip: clientIp(req), received: req.body as unknown })
+  })
 }
 
 export interface TestApp {
@@ -126,6 +136,8 @@ export interface TestApp {
 export interface TestAppOptions {
   /** Log capture to build the app on; omitted means a fresh one. */
   readonly logs?: CapturedLogs
+  /** Edge authentication; omitted means off (nothing mounted). */
+  readonly edge?: EdgeConfig
   /** Readiness dependency for `/ready`; omitted means no database is attached. */
   readonly database?: ReadinessDependency
   /** Authentication module; omitted means no `/api/v1/auth` routes. */
@@ -139,6 +151,7 @@ export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestA
   const app = createApp({
     config: testConfig(overrides),
     logger: logs.logger,
+    edge: options.edge,
     database: options.database,
     auth: options.auth,
     profile: options.profile,
@@ -212,7 +225,7 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
   const hasher = createFakeHasher()
   const appOrigin = options.appOrigin ?? TEST_ORIGIN
   const logs = captureLogs()
-  const delivery = createEmailDispatcher({ sender: email, logger: logs.logger, limits: options.deliveryLimits })
+  const delivery = createEmailDispatcher({ sender: email, logger: logs.logger, limits: options.deliveryLimits, clock })
   const module = createAuthModule({
     store,
     email,
