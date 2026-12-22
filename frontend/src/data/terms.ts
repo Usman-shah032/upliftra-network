@@ -1,5 +1,5 @@
 /**
- * Terms of Service, version 1.0 (replacement draft of 18 December 2026).
+ * Terms of Service, version 1.0 (revised draft of 22 December 2026).
  *
  * GENERATED from .tooling/beta-launch/legal-texts/terms.md by the review
  * script; edit the markdown and regenerate rather than editing this file.
@@ -15,7 +15,7 @@ export const termsSections: LegalSection[] = [
     title: 'Who we are and what these terms cover',
     paragraphs: [
       'Upliftra Network (\'Upliftra\', \'we\', \'us\') is a career development and professional networking platform published at upliftranetwork.com. It is operated by Anus Khalil, an independent founder and individual operator based in Pakistan. You can reach us at upliftranetwork@gmail.com.',
-      'These Terms of Service (\'Terms\') govern your use of the Upliftra Network website and of the member account service. By creating an account you accept these Terms. By using the website without an account you agree to these Terms as they apply to visitors: every provision except those that concern accounts and the content members upload. The Community Guidelines form part of these Terms, and a breach of the Guidelines is a breach of these Terms; if the two conflict, these Terms prevail. The Privacy Policy, the Cookie Policy and the Data Rights and Account Deletion Policy are separate documents that describe how we handle information and requests; they are not part of this agreement. Acknowledging the Privacy Policy when you register confirms that you have read it; it does not make the Privacy Policy part of this agreement and is not consent to anything beyond what that policy describes.',
+      'These Terms of Service (\'Terms\') govern your use of the Upliftra Network website and of the member account service. By creating an account you accept these Terms. By using the website without an account you agree to these Terms as they apply to visitors: every provision except those that concern accounts and the content members upload. The Community Guidelines form part of these Terms, and a breach of the Guidelines is a breach of these Terms; if the two conflict, these Terms prevail. The Privacy Policy, the Cookie Policy and the Data Rights and Account Deletion Policy are separate documents that describe how we handle information and requests; they are not part of this agreement. Acknowledging the Privacy Policy when you register confirms only that you have read it: it does not make the Privacy Policy part of this agreement, and it is not consent to any processing of your information. The Privacy Policy states the legal basis for each kind of processing; where your consent is ever needed, it is asked for separately.',
     ],
   },
   {

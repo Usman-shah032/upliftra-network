@@ -1,5 +1,5 @@
 /**
- * Data Rights and Account Deletion Policy, version 1.0 (replacement draft of 18 December 2026).
+ * Data Rights and Account Deletion Policy, version 1.0 (revised draft of 22 December 2026).
  *
  * GENERATED from .tooling/beta-launch/legal-texts/data-rights.md by the review
  * script; edit the markdown and regenerate rather than editing this file.
@@ -58,7 +58,7 @@ export const dataRightsSections: LegalSection[] = [
     id: 'what-an-export-contains',
     title: 'What an export contains',
     paragraphs: [
-      'An export is a JSON file containing: your account details (e-mail address, display name, role, status, the dates your account was created and your e-mail verified, and the versions and dates of the legal documents you accepted); your profile with all its records; a description of your profile picture and the picture file itself if you have one; your role requests and their status; your sessions (creation, last use, expiry and revocation times, the \'remember me\' flag and the browser identification string); and your security-event records (event type, time and, where still held, the IP address). Your password is never included, because we hold only a hash of it. The export is sent to your registered e-mail address only.',
+      'An export is a JSON file containing: your account details (e-mail address, display name, role, status, the dates your account was created and your e-mail verified, and the versions and dates of the legal documents you accepted); your profile with all its records; a description of your profile picture and the picture file itself if you have one; your role requests and their status; your sessions (creation, last use, expiry and revocation times, the \'remember me\' flag and the browser identification string); and your security-event records (event type, time and, where still held, the IP address). Your password is never included, because we hold only a hash of it. The export is sent to your registered e-mail address only, as a reply in the verified request thread after the identity verification described above, inside an archive protected by a password that we send to the same address in a separate message, because e-mail itself is not encrypted end to end.',
     ],
   },
   {
@@ -87,8 +87,8 @@ export const dataRightsSections: LegalSection[] = [
     items: [
       'A single record that an account was deleted on a given date, holding no identifier, no e-mail address and no IP address. It is a count, not a trace of you.',
       'E-mails you exchanged with upliftranetwork@gmail.com about your request, kept as the record that the request was made and fulfilled.',
-      'Messages already delivered to you through our e-mail provider, which are in your mailbox and in the provider\'s delivery records under its own terms.',
-      'Copies that exist in our database provider\'s backups until those backups expire under the provider\'s own schedule, and entries in our hosting providers\' infrastructure logs until those expire under their schedules. We do not restore deleted accounts from backups.',
+      'Messages already delivered to you through our e-mail provider, which are in your mailbox and in the provider\'s delivery records for the limited period the provider keeps them under its own terms.',
+      'Copies in the database backups the operator takes, kept under the operator\'s backup policy (the last four weekly backups and, for ninety days, a backup taken before each database change, stored encrypted) and then deleted, and entries in our hosting providers\' infrastructure logs until those expire under the providers\' schedules. We do not restore deleted accounts from backups: if a backup is ever restored, every deletion completed after it was taken is applied again before the service resumes. [Owner: publish only after the first verified backup and the isolated restore rehearsal have been completed.]',
     ],
   },
   {

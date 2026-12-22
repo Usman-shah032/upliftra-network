@@ -57,6 +57,12 @@ Every command below is run from a folder **outside** this repository (for
 example `D:\Users\AnusD\Backups\upliftra\<date>`), so that no dump can be
 committed by accident.
 
+The `ap-northeast-1` label in the pooler hostname is an AWS region name
+(Supabase's region list maps it to Northeast Asia, Tokyo). The project's
+actual region is read from the project's settings in the Supabase
+dashboard and is **not** inferred from the hostname; it is an
+owner-confirmation item for the Privacy Policy (Phase 8B.2).
+
 ### 2.2 Schema and data
 
 ```powershell
@@ -117,18 +123,55 @@ digest-check command in backend/README.md, "Migrations", verifies the
 files against the journal). A backup whose history does not match the
 journal is a backup of an unknown schema; investigate before relying on it.
 
-### 2.5 Schedule and retention
+### 2.5 Schedule and retention (proposed policy)
+
+This is the **proposed** operational policy. It is not yet a practised one:
+no dump has been taken as of 22 December 2026. It becomes practice at the
+first verified dump and restore rehearsal (section 6), which precede the
+legal publication; the Privacy Policy and the Data Rights policy describe
+exactly this policy and must stay consistent with it.
 
 Until the plan includes automatic backups: a full dump (2.2) **weekly**
-and before every migration or owner-run maintenance script
-(`backend/db/maintenance/`), a roles dump (2.3) whenever a role changes,
-and the history query (2.4) with each dump. Keep the last four weekly
-dumps and every pre-migration dump for ninety days, then delete them with
-the same care as any other personal data: the dumps contain member
-records. Where the dumps are stored (an encrypted local disk, an
-encrypted off-site copy) is an owner decision recorded outside the
-repository; the Privacy Policy's statement about backups must be kept
-consistent with it (backend/db/maintenance/README.md, "Open items").
+and before every database change (a migration or an owner-run maintenance
+script from `backend/db/maintenance/`), a roles dump (2.3) whenever a role
+changes, and the history query (2.4) with each dump. Keep the last four
+weekly dumps and every pre-change dump for ninety days, then delete them
+with the same care as any other personal data: the dumps contain member
+records. Every dump and every Storage copy (section 3) is stored
+**encrypted**: on an encrypted disk, and as an archive encrypted with a
+strong password held in the owner's password manager when copied off the
+machine. Where the copies are kept is an owner decision recorded outside
+the repository.
+
+### 2.6 Owner actions on the current Supabase plan
+
+Read against Supabase's pricing and backups pages on 19 December 2026;
+re-check them before relying on any of this.
+
+1. Confirm the plan and the region in the project's settings.
+2. On the Free plan there are no automatic backups and no point-in-time
+   recovery: the weekly dump of section 2.2 is the only database backup.
+   Take the first dump, verify it (2.2 and 2.4) and rehearse the restore
+   (section 6) before the legal publication and before the first retention
+   or deletion run, and put the weekly dump in the calendar.
+3. Supabase pauses Free projects after a week without activity. A paused
+   project makes `GET /ready` answer 503 and every member request fail.
+   Confirm from Supabase's definition of activity whether the readiness
+   probe's queries count; if the project is ever paused, restore it from
+   the dashboard, check `GET /ready`, and consider the paid plan.
+4. If the project is moved to a paid plan, Supabase states daily backups
+   (seven days of retention on Pro) and point-in-time recovery as a paid
+   add-on. The owner's dumps remain necessary for Storage objects (never
+   included in Supabase's backups on any plan) and for retention beyond the
+   provider's window.
+5. Install a `pg_dump`/`pg_restore` client of the same major version as
+   the project's PostgreSQL (shown in the dashboard), and run the whole of
+   sections 2 and 5 once on the disposable project of section 6 before the
+   first production dump is relied on.
+6. Decide where the dumps and the Storage copy are stored (an encrypted
+   disk and an encrypted off-site copy) and record it outside the
+   repository; the retention figures of section 2.5 are what the Privacy
+   Policy and the Data Rights policy quote.
 
 ## 3. Storage objects (profile pictures)
 
@@ -265,13 +308,29 @@ reviewed statement.
 * Record the incident, the dump used, and the checks performed, outside
   the repository.
 
+### 5.6 Deletions completed after the backup was taken
+
+A restore must never bring back an account whose deletion the owner has
+confirmed to the person. Before the service resumes after any restore of
+data (5.1 or 5.2): read the request register (backend/db/maintenance/
+README.md, checklist) for every deletion completed after the dump's
+timestamp; for each, run `account_deletion_dry_run.sql` and
+`account_deletion_apply.sql` again with the address from the mailbox
+thread and the account id from the register, commit, and empty the
+Storage folder again (section 3 copies may hold the pictures too: delete
+them from the restored bucket). Only then reopen. The register therefore
+records, for every completed deletion, the date and the deleted account
+id, and nothing else about the person.
+
 ## 6. Restore drill (disposable project)
 
-Once before launch and then quarterly: create a throw-away Supabase
-project, perform sections 5.1 and 5.4 with the latest backup, run the
-runtime-role verification and the readiness probe of a locally built
-backend against it (`npm run test:db` and `npm run test:db:schema` are the
-owner-run tools), record the time taken and anything that did not work,
-then **delete the throw-away project**, because it holds member data.
+Once before the legal publication and then quarterly: create a throw-away
+Supabase project, perform sections 5.1, 5.4 and 5.6 with the latest
+backup, run the runtime-role verification and the readiness probe of a
+locally built backend against it (`npm run test:db` and
+`npm run test:db:schema` are the owner-run tools), record the time taken
+and anything that did not work, then **delete the throw-away project**,
+because it holds member data. The first rehearsal is a prerequisite of
+the publication sequence (Phase 8B.2 report, section 9).
 The drill is what makes the backup real; a dump that has never been
 restored is a hope, not a backup.

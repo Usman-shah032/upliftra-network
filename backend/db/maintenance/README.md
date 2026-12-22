@@ -95,10 +95,13 @@ is ever sent to an address that is not the account's registered address.
    editable anywhere; a change of address is handled as a deletion plus a
    new registration, and the policies say so.
 4. **Access or export.** Run `account_export.sql` with the verified address
-   (entered in both places); send the JSON result to the registered address
-   only. The profile picture, if any, is the object named in the result,
-   downloaded from the private Storage bucket in the Supabase dashboard and
-   attached to the same reply.
+   (entered in both places). The profile picture, if any, is the object named
+   in the result, downloaded from the private Storage bucket in the Supabase
+   dashboard. Put the JSON and the picture in an archive encrypted with a
+   strong password (for example 7-Zip's AES-256 format), attach it to a
+   reply in the verified request thread, to the registered address only, and
+   send the password to the same address in a separate message. Never send
+   an export before step 2 is complete, and never to any other address.
 5. **Deletion.** Follow "Account deletion" below, in order. The deletion is
    not complete, and is not confirmed to the person, until the Storage
    cleanup has been checked.
@@ -164,13 +167,83 @@ What is **not** removed, and the policies say so:
 Re-registration with the same address afterwards creates a new, unrelated
 account.
 
+## Daily and monthly checklist (Phase 8B.2)
+
+Everything below is owner-run; nothing is automated. Keep a **request
+register** outside the repository (a private spreadsheet: date received,
+kind of request, date verified from the registered address, date completed,
+what was done, e.g. "export sent", "deletion committed; Storage folder
+emptied and checked") as the index to the mailbox record; the policies
+promise completion within 30 days of receipt, and the register is how that
+is checked.
+
+**Daily (a few minutes)**
+
+1. Mailbox: read upliftranetwork@gmail.com for data-rights requests,
+   reports under the Community Guidelines and security notices. Enter new
+   requests in the register, acknowledge them and ask for verification the
+   same day (step 2 of "Data access, correction, export and deletion
+   requests").
+2. Deadlines: any open request received 25 or more days ago is finished
+   today; the 30-day clock runs from receipt, verification included.
+3. Retention, registration intents: run `retention_dry_run.sql`; if the
+   first row shows eligible intents, run `retention_apply.sql` with only
+   step 1 kept, as written (rollback), then with `COMMIT;`, and note the
+   count and date.
+4. The daily platform checks of docs/OPERATIONS.md, section 2.
+
+**Weekly**
+
+1. The database and Storage backups of docs/BACKUP-AND-RESTORE.md,
+   sections 2 and 3, and the history query of section 2.4.
+2. The dependency audit of docs/OPERATIONS.md, section 3.
+
+**Monthly (first working day)**
+
+1. Take a backup first (docs/BACKUP-AND-RESTORE.md, section 2.2): every
+   apply run is preceded by a dump.
+2. Run `retention_dry_run.sql` in full and read all five counts; then
+   `retention_apply.sql` in full as written (rollback), compare, then with
+   `COMMIT;`. Record the five counts and the date in the register.
+3. Private Storage cleanup: run, read-only, `SELECT account_id, object_key
+   FROM upliftra.profile_pictures ORDER BY account_id;` and list the
+   bucket's folders in the dashboard. Delete every folder whose account id
+   has no `accounts` row (a deletion whose Storage step was missed) and,
+   inside each remaining folder, every object other than the current
+   `object_key` (a superseded version the application's best-effort delete
+   left behind). Note what was deleted.
+4. Register review: every completed request has a completion date; no
+   open request is older than 30 days; the mailbox still holds the
+   confirmation e-mails for each.
+5. Provider notices: read any subprocessor-change notice received from the
+   providers (Supabase gives at least 30 days, Resend at least 14) and
+   decide whether the Privacy Policy's provider list needs a new version.
+
+**Quarterly**
+
+1. The restore drill of docs/BACKUP-AND-RESTORE.md, section 6.
+2. Re-read the providers' privacy, DPA and subprocessor pages and update
+   the evidence table kept with the Phase 8B.2 report; any change that
+   affects a statement in the Privacy Policy is a new published version.
+
 ## Open items the owner must settle before publication
 
-* The Supabase project region (Privacy Policy placeholder).
-* The transfer safeguard relied on for each provider (Vercel, Render,
-  Supabase, Resend), from their data processing terms (Privacy Policy
-  placeholder).
-* Calendar reminders for the daily and monthly runs.
-* If a figure for backup or infrastructure-log retention is ever to be
-  published, confirm it from the provider first; the policies currently
-  state none.
+* The Supabase project region, read from the project's settings in the
+  Supabase dashboard, never inferred from the pooler hostname (Privacy
+  Policy placeholder).
+* Vercel: the website is confirmed to run on the **Hobby** plan. Vercel's
+  data processing addendum states that it applies to Pro and Enterprise
+  plans, and the Privacy Policy says so and relies on no Vercel safeguard.
+  Vercel's Terms also limit Hobby to personal or non-commercial use. The
+  plan eligibility and contractual review are a prerequisite for opening
+  membership registration; no hosting upgrade is authorised by this note.
+* Backups: the schedule in docs/BACKUP-AND-RESTORE.md, section 2.5 (the
+  last four weekly dumps; pre-change dumps for ninety days; encrypted
+  storage) is a proposed policy, not yet a practised one. The first verified
+  backup and the isolated restore rehearsal (section 6 there) precede the
+  final publication, and the bracketed owner notes in the Privacy Policy
+  and the Data Rights policy are removed only then.
+* Calendar reminders for the daily, weekly, monthly and quarterly items
+  above.
+* If a figure for infrastructure-log or e-mail-log retention is ever to be
+  published, confirm it from the provider first; the policies state none.
