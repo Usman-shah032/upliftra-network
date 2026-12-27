@@ -59,12 +59,16 @@ function MentorPortalPage() {
           />
         </div>
 
-        <InfoNotice title="A complete profile helps" className="mt-8">
-          Members will see your profile when mentorship opens. Keep your headline, experience and skills current.
+        <InfoNotice title="How members find you" className="mt-8">
+          You are listed in the mentor directory, and other members can open your profile, only while your profile visibility is
+          set to Members. Keep your headline, experience and skills current; mentorship requests will follow later.
         </InfoNotice>
 
         <div className="mt-8 flex flex-wrap gap-3">
-          <ButtonLink to="/portal/profile">Edit your profile</ButtonLink>
+          <ButtonLink to="/portal/mentors">Open the mentor directory</ButtonLink>
+          <ButtonLink to="/portal/profile" variant="outline">
+            Edit your profile
+          </ButtonLink>
           <ButtonLink to="/portal" variant="outline">
             Back to your portal
           </ButtonLink>

@@ -21,12 +21,14 @@ import { createEmailDispatcher, type EmailDispatcher } from '../src/email/dispat
 import { createFakeEmailSender, type FakeEmailSender } from '../src/email/fake.js'
 import { createManualClock, type ManualClock } from '../src/lib/clock.js'
 import { createProfileModule, type ProfileModule } from '../src/profile/module.js'
+import { createMembersModule, type MembersModule } from '../src/members/module.js'
 import type { ObjectStorage } from '../src/storage/types.js'
 import type { LegalDocument } from '../src/db/constants.js'
 import type { LegalVersions } from '../src/legal/requirements.js'
 import { createFakeHasher, type FakeHasher } from './support/fake-hasher.js'
 import { MemoryAuthStore } from './support/memory-auth-store.js'
 import { MemoryProfileStore } from './support/memory-profile-store.js'
+import { MemoryMembersStore } from './support/memory-members-store.js'
 
 export const TEST_ORIGIN = 'http://localhost:5173'
 
@@ -144,6 +146,8 @@ export interface TestAppOptions {
   readonly auth?: AuthModule
   /** Profile module; omitted means no `/api/v1/profile` routes. */
   readonly profile?: ProfileModule
+  /** Members module; omitted means no `/api/v1/members` routes. */
+  readonly members?: MembersModule
 }
 
 export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestAppOptions = {}): TestApp {
@@ -155,6 +159,7 @@ export function createTestApp(overrides: Partial<AppConfig> = {}, options: TestA
     database: options.database,
     auth: options.auth,
     profile: options.profile,
+    members: options.members,
     configureTestRoutes: testRoutes,
   })
   return { app, logs }
@@ -187,6 +192,9 @@ export interface AuthHarness extends TestApp {
   /** Profile side of the same harness: shares the account map and the clock. */
   readonly profileStore: MemoryProfileStore
   readonly profile: ProfileModule
+  /** Member discovery over the same account, role, profile and picture maps. */
+  readonly membersStore: MemoryMembersStore
+  readonly members: MembersModule
 }
 
 export interface AuthHarnessOptions {
@@ -196,6 +204,7 @@ export interface AuthHarnessOptions {
   /** Dispatcher limits for the harness; omitted means the production limits. */
   readonly deliveryLimits?: Parameters<typeof createEmailDispatcher>[0]['limits']
   readonly profileLimiters?: Parameters<typeof createProfileModule>[0]['limiters']
+  readonly membersLimiters?: Parameters<typeof createMembersModule>[0]['limiters']
   /** Object storage for pictures; omitted means the explicit "none" provider (picture routes answer 503). */
   readonly storage?: ObjectStorage
   /** Admission limiter for receiving upload bodies; omitted means the production policy. */
@@ -251,8 +260,10 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
     processPicture: options.processPicture,
     newPictureVersion: options.newPictureVersion,
   })
-  const base = createTestApp({ appOrigin }, { logs, auth: module, profile })
-  return { ...base, store, email, hasher, clock, module, delivery, profileStore, profile }
+  const membersStore = new MemoryMembersStore(store, profileStore)
+  const members = createMembersModule({ store: membersStore, profiles: profileStore, pictures: profile.pictures, clock, limiters: options.membersLimiters })
+  const base = createTestApp({ appOrigin }, { logs, auth: module, profile, members })
+  return { ...base, store, email, hasher, clock, module, delivery, profileStore, profile, membersStore, members }
 }
 
 /** Reads the raw token out of the first fake e-mail's link fragment. */

@@ -6,6 +6,7 @@ import type { EdgeConfig } from './config/edge.js'
 import type { AppConfig } from './config/env.js'
 import type { Logger } from './lib/logger.js'
 import type { ProfileModule } from './profile/module.js'
+import type { MembersModule } from './members/module.js'
 import { corsPolicy } from './middleware/corsPolicy.js'
 import { EDGE_PROTECTED_PREFIX, edgeAuthentication } from './middleware/edgeAuthentication.js'
 import { errorHandler } from './middleware/errorHandler.js'
@@ -46,6 +47,8 @@ export interface CreateAppOptions {
   readonly auth?: AuthModule
   /** Profile module (store, service, limiters); needs `auth`. When absent no `/api/v1/profile` route exists. */
   readonly profile?: ProfileModule
+  /** Member discovery (Phase 9A); omitted means no `/api/v1/members` routes. Needs `auth` and `profile`. */
+  readonly members?: MembersModule
   /**
    * Test hook: mounts extra routes after the real ones and before the 404 and
    * error handlers, so tests can exercise parsing and error paths without
@@ -70,7 +73,7 @@ export interface CreateAppOptions {
  *  8. JSON 404
  *  9. JSON error handler
  */
-export function createApp({ config, logger, edge, database, auth, profile, configureTestRoutes }: CreateAppOptions): Express {
+export function createApp({ config, logger, edge, database, auth, profile, members, configureTestRoutes }: CreateAppOptions): Express {
   const app = express()
 
   app.disable('x-powered-by')
@@ -96,7 +99,7 @@ export function createApp({ config, logger, edge, database, auth, profile, confi
 
   app.use(createHealthRouter())
   app.use(createReadinessRouter(database))
-  app.use(API_V1_PREFIX, createApiV1Router({ auth, profile }))
+  app.use(API_V1_PREFIX, createApiV1Router({ auth, profile, members }))
   configureTestRoutes?.(app)
 
   app.use(notFound())

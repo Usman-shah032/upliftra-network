@@ -9,6 +9,8 @@ import { createDatabase, DATABASE_TIMEOUTS, type DatabaseHandle } from './db/poo
 import { createEmailDispatcher, createEmailSender, parseEmailBudgetEnv, parseEmailEnv, type EmailConfig, type EmailOutboundBudget } from './email/index.js'
 import { systemClock } from './lib/clock.js'
 import { createLogger } from './lib/logger.js'
+import { createMembersModule } from './members/module.js'
+import { DrizzleMembersStore } from './members/store.drizzle.js'
 import { createProfileModule } from './profile/module.js'
 import { DrizzleProfileStore } from './profile/store.drizzle.js'
 import { startServer } from './server.js'
@@ -105,9 +107,13 @@ async function main(): Promise<void> {
   // Object storage for profile pictures: built from validated configuration only; no request
   // is made until a picture route needs one. The "none" provider answers those routes 503.
   const storage = createObjectStorage(config.storage)
-  const profile = createProfileModule({ store: new DrizzleProfileStore(database.orm), storage, clock: systemClock })
+  const profileStore = new DrizzleProfileStore(database.orm)
+  const profile = createProfileModule({ store: profileStore, storage, clock: systemClock })
+  // Member discovery (Phase 9A): read-only queries over the same tables and pool; a visible
+  // member's records and picture are read through the profile store and picture service.
+  const members = createMembersModule({ store: new DrizzleMembersStore(database.orm), profiles: profileStore, pictures: profile.pictures, clock: systemClock })
 
-  const app = createApp({ config: config.app, logger, edge: config.edge, database, auth, profile })
+  const app = createApp({ config: config.app, logger, edge: config.edge, database, auth, profile, members })
 
   let running
   try {

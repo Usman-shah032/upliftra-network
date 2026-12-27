@@ -42,7 +42,7 @@ function PrivacyForm({ head }: PrivacyFormProps) {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-6">
-      <FormSection title="Privacy and visibility" description="Who may see your profile once member discovery exists.">
+      <FormSection title="Privacy and visibility" description="Who may see your profile.">
         <RadioGroup
           name="visibility"
           label="Profile visibility"
@@ -58,16 +58,17 @@ function PrivacyForm({ head }: PrivacyFormProps) {
             {
               value: 'members',
               label: 'Members',
-              description: 'Signed-in Upliftra members will be able to see your profile once member discovery is available.',
+              description:
+                'Signed-in Upliftra members can open your profile. If your mentor access is approved, you are also listed in the mentor directory.',
             },
           ]}
           error={serverErrors['visibility']}
         />
 
-        <InfoNotice title="Not published yet">
-          Member discovery and profile pages for other members are not available yet. Whatever you choose, your profile is not
-          searchable or visible to anyone else today, and nothing is published. The preference is stored so it applies when
-          discovery launches.
+        <InfoNotice title="What members can see">
+          With Members, signed-in members see your display name, picture, headline, about text, location, education, experience,
+          skills and achievements, and your approved roles. Visitors and search engines never see profiles, and your e-mail
+          address is never shown. Changing back to Private takes effect immediately.
         </InfoNotice>
 
         {error && <Alert variant="danger">{error}</Alert>}

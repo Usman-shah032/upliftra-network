@@ -403,6 +403,7 @@ administrator credentials never go in either file: the API cannot use them.
 | `/api/v1/auth/*` | Authentication (Phase 7C); see the table in "Authentication" below. |
 | `/api/v1/legal/*` | Legal requirements, the signed-in member's standing and re-acceptance (Phase 8A.2 step B); see "Legal acceptance" below. |
 | `/api/v1/profile/*` | The signed-in member's own profile (Phase 7G step C); see the table in "Profiles" below. |
+| `/api/v1/members/*` | What signed-in members may see of each other: the mentor directory and member profiles (Phase 9A); see "Member discovery" below. |
 | `/api/v1/*` | Every other path returns the JSON 404 below. |
 
 Startup does not query the database. An unreachable database therefore
@@ -1204,6 +1205,76 @@ retry on a serialization failure) run without a database, without a
 network and without a bucket. They do not prove how Supabase Storage or
 PostgreSQL behave: **no live service was contacted**, and the live checks
 remain pending.
+
+## Member discovery (Phase 9A)
+
+What signed-in members may see of each other, under `/api/v1/members`.
+This is the first use of the `visibility` preference stored since Phase
+7G: a member whose profile is `private` (the default, and what every
+account has until the member changes it in the editor) is invisible on
+every route below, exactly as before this phase. Nothing is public: every
+route needs a live session and legal compliance, like the profile routes.
+
+| Method and path | Access | Success | Notes |
+|---|---|---|---|
+| `GET /members/mentors?limit=&cursor=` | session, compliant | `200 { mentors: [MemberSummary], nextCursor }` | Active accounts with an **approved** `mentor` role and `members` visibility, in display-name order (byte order, the `"C"` collation) then account id. `limit` is 1-50 (default 20); `cursor` is the opaque value of the previous page's `nextCursor`; `400 VALIDATION_FAILED` names `limit` or `cursor` with a fixed rule, never the value. |
+| `GET /members/:accountId/profile` | session, compliant | `200 { member, education, experience, skills, achievements }` | Any member, mentor or not, who is active and chose `members` visibility. `member` carries `accountId`, `displayName`, `headline`, `about`, `location`, `roles` (approved member roles only), `updatedAt`, `picture`. Never the visibility preference, the completion score, the e-mail, status, category, legal standing, sessions or role requests. |
+| `GET /members/:accountId/picture?v=<version>` | session, compliant | `200 image/jpeg` | The member's current picture when `version` names it, streamed with the same headers as `GET /profile/me/picture` (`Cache-Control: private, no-store`, `Vary: Cookie`, never a 304). |
+
+**One answer for every refusal.** `404 MEMBER_NOT_FOUND` is returned for
+an account that does not exist, one that is `suspended` or
+`deactivated`, one whose profile is `private` or has no `profiles` row,
+and an id that is not a UUID; no detail distinguishes them, so a request
+can never confirm that a private member exists. The picture route applies
+the member rule first and reads no picture row for a member who may not
+be read; only then does a stale or malformed version answer
+`404 PROFILE_PICTURE_NOT_FOUND`.
+
+**Policy in one place.** `src/members/policy.ts` holds `isMemberVisible`
+(`status = 'active' AND visibility = 'members'`), the page sizes and the
+reads limiter rule (120 per IP per minute, separate from the profile and
+authentication budgets). The directory query encodes the same rule in its
+predicates (`store.drizzle.ts`), so a member who does not qualify is never
+read and then dropped; the viewer's identity plays no part in the answer,
+so every member sees the same directory. A change of visibility, a role
+decision or a suspension takes effect on the next request: nothing is
+cached (`Cache-Control: no-store` on every response).
+
+**Reads only.** The store (`src/members/store.ts`) has two methods,
+`findMemberHead` and `listMentors`, both plain `SELECT`s outside any
+transaction over `accounts`, `profiles`, `account_roles`,
+`profile_skills` and `profile_pictures`, all of which the runtime role may
+read; a visible member's records and picture bytes are then read through
+the profile store and the picture service, so the profile tables keep one
+reader implementation. No migration, grant or new table was needed.
+
+**Paging.** Keyset, not offset: `nextCursor` is base64url of the last
+entry's `(displayName, accountId)`, validated strictly on return (only the
+canonical encoding is accepted) and compared in byte order on both sides
+(`collate "C"` in SQL, `compareCodePoints` in the in-memory double), so a
+page is stable under concurrent sign-ups and the cursor means the same
+position on every host. A directory entry carries the first 8 skills by
+position; the profile carries them all.
+
+**Still private by contract.** The published privacy and terms drafts say
+that profiles are private today and that the preference only records a
+wish "once member discovery exists". Deploying this phase makes that
+sentence untrue for members who chose `members`: the legal texts (both
+the frontend copies in `frontend/src/data/` and the drafts in
+`.tooling/beta-launch/legal-texts/`) and the profile editor's wording must
+be updated, and the owner must approve both, before the routes are
+reachable from the public origin. Until then the backend change is inert:
+no frontend calls these routes.
+
+**Offline verification.** `tests/members-policy.test.ts` (the rule, the
+order, the cursor codec and its refusals, the query parsing),
+`tests/members-router.test.ts` (the middleware chain, every exclusion of
+the directory, the order and paging over shared display names, the
+response shapes, the uniform 404, a visibility flip, the picture headers
+and the no-read guarantee) and `tests/members-store-drizzle.test.ts` (the
+exact SQL, the keyset predicate, the extra-row `hasMore`, the privilege
+audit). None of them proves what PostgreSQL does with the statements: the
+owner-run `npm run test:db` remains the live check.
 
 ## Response conventions
 

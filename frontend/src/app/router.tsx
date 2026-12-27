@@ -121,6 +121,12 @@ export const router = createBrowserRouter([
                     children: [
                       { path: '/portal', lazy: lazyFrom(portalPages, 'PortalHomePage') },
                       { path: '/portal/profile', lazy: lazyFrom(portalPages, 'ProfilePage') },
+                      // Member discovery (Phase 9A): any signed-in, compliant
+                      // member may browse approved mentors and open the profile
+                      // of a member who chose to be visible; the backend decides
+                      // visibility on every request.
+                      { path: '/portal/mentors', lazy: lazyFrom(portalPages, 'MentorDirectoryPage') },
+                      { path: '/portal/members/:accountId', lazy: lazyFrom(portalPages, 'MemberProfilePage') },
                       {
                         // Capability-gated areas: the guard decides from the
                         // backend's authorization, never from the category.

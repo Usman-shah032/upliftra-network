@@ -53,6 +53,12 @@ interface RequestContext {
 export interface PictureService {
   /** The stored bytes for the account's current picture when `version` names it; 404 otherwise. */
   get(input: RequestContext & { readonly version: string }): Promise<{ readonly bytes: Buffer; readonly record: ProfilePictureRecord }>
+  /**
+   * The same read for an account that is not the session's: the caller has
+   * established that the account may be read (member discovery, Phase 9A).
+   * Same answers as `get`.
+   */
+  getOf(input: { readonly accountId: string; readonly version: string; readonly log: Logger }): Promise<{ readonly bytes: Buffer; readonly record: ProfilePictureRecord }>
   /** Decodes and re-encodes an upload (CPU-bound; run under the admission limiter). Throws 400 on refusal. */
   prepare(bytes: Uint8Array, declaredType: string): Promise<ProcessedPicture>
   /** Stores a prepared picture as the account's new picture, replacing and cleaning up the previous one. */
@@ -96,27 +102,36 @@ export function createPictureService(deps: PictureServiceDependencies): PictureS
     }
   }
 
+  /** The stored bytes of one account's current picture when `version` names it; 404 otherwise, 503 when storage cannot answer. */
+  async function read(accountId: string, version: string, log: Logger): Promise<{ readonly bytes: Buffer; readonly record: ProfilePictureRecord }> {
+    const record = await deps.store.loadPicture(accountId)
+    if (!record || record.version !== version) throw profilePictureNotFound()
+    if (!storage.configured) throw storageUnavailable()
+    let bytes: Buffer | undefined
+    try {
+      bytes = await storage.get(record.objectKey)
+    } catch (error) {
+      log.warn({ operation: 'profile.picture.get', err: error, ...describeStorageFailure(error) }, 'profile picture retrieval failed')
+      throw storageUnavailable(error)
+    }
+    if (bytes === undefined) {
+      log.warn({ operation: 'profile.picture.missing_object' }, 'profile picture row references an object that is missing from storage')
+      throw profilePictureNotFound()
+    }
+    return { bytes, record }
+  }
+
   return {
     async current(accountId) {
       return deps.store.loadPicture(accountId)
     },
 
     async get({ account, version, log }) {
-      const record = await deps.store.loadPicture(account.id)
-      if (!record || record.version !== version) throw profilePictureNotFound()
-      if (!storage.configured) throw storageUnavailable()
-      let bytes: Buffer | undefined
-      try {
-        bytes = await storage.get(record.objectKey)
-      } catch (error) {
-        log.warn({ operation: 'profile.picture.get', err: error, ...describeStorageFailure(error) }, 'profile picture retrieval failed')
-        throw storageUnavailable(error)
-      }
-      if (bytes === undefined) {
-        log.warn({ operation: 'profile.picture.missing_object' }, 'profile picture row references an object that is missing from storage')
-        throw profilePictureNotFound()
-      }
-      return { bytes, record }
+      return read(account.id, version, log)
+    },
+
+    async getOf({ accountId, version, log }) {
+      return read(accountId, version, log)
     },
 
     async prepare(bytes, declaredType) {

@@ -176,6 +176,19 @@ function PortalHomePage() {
               <RoleStandingCard role={model.role} standing={model.standing} onRefresh={() => void refresh()} />
             )}
 
+            <div className="rounded-card border border-line bg-surface p-5">
+              <h2 className="text-subheading text-ink">Mentor directory</h2>
+              <p className="mt-2 text-supporting text-muted">
+                Browse approved mentors who chose to be visible to members, and open their profiles. Requests and sessions are not
+                available yet.
+              </p>
+              <div className="mt-4">
+                <ButtonLink to="/portal/mentors" variant="outline" size="sm">
+                  Browse mentors
+                </ButtonLink>
+              </div>
+            </div>
+
             <div>
               <h2 className="text-subheading text-ink">For {CATEGORY_LABELS[account.category].toLowerCase()} members</h2>
               <ul className="mt-3 space-y-3">

@@ -246,14 +246,18 @@ function MentorsPage() {
               Mentorship on Upliftra Network is planned to connect you with
               experienced professionals who can help you build skills, make
               better career decisions and understand the industry with greater
-              clarity. Mentor profiles and requests are not available yet.
+              clarity. Signed-in members can browse approved mentors in the
+              mentor directory; mentorship requests are not available yet.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row">
               <ButtonLink to="/register" size="lg">
                 Join Upliftra
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </ButtonLink>
-              <ButtonLink to="#guidance-details" variant="outline" size="lg">
+              <ButtonLink to="/portal/mentors" variant="outline" size="lg">
+                Browse the mentor directory
+              </ButtonLink>
+              <ButtonLink to="#guidance-details" variant="ghost" size="lg">
                 Explore mentorship
               </ButtonLink>
             </div>
