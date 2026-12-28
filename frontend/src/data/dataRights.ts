@@ -1,5 +1,5 @@
 /**
- * Data Rights and Account Deletion Policy, version 1.0 (revised draft of 22 December 2026).
+ * Data Rights and Account Deletion Policy, version 1.0 (final text of 28 December 2026).
  *
  * GENERATED from .tooling/beta-launch/legal-texts/data-rights.md by the review
  * script; edit the markdown and regenerate rather than editing this file.
@@ -87,8 +87,8 @@ export const dataRightsSections: LegalSection[] = [
     items: [
       'A single record that an account was deleted on a given date, holding no identifier, no e-mail address and no IP address. It is a count, not a trace of you.',
       'E-mails you exchanged with upliftranetwork@gmail.com about your request, kept as the record that the request was made and fulfilled.',
-      'Messages already delivered to you through our e-mail provider, which are in your mailbox and in the provider\'s delivery records for the limited period the provider keeps them under its own terms.',
-      'Copies in the database backups the operator takes, kept under the operator\'s backup policy (the last four weekly backups and, for ninety days, a backup taken before each database change, stored encrypted) and then deleted, and entries in our hosting providers\' infrastructure logs until those expire under the providers\' schedules. We do not restore deleted accounts from backups: if a backup is ever restored, every deletion completed after it was taken is applied again before the service resumes. [Owner: publish only after the first verified backup and the isolated restore rehearsal have been completed.]',
+      'Messages already delivered to you through our e-mail provider, which are in your mailbox and in the provider\'s delivery records for the 30 days the provider keeps them under its own terms.',
+      'Copies in the database backups the operator takes, kept under the operator\'s backup policy (the last four weekly backups and, for ninety days, a backup taken before each database change, stored encrypted) and then deleted, and entries in our hosting providers\' infrastructure logs until those expire under the providers\' schedules. We do not restore deleted accounts from backups: if a backup is ever restored, every deletion completed after it was taken is applied again before the service resumes.',
     ],
   },
   {

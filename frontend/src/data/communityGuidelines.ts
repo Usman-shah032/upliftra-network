@@ -1,5 +1,5 @@
 /**
- * Community Guidelines, version 1.0 (replacement draft of 18 December 2026).
+ * Community Guidelines, version 1.0 (final text of 28 December 2026).
  *
  * GENERATED from .tooling/beta-launch/legal-texts/community-guidelines.md by the review
  * script; edit the markdown and regenerate rather than editing this file.
@@ -21,7 +21,7 @@ export const communityGuidelinesSections: LegalSection[] = [
     id: 'where-you-can-take-part-today',
     title: 'Where you can take part today',
     paragraphs: [
-      'Today the platform offers accounts, private profiles and informational content. There is no messaging, no public profile, no member directory, no comments and no in-platform community yet; those features are planned. Conversations between members currently happen in the WhatsApp community, which runs on WhatsApp under WhatsApp\'s own terms and privacy practices, and at sessions and events. These guidelines apply there in the same way, and they will apply to the in-platform community when it opens.',
+      'Today the platform offers accounts, profiles that are private unless you choose to show them to signed-in members, a directory of approved mentors who chose to be visible, and informational content. There is no messaging, no public profile, no comments and no in-platform community yet; those features are planned. Conversations between members currently happen in the WhatsApp community, which runs on WhatsApp under WhatsApp\'s own terms and privacy practices, and at sessions and events. These guidelines apply there in the same way, and they will apply to the in-platform community when it opens.',
     ],
   },
   {
@@ -45,6 +45,7 @@ export const communityGuidelinesSections: LegalSection[] = [
       'Treat everyone with courtesy. Harassment, threats, bullying, hate speech and discrimination on any ground, including gender, religion, ethnicity, nationality, disability, age or sexual orientation, are not tolerated.',
       'No sexual content, unwanted advances or sexualised comments. Mentorship and professional contact must stay professional.',
       'Respect privacy. Do not share other people\'s personal information, contact details, photographs or private conversations without their permission.',
+      'What you see of other members on the platform (their profiles and the mentor directory) is for professional networking here. Do not copy, collect or republish another member\'s profile information elsewhere.',
       'Disagree constructively. Criticise ideas, not people.',
     ],
   },

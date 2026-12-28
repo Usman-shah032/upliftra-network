@@ -1,5 +1,5 @@
 /**
- * Cookie Policy, version 1.0 (replacement draft of 18 December 2026).
+ * Cookie Policy, version 1.0 (final text of 28 December 2026).
  *
  * GENERATED from .tooling/beta-launch/legal-texts/cookies.md by the review
  * script; edit the markdown and regenerate rather than editing this file.

@@ -30,8 +30,12 @@ export type LegalDocumentEntry = {
   publication: LegalPublication
 }
 
-/** Version 1.0 of every document, drafted 18 December 2026, pending the owner's final approval and publication. */
-const DRAFT_1_0: LegalPublication = { status: 'draft', version: '1.0', effectiveDate: null }
+/**
+ * Version 1.0 of every document and of the declaration, approved by the
+ * owner and published with effect from 28 December 2026, the date the
+ * texts went live. The backend's `LEGAL_*_VERSION` variables are `1.0`.
+ */
+const PUBLISHED_1_0: LegalPublication = { status: 'published', version: '1.0', effectiveDate: '2026-12-28' }
 
 export const legalDocuments: Readonly<Record<LegalDocumentId, LegalDocumentEntry>> = {
   terms: {
@@ -41,7 +45,7 @@ export const legalDocuments: Readonly<Record<LegalDocumentId, LegalDocumentEntry
     path: '/terms',
     description:
       'The terms for using Upliftra Network: the free public beta, eligibility from 18, account responsibilities, acceptable use, your content, what we do not promise, liability limits and governing law.',
-    publication: DRAFT_1_0,
+    publication: PUBLISHED_1_0,
   },
   privacy: {
     id: 'privacy',
@@ -50,7 +54,7 @@ export const legalDocuments: Readonly<Record<LegalDocumentId, LegalDocumentEntry
     path: '/privacy',
     description:
       'What personal information Upliftra Network collects, why, who processes it, how long it is kept, how it is secured and the rights you have over it.',
-    publication: DRAFT_1_0,
+    publication: PUBLISHED_1_0,
   },
   cookies: {
     id: 'cookies',
@@ -59,7 +63,7 @@ export const legalDocuments: Readonly<Record<LegalDocumentId, LegalDocumentEntry
     path: '/cookies',
     description:
       'The one strictly necessary session cookie Upliftra Network sets when you sign in, what it does, and what the website does not use: no analytics, advertising or tracking.',
-    publication: DRAFT_1_0,
+    publication: PUBLISHED_1_0,
   },
   'community-guidelines': {
     id: 'community-guidelines',
@@ -68,7 +72,7 @@ export const legalDocuments: Readonly<Record<LegalDocumentId, LegalDocumentEntry
     path: '/community-guidelines',
     description:
       'The conduct expected of everyone on Upliftra Network, in its sessions and in the WhatsApp community: honesty, respect, safety, how to report a problem and what happens when the guidelines are broken.',
-    publication: DRAFT_1_0,
+    publication: PUBLISHED_1_0,
   },
   'data-rights': {
     id: 'data-rights',
@@ -77,7 +81,7 @@ export const legalDocuments: Readonly<Record<LegalDocumentId, LegalDocumentEntry
     path: '/data-rights',
     description:
       'How to exercise your rights over the information Upliftra Network holds about you, how requests are verified, and exactly what account deletion removes and what remains.',
-    publication: DRAFT_1_0,
+    publication: PUBLISHED_1_0,
   },
 }
 
@@ -92,7 +96,7 @@ export const legalDocumentList: readonly LegalDocumentEntry[] = LEGAL_DOCUMENT_I
 export const adultEligibilityDeclaration = {
   title: 'Adult eligibility declaration',
   text: 'I confirm that I am at least 18 years old.',
-  publication: DRAFT_1_0,
+  publication: PUBLISHED_1_0,
 } as const
 
 /** The publication state of the three things the backend records acceptances of, keyed as the backend keys them. */

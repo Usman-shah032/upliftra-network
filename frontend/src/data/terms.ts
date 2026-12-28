@@ -1,5 +1,5 @@
 /**
- * Terms of Service, version 1.0 (revised draft of 22 December 2026).
+ * Terms of Service, version 1.0 (final text of 28 December 2026).
  *
  * GENERATED from .tooling/beta-launch/legal-texts/terms.md by the review
  * script; edit the markdown and regenerate rather than editing this file.
@@ -22,7 +22,7 @@ export const termsSections: LegalSection[] = [
     id: 'the-service-today-a-free-public-beta',
     title: 'The service today: a free public beta',
     paragraphs: [
-      'Upliftra Network is in a free public beta. What exists today is: a public website with informational career pathways, course outlines and session listings; member accounts; a private profile; and a signed-in portal that shows your account, your profile completion and the status of any role request. Mentorship, mentor profiles, member discovery, messaging, job listings and applications, recruitment tools, event registration through the platform, course enrolment, certificates, the in-platform community and the AI features described on the website are planned and are not available. Where the website describes a planned feature, it says so.',
+      'Upliftra Network is in a free public beta. What exists today is: a public website with informational career pathways, course outlines and session listings; member accounts; a profile that is private unless you choose to show it to other members; a signed-in portal that shows your account, your profile completion, the status of any role request, and the same pathways, course outlines and sessions; a directory of approved mentors who chose to be visible; and the profile pages of members who chose to be visible. Registration is open to the roles named on the registration page (at launch, students; other roles follow in later phases). Mentorship requests and sessions, messaging, job listings and applications, recruitment tools, event registration through the platform, course enrolment, certificates, the in-platform community and the AI features described on the website are planned and are not available. Where the website describes a planned feature, it says so.',
       'Because the service is a beta, it may change, pause or end, and features may be added, altered or withdrawn, at any time. We will give notice on the website where we reasonably can. No fee is charged for any part of the service today. If paid services are introduced later, they will be described clearly and separately before you are asked to pay for anything.',
     ],
   },
@@ -35,7 +35,7 @@ export const termsSections: LegalSection[] = [
       'You must be at least 18 years old to create an account. You declare this explicitly when you register, and we rely on that declaration.',
       'You must register with an e-mail address you control and keep it under your control. Registration is completed only by following the link we send to that address.',
       'The information you give us must be accurate and kept up to date. You must use the platform under your own identity and may hold only one account.',
-      'Choosing \'mentor\' or \'recruiter / company\' when you register records how you intend to take part. It grants no mentor, recruiter or other privileged access; any such access is confirmed separately by Upliftra Network, and no mentor or recruiter tools exist yet.',
+      'Registration offers the roles open at the time. Choosing \'mentor\' or \'recruiter / company\', where offered, records how you intend to take part. It grants no mentor, recruiter or other privileged access; any such access is confirmed separately by Upliftra Network, and no mentor or recruiter tools exist yet.',
       'You are responsible for everything done through your account. Keep your password private, use a password that is not reused elsewhere, and tell us at upliftranetwork@gmail.com if you believe your account has been accessed without your permission.',
       'We may refuse, suspend or close an account that breaches these Terms or the Community Guidelines, that we reasonably believe is fraudulent or automated, or where the law requires it. Where practical we will tell you why.',
     ],
@@ -59,7 +59,7 @@ export const termsSections: LegalSection[] = [
     id: 'your-content',
     title: 'Your content',
     paragraphs: [
-      'Your profile may hold a display name, a headline, an \'about\' text, a location, education, experience, skills, achievements and a profile picture, within the limits the editor shows. You own what you upload. You grant us the non-exclusive, royalty-free, worldwide licence to store, process, display and transmit that content as needed to operate the service for you, including to show it to you in your portal, and to show it to other members if you later choose a visibility setting that allows this once member discovery exists. Today profiles are private: no other member, visitor or search engine can see your profile.',
+      'Your profile may hold a display name, a headline, an \'about\' text, a location, education, experience, skills, achievements and a profile picture, within the limits the editor shows. You own what you upload. You grant us the non-exclusive, royalty-free, worldwide licence to store, process, display and transmit that content as needed to operate the service for you, including to show it to you in your portal and, only if you set your profile visibility to \'Members\', to show it to other signed-in members in the mentor directory and on your member profile page. Profiles are private by default, and no visitor who is not signed in and no search engine can see any profile. You may change the setting at any time; we stop showing your profile to other members as soon as you set it back to \'Private\'.',
       'You are responsible for the content you upload and must have the right to upload it. We may remove content that breaches these Terms or the Community Guidelines, and we may be required to remove content by law. Profile pictures are converted to a fixed-size JPEG when uploaded; the original file is not kept.',
     ],
   },
