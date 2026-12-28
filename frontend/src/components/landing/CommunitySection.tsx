@@ -48,16 +48,17 @@ function CommunitySection() {
               Your experience can help someone move forward.
             </h3>
             <p className="mt-2 flex-1 text-supporting text-muted">
-              Mentor a student, speak at a session or run a workshop. Register
-              as a mentor to record your interest; mentor access is confirmed
-              separately by Upliftra Network, and mentor profiles are planned.
+              Mentor a student, speak at a session or run a workshop. Mentor
+              registration opens in a later phase; until then, contact us to
+              record your interest. Mentor access is confirmed separately by
+              Upliftra Network.
             </p>
             <div className="mt-6">
               <Link
-                to="/register?role=mentor"
+                to="/contact#mentorship"
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-control text-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30"
               >
-                Become a mentor or speaker
+                Contact us about mentoring
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             </div>

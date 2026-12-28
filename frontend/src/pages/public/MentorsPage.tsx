@@ -477,8 +477,8 @@ function MentorsPage() {
                 <p className="mt-4 text-body text-white/75">
                   Upliftra is designed to bring learners and professionals closer
                   together through meaningful conversations, practical knowledge
-                  and long-term professional connections. Join as a learner, or
-                  give back as a mentor or speaker.
+                  and long-term professional connections. Join as a student now;
+                  mentor registration opens in a later phase.
                 </p>
               </div>
               <div className="flex shrink-0 flex-col gap-3 sm:flex-row">
@@ -487,12 +487,12 @@ function MentorsPage() {
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </ButtonLink>
                 <ButtonLink
-                  to="/register?role=mentor"
+                  to="/contact#mentorship"
                   variant="ghost"
                   size="lg"
                   className="border border-white/25 text-white hover:bg-white/10 hover:text-white focus-visible:ring-white/40"
                 >
-                  Become a mentor
+                  Contact us about mentoring
                 </ButtonLink>
               </div>
             </div>

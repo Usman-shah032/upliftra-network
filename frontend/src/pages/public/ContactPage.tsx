@@ -41,27 +41,31 @@ const inquiries = [
     icon: Users,
     title: 'Mentorship',
     description:
-      'For students and graduates who want guidance, and for professionals who want to mentor, speak at a session or run a workshop.',
+      'For students and graduates who want guidance, and for professionals who want to mentor, speak at a session or run a workshop. Mentor registration opens in a later phase; record your interest here meanwhile.',
     include: [
       'Your field and current stage (studying, graduate, working)',
       'The kind of guidance you want, or the experience you can share',
       'How much time you can commit',
     ],
     action: { label: 'Explore mentorship', to: '/mentors' },
-    secondary: { label: 'Register as a mentor', to: '/register' },
+    secondary: { label: 'Sessions and workshops', to: '/events' },
   },
   {
     id: 'recruitment',
     icon: Briefcase,
     title: 'Recruitment and hiring',
     description:
-      'For companies and recruiters who want to share internships, jobs or graduate programs with the community or run a recruitment drive; publishing listings on the platform is planned.',
+      'For companies and recruiters who want to share internships, jobs or graduate programs with the community or run a recruitment drive. Recruiter registration and publishing listings on the platform are planned for a later phase.',
     include: [
       'Your organization and the roles you are hiring for',
       'Location, format and eligibility',
       'The official application route candidates should use',
     ],
-    action: { label: 'Join as a company or recruiter', to: '/register' },
+    action: {
+      label: 'Ask in the WhatsApp community',
+      to: site.links.whatsappCommunity,
+      external: true,
+    },
   },
   {
     id: 'partnerships',

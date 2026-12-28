@@ -35,8 +35,8 @@ const partnerTypes = [
 
 /**
  * The homepage's one dark band: organizations' collaboration routes as
- * three bordered columns on navy, with the recruiter registration and
- * partnership contact actions.
+ * three bordered columns on navy, with the hiring and partnership contact
+ * actions (recruiter registration opens in a later phase).
  */
 function PartnersSection() {
   return (
@@ -55,8 +55,8 @@ function PartnersSection() {
             tone="dark"
           />
           <div className="flex shrink-0 flex-col gap-3 sm:flex-row">
-            <ButtonLink to="/register?role=recruiter" variant="inverse" size="lg">
-              Join as a company or recruiter
+            <ButtonLink to="/contact#recruitment" variant="inverse" size="lg">
+              Contact us about hiring
             </ButtonLink>
             <ButtonLink
               to="/contact#partnerships"

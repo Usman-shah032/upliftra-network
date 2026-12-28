@@ -13,13 +13,16 @@ import ButtonLink from '../ui/ButtonLink'
 import SectionHeading from './SectionHeading'
 
 /**
- * The four roles the registration form supports today. The `role` value is
- * passed to /register as a query parameter so the form can preselect it;
- * it is a UI preference only and carries no authorization.
+ * The four member roles. Registration is open to students in this phase
+ * (`open: true`, linking to /register with the role preselected; a UI
+ * preference only, carrying no authorization). The other roles register in
+ * later phases: their cards say so and offer the honest route that exists
+ * today (contact, or browsing the public content).
  */
 const portals = [
   {
     role: 'student',
+    open: true,
     icon: GraduationCap,
     title: 'Student Portal',
     text: 'For students and recent graduates starting out: explore career paths and find the people and resources that help you take the first step.',
@@ -30,9 +33,11 @@ const portals = [
       'Mentorship from professionals (planned)',
     ],
     cta: 'Join as a student',
+    to: '/register?role=student',
   },
   {
     role: 'professional',
+    open: false,
     icon: Briefcase,
     title: 'Professional Portal',
     text: 'For working professionals who want to keep moving: sharpen skills, widen your network and prepare for the next role.',
@@ -42,10 +47,12 @@ const portals = [
       'Networking with peers and mentors (planned)',
       'Skill development paths',
     ],
-    cta: 'Join as a professional',
+    cta: 'Browse course outlines',
+    to: '/learning',
   },
   {
     role: 'mentor',
+    open: false,
     icon: UserRoundCheck,
     title: 'Mentor Portal',
     text: 'For experienced people who want to give back: share what you know and help students and professionals move forward.',
@@ -55,10 +62,12 @@ const portals = [
       'Speak at sessions and workshops',
       'Join mentorship programs as they launch',
     ],
-    cta: 'Join as a mentor',
+    cta: 'Contact us about mentoring',
+    to: '/contact#mentorship',
   },
   {
     role: 'recruiter',
+    open: false,
     icon: Building2,
     title: 'Recruiter / Company Portal',
     text: 'For companies and recruiters looking for talent: record your interest in reaching students and professionals as recruitment tools open, and work with the ecosystem.',
@@ -68,7 +77,8 @@ const portals = [
       'Recruitment drives and sessions, arranged with the team',
       'Organization partnerships',
     ],
-    cta: 'Join as a recruiter',
+    cta: 'Contact us about hiring',
+    to: '/contact#recruitment',
   },
 ]
 
@@ -81,15 +91,15 @@ function PortalAccessSection() {
             id="portal-access-heading"
             eyebrow="Portals"
             title="Choose your path into the ecosystem."
-            description="Four ways to join. Pick yours to open registration with the right role already selected; your portal shows your account and profile today, with role-specific tools planned."
+            description="Four roles, one ecosystem. Student registration is open now; professional, mentor and recruiter registration follow in later phases. Your portal shows your account, your profile and the site's resources today, with role-specific tools planned."
           />
           <div className="flex max-w-md shrink-0 items-start gap-3 rounded-card border border-line bg-surface px-4 py-3">
             <Badge variant="primary" className="mt-0.5 shrink-0">
               Beta
             </Badge>
             <p className="text-supporting text-muted">
-              Account creation and your portal are available. Mentor and recruiter tools are planned, and mentor and
-              recruiter access is confirmed separately by Upliftra Network.
+              Student registration and the student portal are open. Professional, mentor and recruiter registration
+              open in later phases; mentor and recruiter access is confirmed separately by Upliftra Network.
             </p>
           </div>
         </div>
@@ -101,7 +111,10 @@ function PortalAccessSection() {
                 <span className="flex h-11 w-11 items-center justify-center rounded-control bg-brand-50 text-brand-600">
                   <portal.icon className="h-5 w-5" aria-hidden="true" />
                 </span>
-                <h3 className="mt-5 text-subheading text-navy-900">{portal.title}</h3>
+                <div className="mt-5 flex flex-wrap items-center gap-2">
+                  <h3 className="text-subheading text-navy-900">{portal.title}</h3>
+                  {portal.open ? <Badge variant="success">Open</Badge> : <Badge>Registration opens later</Badge>}
+                </div>
                 <p className="mt-2 text-supporting text-muted">{portal.text}</p>
                 <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-5">
                   {portal.benefits.map((benefit) => (
@@ -112,11 +125,7 @@ function PortalAccessSection() {
                   ))}
                 </ul>
                 <div className="mt-6">
-                  <ButtonLink
-                    to={`/register?role=${portal.role}`}
-                    variant="outline"
-                    className="w-full"
-                  >
+                  <ButtonLink to={portal.to} variant={portal.open ? 'primary' : 'outline'} className="w-full">
                     {portal.cta}
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </ButtonLink>
