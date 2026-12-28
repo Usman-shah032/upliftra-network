@@ -8,16 +8,20 @@ import {
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
+import { legalPublications } from '../../data/legalDocuments'
+import { registrationAvailability, useLegalRequirements } from '../../lib/legal'
 import Badge from '../ui/Badge'
 import ButtonLink from '../ui/ButtonLink'
 import SectionHeading from './SectionHeading'
 
 /**
- * The four member roles. Registration is open to students in this phase
- * (`open: true`, linking to /register with the role preselected; a UI
- * preference only, carrying no authorization). The other roles register in
- * later phases: their cards say so and offer the honest route that exists
- * today (contact, or browsing the public content).
+ * The four member roles. Students register first (`open: true`, linking to
+ * /register with the role preselected; a UI preference only, carrying no
+ * authorization); whether that registration is open right now is read from
+ * the backend and the published registry, exactly as the registration page
+ * reads it, so the copy never claims more than the backend allows. The
+ * other roles register in later phases: their cards say so and offer the
+ * honest route that exists today (contact, or browsing the public content).
  */
 const portals = [
   {
@@ -82,7 +86,38 @@ const portals = [
   },
 ]
 
+/** What the section may say about student registration: open on the backend's word only. */
+type StudentRegistration = 'open' | 'closed' | 'unknown'
+
+const STUDENT_COPY: Record<StudentRegistration, { badge: string; description: string; notice: string }> = {
+  open: {
+    badge: 'Open',
+    description:
+      'Four roles, one ecosystem. Student registration is open now; professional, mentor and recruiter registration follow in later phases. Your portal shows your account, your profile and the site\'s resources today, with role-specific tools planned.',
+    notice:
+      'Student registration and the student portal are open. Professional, mentor and recruiter registration open in later phases; mentor and recruiter access is confirmed separately by Upliftra Network.',
+  },
+  closed: {
+    badge: 'Opening soon',
+    description:
+      'Four roles, one ecosystem. Student registration opens first, once the legal documents are published; professional, mentor and recruiter registration follow in later phases. Your portal will show your account, your profile and the site\'s resources, with role-specific tools planned.',
+    notice:
+      'Student registration is not open yet; it opens once the legal documents are published. Professional, mentor and recruiter registration follow in later phases; mentor and recruiter access is confirmed separately by Upliftra Network.',
+  },
+  unknown: {
+    badge: 'Students first',
+    description:
+      'Four roles, one ecosystem. Student registration comes first; professional, mentor and recruiter registration follow in later phases. Your portal shows your account, your profile and the site\'s resources, with role-specific tools planned.',
+    notice:
+      'Students register first; the registration page says whether registration is open right now. Professional, mentor and recruiter registration follow in later phases; mentor and recruiter access is confirmed separately by Upliftra Network.',
+  },
+}
+
 function PortalAccessSection() {
+  const requirements = useLegalRequirements()
+  const studentRegistration: StudentRegistration =
+    requirements.status === 'ready' ? (registrationAvailability(requirements.requirements, legalPublications).open ? 'open' : 'closed') : 'unknown'
+  const copy = STUDENT_COPY[studentRegistration]
   return (
     <section className="bg-canvas" aria-labelledby="portal-access-heading">
       <div className="container-page section-y">
@@ -91,16 +126,13 @@ function PortalAccessSection() {
             id="portal-access-heading"
             eyebrow="Portals"
             title="Choose your path into the ecosystem."
-            description="Four roles, one ecosystem. Student registration is open now; professional, mentor and recruiter registration follow in later phases. Your portal shows your account, your profile and the site's resources today, with role-specific tools planned."
+            description={copy.description}
           />
           <div className="flex max-w-md shrink-0 items-start gap-3 rounded-card border border-line bg-surface px-4 py-3">
             <Badge variant="primary" className="mt-0.5 shrink-0">
               Beta
             </Badge>
-            <p className="text-supporting text-muted">
-              Student registration and the student portal are open. Professional, mentor and recruiter registration
-              open in later phases; mentor and recruiter access is confirmed separately by Upliftra Network.
-            </p>
+            <p className="text-supporting text-muted">{copy.notice}</p>
           </div>
         </div>
 
@@ -113,7 +145,11 @@ function PortalAccessSection() {
                 </span>
                 <div className="mt-5 flex flex-wrap items-center gap-2">
                   <h3 className="text-subheading text-navy-900">{portal.title}</h3>
-                  {portal.open ? <Badge variant="success">Open</Badge> : <Badge>Registration opens later</Badge>}
+                  {portal.open ? (
+                    <Badge variant={studentRegistration === 'open' ? 'success' : 'info'}>{copy.badge}</Badge>
+                  ) : (
+                    <Badge>Registration opens later</Badge>
+                  )}
                 </div>
                 <p className="mt-2 text-supporting text-muted">{portal.text}</p>
                 <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-5">

@@ -87,7 +87,7 @@ function RegisterPage() {
     return () => window.clearTimeout(timer)
   }, [cooldown])
 
-  usePageMeta('Create your account', 'Join Upliftra Network. Student registration is open; other roles follow in later phases.')
+  usePageMeta('Create your account', 'Join Upliftra Network. Registration starts with students; other roles follow in later phases.')
 
   async function send(kind: 'start' | 'resend', address: string) {
     controller.current?.abort()

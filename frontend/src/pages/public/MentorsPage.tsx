@@ -477,7 +477,7 @@ function MentorsPage() {
                 <p className="mt-4 text-body text-white/75">
                   Upliftra is designed to bring learners and professionals closer
                   together through meaningful conversations, practical knowledge
-                  and long-term professional connections. Join as a student now;
+                  and long-term professional connections. Students join first;
                   mentor registration opens in a later phase.
                 </p>
               </div>
