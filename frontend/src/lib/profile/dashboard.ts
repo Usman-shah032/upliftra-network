@@ -101,32 +101,63 @@ export function roleForCategory(category: AccountCategory): AccountRoleName | nu
   return category === 'mentor' || category === 'recruiter' ? category : null
 }
 
-export type CategoryModule = {
-  title: string
-  description: string
-  /** Honest status: every module below is planned, none has data yet. */
-  status: 'planned'
+/**
+ * One module of a member category. `available` modules exist and link to
+ * their page; `planned` ones do not exist and say so. Neither carries a
+ * count or any activity: the pages themselves read the real data.
+ */
+export type CategoryModule =
+  | { title: string; description: string; status: 'available'; to: string }
+  | { title: string; description: string; status: 'planned' }
+
+const CAREER_PATHWAYS: CategoryModule = {
+  title: 'Career pathways',
+  description: 'Informational pathways for roles, internships, scholarships and more; not live vacancies.',
+  status: 'available',
+  to: '/portal/opportunities',
+}
+const COURSE_OUTLINES: CategoryModule = {
+  title: 'Course outlines',
+  description: 'Free course outlines by field, with the skills and tools each covers. No enrolment yet.',
+  status: 'available',
+  to: '/portal/learning',
+}
+const SESSIONS: CategoryModule = {
+  title: 'Sessions and events',
+  description: 'Live sessions with invited speakers, as they are scheduled.',
+  status: 'available',
+  to: '/portal/events',
+}
+const MENTOR_DIRECTORY: CategoryModule = {
+  title: 'Find a mentor',
+  description: 'Browse approved mentors who chose to be visible and open their profiles. Requests are not available yet.',
+  status: 'available',
+  to: '/portal/mentors',
 }
 
-/** Category-aware modules, all still to be built; shown as such, with no counts or activity. */
+/** Category-aware modules: what exists links to its page; what does not is shown as planned, with no counts or activity. */
 export const CATEGORY_MODULES: Readonly<Record<AccountCategory, readonly CategoryModule[]>> = {
   student: [
-    { title: 'Learning paths', description: 'Courses and workshops matched to your field of study.', status: 'planned' },
-    { title: 'Internships and graduate roles', description: 'Opportunities filtered by your education and skills.', status: 'planned' },
-    { title: 'Find a mentor', description: 'Request guidance from approved mentors in your area of interest.', status: 'planned' },
+    CAREER_PATHWAYS,
+    COURSE_OUTLINES,
+    SESSIONS,
+    MENTOR_DIRECTORY,
+    { title: 'Applications and enrolment', description: 'Applying to opportunities and joining courses through the platform.', status: 'planned' },
   ],
   professional: [
-    { title: 'Career opportunities', description: 'Roles matched to your experience, skills and location.', status: 'planned' },
-    { title: 'Upskilling', description: 'Practical learning for the next step in your career.', status: 'planned' },
-    { title: 'Mentorship', description: 'Give or receive guidance within the Upliftra community.', status: 'planned' },
+    CAREER_PATHWAYS,
+    COURSE_OUTLINES,
+    SESSIONS,
+    MENTOR_DIRECTORY,
+    { title: 'Mentorship', description: 'Giving or receiving guidance within the Upliftra community.', status: 'planned' },
   ],
   mentor: [
-    { title: 'Mentee requests', description: 'Members asking for your guidance, once mentor access is approved.', status: 'planned' },
+    { ...MENTOR_DIRECTORY, title: 'Mentor directory', description: 'Where members find you while your profile visibility is set to Members.' },
+    { title: 'Mentee requests', description: 'Members asking for your guidance.', status: 'planned' },
     { title: 'Sessions and availability', description: 'Offer time slots and keep track of sessions.', status: 'planned' },
-    { title: 'Mentor profile', description: 'How you will appear to members looking for a mentor.', status: 'planned' },
   ],
   recruiter: [
-    { title: 'Post opportunities', description: 'Publish jobs and internships to Upliftra members, once recruiter access is approved.', status: 'planned' },
+    { title: 'Post opportunities', description: 'Publish jobs and internships to Upliftra members.', status: 'planned' },
     { title: 'Candidate discovery', description: 'Search members who have chosen to be visible to recruiters.', status: 'planned' },
     { title: 'Company profile', description: 'Present your organisation to the community.', status: 'planned' },
   ],

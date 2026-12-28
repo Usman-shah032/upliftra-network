@@ -5,6 +5,7 @@ import { ArrowRight } from 'lucide-react'
 import Alert from '../../components/feedback/Alert'
 import EmptyState from '../../components/feedback/EmptyState'
 import InfoNotice from '../../components/feedback/InfoNotice'
+import ModuleCards from '../../components/portal/ModuleCards'
 import CompletionCard from '../../components/profile/CompletionCard'
 import ProfileStatus from '../../components/profile/ProfileStatus'
 import Avatar from '../../components/ui/Avatar'
@@ -66,8 +67,8 @@ function PortalHomePage() {
           {greeting}, {account.displayName}.
         </h1>
         <p className="mt-4 text-body text-muted">
-          This is your Upliftra Network dashboard. Your profile is the foundation for opportunities, mentorship and learning as
-          those modules open.
+          This is your Upliftra Network dashboard: your profile, the career pathways, course outlines and sessions the site
+          publishes, and the mentor directory. What does not exist yet is marked as planned.
         </p>
 
         <div className="mt-8 grid gap-6 lg:grid-cols-[2fr_1fr]">
@@ -191,22 +192,14 @@ function PortalHomePage() {
 
             <div>
               <h2 className="text-subheading text-ink">For {CATEGORY_LABELS[account.category].toLowerCase()} members</h2>
-              <ul className="mt-3 space-y-3">
-                {model.modules.map((module) => (
-                  <li key={module.title} className="rounded-card border border-dashed border-line-strong bg-surface p-4">
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="text-label text-ink">{module.title}</p>
-                      <Badge>Planned</Badge>
-                    </div>
-                    <p className="mt-1 text-supporting text-muted">{module.description}</p>
-                  </li>
-                ))}
-              </ul>
+              <div className="mt-3">
+                <ModuleCards modules={model.modules} />
+              </div>
             </div>
 
             <EmptyState
               title="No activity yet"
-              description="Courses, applications, connections, sessions and other activity will appear here once those modules exist. Nothing is recorded today."
+              description="Applications, enrolments, session attendance and mentorship activity will appear here once those modules exist. Nothing is recorded for your account today."
             />
           </aside>
         </div>
@@ -224,7 +217,7 @@ function PortalHomePage() {
 
         <div className="mt-8 flex flex-wrap gap-3">
           <ButtonLink to="/portal/profile">Edit your profile</ButtonLink>
-          <ButtonLink to="/opportunities" variant="outline">
+          <ButtonLink to="/portal/opportunities" variant="outline">
             Explore opportunities
           </ButtonLink>
           <Button type="button" variant="ghost" onClick={() => void handleLogoutAll()} loading={signingOutAll}>

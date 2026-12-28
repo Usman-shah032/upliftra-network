@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 
 import EmptyState from '../../components/feedback/EmptyState'
 import InfoNotice from '../../components/feedback/InfoNotice'
+import ModuleCards from '../../components/portal/ModuleCards'
 import Badge from '../../components/ui/Badge'
 import ButtonLink from '../../components/ui/ButtonLink'
 import { usePageMeta } from '../../hooks/usePageMeta'
@@ -40,17 +41,9 @@ function RecruiterPortalPage() {
           will hold them when they are ready.
         </p>
 
-        <ul className="mt-8 space-y-3">
-          {CATEGORY_MODULES.recruiter.map((module) => (
-            <li key={module.title} className="rounded-card border border-dashed border-line-strong bg-surface p-4">
-              <div className="flex items-start justify-between gap-3">
-                <p className="text-label text-ink">{module.title}</p>
-                <Badge>Planned</Badge>
-              </div>
-              <p className="mt-1 text-supporting text-muted">{module.description}</p>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-8">
+          <ModuleCards modules={CATEGORY_MODULES.recruiter} />
+        </div>
 
         <div className="mt-8">
           <EmptyState

@@ -9,3 +9,6 @@ export { default as MentorPortalPage } from '../../pages/portal/MentorPortalPage
 export { default as RecruiterPortalPage } from '../../pages/portal/RecruiterPortalPage'
 export { default as MentorDirectoryPage } from '../../pages/portal/MentorDirectoryPage'
 export { default as MemberProfilePage } from '../../pages/portal/MemberProfilePage'
+export { default as PortalOpportunitiesPage } from '../../pages/portal/PortalOpportunitiesPage'
+export { default as PortalLearningPage } from '../../pages/portal/PortalLearningPage'
+export { default as PortalEventsPage } from '../../pages/portal/PortalEventsPage'

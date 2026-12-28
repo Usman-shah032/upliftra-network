@@ -6,6 +6,7 @@ import PublicLayout, { PublicLayoutFallback } from '../layouts/PublicLayout'
 import AuthLayout, { AuthLayoutFallback } from '../layouts/AuthLayout'
 import PortalLayout, { PortalLayoutFallback } from '../layouts/PortalLayout'
 import ErrorLayout from '../layouts/ErrorLayout'
+import PortalShell from '../components/portal/PortalShell'
 import NotFoundPage from '../pages/public/NotFoundPage'
 import { PortalProfile, RedirectIfAuthenticated, RequireAuth, RequireCapability, RequireLegalCompliance } from './guards'
 
@@ -119,23 +120,35 @@ export const router = createBrowserRouter([
                     // One profile state for every portal page of the session.
                     element: <PortalProfile />,
                     children: [
-                      { path: '/portal', lazy: lazyFrom(portalPages, 'PortalHomePage') },
-                      { path: '/portal/profile', lazy: lazyFrom(portalPages, 'ProfilePage') },
-                      // Member discovery (Phase 9A): any signed-in, compliant
-                      // member may browse approved mentors and open the profile
-                      // of a member who chose to be visible; the backend decides
-                      // visibility on every request.
-                      { path: '/portal/mentors', lazy: lazyFrom(portalPages, 'MentorDirectoryPage') },
-                      { path: '/portal/members/:accountId', lazy: lazyFrom(portalPages, 'MemberProfilePage') },
                       {
-                        // Capability-gated areas: the guard decides from the
-                        // backend's authorization, never from the category.
-                        element: <RequireCapability capability="mentor:access" areaLabel="the mentor portal" />,
-                        children: [{ path: '/portal/mentor', lazy: lazyFrom(portalPages, 'MentorPortalPage') }],
-                      },
-                      {
-                        element: <RequireCapability capability="recruiter:access" areaLabel="the recruiter portal" />,
-                        children: [{ path: '/portal/recruiter', lazy: lazyFrom(portalPages, 'RecruiterPortalPage') }],
+                        // The portal navigation above every portal page.
+                        element: <PortalShell />,
+                        children: [
+                        { path: '/portal', lazy: lazyFrom(portalPages, 'PortalHomePage') },
+                        { path: '/portal/profile', lazy: lazyFrom(portalPages, 'ProfilePage') },
+                        // Student portal MVP: the site's career pathways, course
+                        // outlines and sessions for a signed-in member, with honest
+                        // empty states for what does not exist yet.
+                        { path: '/portal/opportunities', lazy: lazyFrom(portalPages, 'PortalOpportunitiesPage') },
+                        { path: '/portal/learning', lazy: lazyFrom(portalPages, 'PortalLearningPage') },
+                        { path: '/portal/events', lazy: lazyFrom(portalPages, 'PortalEventsPage') },
+                        // Member discovery (Phase 9A): any signed-in, compliant
+                        // member may browse approved mentors and open the profile
+                        // of a member who chose to be visible; the backend decides
+                        // visibility on every request.
+                        { path: '/portal/mentors', lazy: lazyFrom(portalPages, 'MentorDirectoryPage') },
+                        { path: '/portal/members/:accountId', lazy: lazyFrom(portalPages, 'MemberProfilePage') },
+                        {
+                          // Capability-gated areas: the guard decides from the
+                          // backend's authorization, never from the category.
+                          element: <RequireCapability capability="mentor:access" areaLabel="the mentor portal" />,
+                          children: [{ path: '/portal/mentor', lazy: lazyFrom(portalPages, 'MentorPortalPage') }],
+                        },
+                        {
+                          element: <RequireCapability capability="recruiter:access" areaLabel="the recruiter portal" />,
+                          children: [{ path: '/portal/recruiter', lazy: lazyFrom(portalPages, 'RecruiterPortalPage') }],
+                        },
+                        ],
                       },
                     ],
                   },

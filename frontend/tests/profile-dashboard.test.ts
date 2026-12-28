@@ -76,15 +76,33 @@ describe('dashboard model: category and role standing', () => {
     assert.equal(studentWithMentorAccess.role, null, 'the dashboard card follows the category; the guard follows the capability')
   })
 
-  it('every category has planned modules only: no counts, no activity', () => {
+  it('every category lists its modules with an honest status: available ones link to a portal page, planned ones link nowhere', () => {
     for (const category of ['student', 'professional', 'mentor', 'recruiter'] as const) {
       const model = dashboardModel({ ...sampleUser.account, category }, sampleUser.authorization)
       assert.equal(model.category, category)
       assert.equal(model.displayName, 'Test User')
       assert.ok(model.modules.length >= 3)
-      assert.ok(model.modules.every((module) => module.status === 'planned'))
       assert.equal(model.modules, CATEGORY_MODULES[category])
+      for (const module of model.modules) {
+        assert.ok(module.status === 'available' || module.status === 'planned')
+        if (module.status === 'available') assert.match(module.to, /^\/portal\//, 'an available module opens a portal page')
+        else assert.equal('to' in module, false, 'a planned module has no page')
+        assert.ok(!/\d/.test(module.description), 'no counts in the module copy')
+      }
     }
+  })
+
+  it('a student gets the pathways, course outlines, sessions and the mentor directory, and applications stay planned', () => {
+    const titles = CATEGORY_MODULES.student.map((module) => `${module.title}:${module.status}`)
+    assert.deepEqual(titles, [
+      'Career pathways:available',
+      'Course outlines:available',
+      'Sessions and events:available',
+      'Find a mentor:available',
+      'Applications and enrolment:planned',
+    ])
+    const recruiter = CATEGORY_MODULES.recruiter
+    assert.ok(recruiter.every((module) => module.status === 'planned'), 'recruiter tools do not exist yet')
   })
 })
 
