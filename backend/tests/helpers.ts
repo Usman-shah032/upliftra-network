@@ -23,7 +23,7 @@ import { createManualClock, type ManualClock } from '../src/lib/clock.js'
 import { createProfileModule, type ProfileModule } from '../src/profile/module.js'
 import { createMembersModule, type MembersModule } from '../src/members/module.js'
 import type { ObjectStorage } from '../src/storage/types.js'
-import type { LegalDocument } from '../src/db/constants.js'
+import type { AccountCategory, LegalDocument } from '../src/db/constants.js'
 import type { LegalVersions } from '../src/legal/requirements.js'
 import { createFakeHasher, type FakeHasher } from './support/fake-hasher.js'
 import { MemoryAuthStore } from './support/memory-auth-store.js'
@@ -221,6 +221,8 @@ export interface AuthHarnessOptions {
   readonly legal?: LegalVersions
   /** Whether the registration routes accept new accounts; omitted means open. */
   readonly registrationOpen?: boolean
+  /** The categories `POST /register/complete` accepts; omitted means every category. */
+  readonly registrationCategories?: readonly AccountCategory[]
   /** An existing store to build on (a second module over the same accounts, as after a deployment with new versions); omitted means a fresh one. */
   readonly store?: MemoryAuthStore
   /** The clock to build on, with `store`; omitted means a fresh manual clock at `TEST_EPOCH`. */
@@ -246,6 +248,7 @@ export function createAuthHarness(options: AuthHarnessOptions = {}): AuthHarness
     legal: options.legal ?? TEST_LEGAL,
     cookieSecure: options.cookieSecure ?? false,
     registrationOpen: options.registrationOpen,
+    registrationCategories: options.registrationCategories,
     limiters: options.limiters,
   })
   const profileStore = new MemoryProfileStore(store, clock)

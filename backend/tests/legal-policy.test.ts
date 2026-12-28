@@ -122,12 +122,14 @@ describe('legal errors and public contracts', () => {
 
   it('serialises the requirements with the minimum age and the status with ISO timestamps, keyed by document', () => {
     const requirements = legalRequirements(CURRENT)
-    assert.deepEqual(publicLegalRequirements(requirements, true), {
+    assert.deepEqual(publicLegalRequirements(requirements, true, ['student', 'professional', 'mentor', 'recruiter']), {
       minimumAge: 18,
       documents: { terms: { version: '1.0' }, privacy: { version: '1.0' }, adult_eligibility: { version: '1.0' } },
       registrationOpen: true,
+      registrationCategories: ['student', 'professional', 'mentor', 'recruiter'],
     })
-    assert.equal(publicLegalRequirements(requirements, false).registrationOpen, false)
+    assert.equal(publicLegalRequirements(requirements, false, ['student']).registrationOpen, false)
+    assert.deepEqual(publicLegalRequirements(requirements, true, ['student']).registrationCategories, ['student'])
     assert.equal(ADULT_ELIGIBILITY_MINIMUM_AGE, 18)
     const status = computeLegalCompliance(requirements, [row('terms', '1.0', 'registration', T0), row('privacy', '1.0', 'legacy', T0)])
     assert.deepEqual(publicLegalStatus(status), {

@@ -23,9 +23,10 @@ describe('parseAuthEnv', () => {
       legal: { termsVersion: DEFAULT_DRAFT_LEGAL_VERSION, privacyVersion: DEFAULT_DRAFT_LEGAL_VERSION, adultEligibilityVersion: DEFAULT_DRAFT_LEGAL_VERSION },
       cookieSecure: false,
       registrationOpen: true,
+      registrationCategories: ['student', 'professional', 'mentor', 'recruiter'],
     })
     assert.equal(DEFAULT_DRAFT_LEGAL_VERSION, '2026-12-draft')
-    assert.deepEqual(AUTH_ENV_VARIABLES, ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION', 'LEGAL_ADULT_ELIGIBILITY_VERSION', 'REGISTRATION_OPEN'])
+    assert.deepEqual(AUTH_ENV_VARIABLES, ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION', 'LEGAL_ADULT_ELIGIBILITY_VERSION', 'REGISTRATION_OPEN', 'REGISTRATION_CATEGORIES'])
   })
 
   it('accepts explicit versions matching the storage pattern and rejects others', () => {
@@ -57,7 +58,12 @@ describe('parseAuthEnv', () => {
       'two finalised documents never stand in for the third',
     )
     const config = parseAuthEnv({ LEGAL_TERMS_VERSION: '1.0', LEGAL_PRIVACY_VERSION: '1.0', LEGAL_ADULT_ELIGIBILITY_VERSION: '1.0' }, 'production', 'https://app.example.test')
-    assert.deepEqual(config, { legal: { termsVersion: '1.0', privacyVersion: '1.0', adultEligibilityVersion: '1.0' }, cookieSecure: true, registrationOpen: false })
+    assert.deepEqual(config, {
+      legal: { termsVersion: '1.0', privacyVersion: '1.0', adultEligibilityVersion: '1.0' },
+      cookieSecure: true,
+      registrationOpen: false,
+      registrationCategories: ['student', 'professional', 'mentor', 'recruiter'],
+    })
   })
 
   it('keeps registration closed in production unless REGISTRATION_OPEN is exactly true, and open by default elsewhere', () => {
@@ -69,6 +75,30 @@ describe('parseAuthEnv', () => {
     assert.equal(parseAuthEnv({ REGISTRATION_OPEN: 'false' }, 'development', 'http://localhost:5173').registrationOpen, false)
     assert.deepEqual(issues(() => parseAuthEnv({ REGISTRATION_OPEN: 'yes' }, 'development', 'http://localhost:5173')), ['REGISTRATION_OPEN'])
     assert.deepEqual(issues(() => parseAuthEnv({ ...finalised, REGISTRATION_OPEN: 'TRUE' }, 'production', 'https://app.example.test')), ['REGISTRATION_OPEN'], 'only the exact lower-case words')
+  })
+
+  it('restricts the registration categories to the configured subset, in the canonical order, and refuses unknown, repeated or empty lists', () => {
+    const finalised = { LEGAL_TERMS_VERSION: '1.0', LEGAL_PRIVACY_VERSION: '1.0', LEGAL_ADULT_ELIGIBILITY_VERSION: '1.0' }
+    const categories = (source: Record<string, string>, env: 'production' | 'development' = 'development') =>
+      parseAuthEnv(env === 'production' ? { ...finalised, ...source } : source, env, env === 'production' ? 'https://app.example.test' : 'http://localhost:5173').registrationCategories
+    assert.deepEqual(categories({}), ['student', 'professional', 'mentor', 'recruiter'], 'unset means every category')
+    assert.deepEqual(categories({ REGISTRATION_CATEGORIES: 'student' }, 'production'), ['student'], 'the student-first launch value')
+    assert.deepEqual(categories({ REGISTRATION_CATEGORIES: ' professional , student ' }), ['student', 'professional'], 'canonical order, whitespace ignored')
+    assert.deepEqual(categories({ REGISTRATION_CATEGORIES: 'student,professional,mentor,recruiter' }), ['student', 'professional', 'mentor', 'recruiter'])
+    for (const bad of ['', ' ', 'students', 'Student', 'student,student', 'student,,professional', 'student;professional', 'all']) {
+      const source = bad.trim() === '' ? { REGISTRATION_CATEGORIES: bad } : { REGISTRATION_CATEGORIES: bad }
+      if (bad.trim() === '') {
+        assert.deepEqual(categories(source), ['student', 'professional', 'mentor', 'recruiter'], 'blank is unset')
+        continue
+      }
+      assert.deepEqual(issues(() => parseAuthEnv(source, 'development', 'http://localhost:5173')), ['REGISTRATION_CATEGORIES'], JSON.stringify(bad))
+    }
+    try {
+      parseAuthEnv({ REGISTRATION_CATEGORIES: 'secret value!' }, 'test', 'http://localhost:5173')
+    } catch (error) {
+      assert.ok(error instanceof EnvValidationError)
+      assert.ok(!error.message.includes('secret value'), 'the supplied value is never echoed')
+    }
   })
 
   it('omits Secure only for a loopback http origin outside production', () => {

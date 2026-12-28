@@ -606,6 +606,7 @@ this repository, a chat, a log or a ticket. `fixed` values are in
 | `LEGAL_PRIVACY_VERSION` | `1.0` | owner decision | same |
 | `LEGAL_ADULT_ELIGIBILITY_VERSION` | `1.0` | owner decision | same |
 | `REGISTRATION_OPEN` | `false` | fixed for launch | set to `true` only after the legal documents are published and the three versions match |
+| `REGISTRATION_CATEGORIES` | `student` | owner decision | student-first launch: `POST /register/complete` refuses any other category (`403 REGISTRATION_CATEGORY_CLOSED`) and the completion form offers students only; widen the comma-separated list when mentor or recruiter onboarding opens; existing accounts unaffected |
 | `EMAIL_PROVIDER` | `resend` | fixed | |
 | `EMAIL_FROM` | `<no-reply address on the verified Resend domain>` | owner decision | bare ASCII address |
 | `RESEND_API_KEY` | `re_…` | secret | sending permission only |

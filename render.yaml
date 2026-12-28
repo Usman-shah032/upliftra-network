@@ -108,6 +108,12 @@ services:
       # published and the owner opens it separately.
       - key: REGISTRATION_OPEN
         value: "false"
+      # Student-first launch: a registration may be completed as a student
+      # only; mentor and recruiter onboarding stay deferred. Widen the
+      # comma-separated list (student, professional, mentor, recruiter) when
+      # those open. Existing accounts are not affected.
+      - key: REGISTRATION_CATEGORIES
+        value: student
 
       # --- transactional e-mail (Resend is the only provider accepted in production) ---
       - key: EMAIL_PROVIDER

@@ -210,6 +210,7 @@ its default. Summary:
 | `LEGAL_PRIVACY_VERSION` | same as above | same rule |
 | `LEGAL_ADULT_ELIGIBILITY_VERSION` | same as above | same rule (Phase 8A.2 step B); the owner approved `1.0` as the initial production identifier of each of the three |
 | `REGISTRATION_OPEN` | `true` outside production; **`false` in production** | `true` or `false` (exact lower-case words). While `false`, `POST /register/start`, `/register/resend` and `/register/complete` answer `403 REGISTRATION_CLOSED` before the limiter and the body, and `GET /legal/requirements` reports `registrationOpen: false`; signing in, `/me`, re-acceptance, logout and recovery stay available to existing members. The owner sets it to `true` only once the five legal documents are approved and published and the three version identifiers match the published versions. |
+| `REGISTRATION_CATEGORIES` | all four | comma-separated subset of `student`, `professional`, `mentor`, `recruiter` (distinct, exact lower-case words; unknown, repeated or empty is refused at startup). While registration is open, `POST /register/complete` answers `403 REGISTRATION_CATEGORY_CLOSED` for a category outside the list, before the link is consumed, and `GET /legal/requirements` reports the list as `registrationCategories` so the completion form offers only those. The student-first launch sets `student`. Existing accounts, roles and capabilities are not read against it. |
 | `EMAIL_PROVIDER` | none | `resend` (any environment; the only value accepted in production) or `file` (development and test only); never a fallback between them |
 | `EMAIL_FROM` | none | bare ASCII address (`local@domain`), always required; the display name `Upliftra Network` is added by the server; with `resend` it must be on the verified sending domain |
 | `RESEND_API_KEY` | none | server-only Resend API key, required when `EMAIL_PROVIDER=resend`; shape `re_` + 16-250 letters, digits or underscores; never logged |
@@ -446,7 +447,7 @@ a version that is not the current one; `details` names the field),
 `details` entry naming the rule), `REGISTRATION_TOKEN_INVALID` (400),
 `ACCOUNT_EXISTS` (409, an account was created for the address while the
 proof was pending; the proof is kept), `REGISTRATION_CLOSED` (403, the
-three registration routes while `REGISTRATION_OPEN` is false), `ORIGIN_NOT_TRUSTED` (403),
+three registration routes while `REGISTRATION_OPEN` is false), `REGISTRATION_CATEGORY_CLOSED` (403, `/register/complete` with a category outside `REGISTRATION_CATEGORIES`; the proof is kept), `ORIGIN_NOT_TRUSTED` (403),
 `RATE_LIMITED` (429 with `Retry-After`), `SERVER_BUSY` (503 with
 `Retry-After`, the hashing queue is full). The picture upload adds
 `REQUEST_TIMEOUT` (408, the body did not arrive within its deadline) and
@@ -501,7 +502,7 @@ the configured current ones.
 
 | Method and path | Access | Success | Notes |
 |---|---|---|---|
-| `GET /api/v1/legal/requirements` | public, reads limiter | `200 { minimumAge, documents, registrationOpen }` | `documents` is `{ terms: { version }, privacy: { version }, adult_eligibility: { version } }`; `minimumAge` is 18; `registrationOpen` is the configured `REGISTRATION_OPEN`. The frontend builds the registration and re-acceptance forms from this answer and shows registration as closed while the flag is false or while its published document versions do not match the versions here. |
+| `GET /api/v1/legal/requirements` | public, reads limiter | `200 { minimumAge, documents, registrationOpen, registrationCategories }` | `documents` is `{ terms: { version }, privacy: { version }, adult_eligibility: { version } }`; `minimumAge` is 18; `registrationOpen` is the configured `REGISTRATION_OPEN`; `registrationCategories` is the configured `REGISTRATION_CATEGORIES` in the fixed order. The frontend builds the registration and re-acceptance forms from this answer, offers only the listed categories, and shows registration as closed while the flag is false or while its published document versions do not match the versions here. |
 | `GET /api/v1/legal/status` | session (restricted state allowed), reads limiter | `200 { legal }` | The signed-in member's own standing, the same object login and `GET /me` return. `401 AUTHENTICATION_REQUIRED` without a live session. |
 | `POST /api/v1/legal/accept` | trusted origin, legal writes limiter (30 per 15 minutes per client, 429 with `Retry-After`), session (restricted state allowed), JSON | `200 { legal }` | Body: a declarations object. Records the member's explicit acceptance of the current versions and answers the new standing, which is compliant. Idempotent: repeating it, concurrently or later, records nothing new and keeps the original timestamps. `409 LEGAL_VERSION_MISMATCH` for stale declarations (nothing written). An account suspended before the request answers `401 AUTHENTICATION_REQUIRED` like every session route (the session no longer resolves); `403 ACCOUNT_INACTIVE` is answered only when the account was suspended between authentication and the row lock. |
 
@@ -588,7 +589,10 @@ server records (`frontend/src/data/legalDocuments.ts`,
 `frontend/src/lib/legal/publication.ts`), so the owner opens registration
 by publishing the approved texts, setting the three `LEGAL_*_VERSION`
 variables to the published identifiers, and then setting
-`REGISTRATION_OPEN=true`. The owner-operated retention and data-rights
+`REGISTRATION_OPEN=true`. `REGISTRATION_CATEGORIES` narrows what an open
+registration may be completed as (the student-first launch sets `student`;
+`/register/complete` answers `403 REGISTRATION_CATEGORY_CLOSED` for the
+rest, before the link is consumed). The owner-operated retention and data-rights
 procedures the published policies commit to (eligibility thresholds of 24
 hours for abandoned intents, 30 days for sessions and reset tokens, 90 days
 for event IP addresses and 12 months for event records, applied by a daily

@@ -1,3 +1,4 @@
+import { ACCOUNT_CATEGORIES, type AccountCategory } from '../db/constants.js'
 import { createEmailDispatcher, type EmailDispatcher } from '../email/dispatcher.js'
 import { createLinkBuilder } from '../email/templates.js'
 import type { EmailSender } from '../email/types.js'
@@ -40,6 +41,8 @@ export interface AuthModule {
   readonly legal: LegalService
   /** Whether the registration routes accept new accounts (`REGISTRATION_OPEN`); published by `GET /legal/requirements`. */
   readonly registrationOpen: boolean
+  /** The categories `POST /register/complete` accepts (`REGISTRATION_CATEGORIES`); published by `GET /legal/requirements`. */
+  readonly registrationCategories: readonly AccountCategory[]
   readonly limiters: AuthLimiters
   readonly cookies: CookiePolicy
   readonly appOrigin: string
@@ -59,6 +62,8 @@ export interface CreateAuthModuleOptions {
   readonly cookieSecure: boolean
   /** Omitted means open (tests and the development default); production passes the configured value. */
   readonly registrationOpen?: boolean
+  /** Omitted means every category (tests and the development default); production passes the configured list. */
+  readonly registrationCategories?: readonly AccountCategory[]
   readonly clock?: Clock
   readonly hasher?: PasswordHasher
   readonly random?: RandomBytes
@@ -85,6 +90,7 @@ export function createAuthModule(options: CreateAuthModuleOptions): AuthModule {
     passwordReset: createPasswordResetService(deps),
     legal: createLegalService({ store: options.store, legal: options.legal }),
     registrationOpen: options.registrationOpen ?? true,
+    registrationCategories: options.registrationCategories ?? ACCOUNT_CATEGORIES,
     limiters: {
       attemptsPerIp: options.limiters?.attemptsPerIp ?? limiter(AUTH_RATE_LIMITS.attemptsPerIp),
       loginPerEmail: options.limiters?.loginPerEmail ?? limiter(AUTH_RATE_LIMITS.loginPerEmail),

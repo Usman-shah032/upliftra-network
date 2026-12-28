@@ -94,7 +94,12 @@ describe('legal router: requirements', () => {
     const res = await client(h).get(`${LEGAL}/requirements`)
     assert.equal(res.status, 200)
     assert.equal(res.headers['cache-control'], 'no-store')
-    assert.deepEqual(res.body, { minimumAge: 18, documents: { terms: { version: '1.0' }, privacy: { version: '1.0' }, adult_eligibility: { version: '1.0' } }, registrationOpen: true })
+    assert.deepEqual(res.body, {
+      minimumAge: 18,
+      documents: { terms: { version: '1.0' }, privacy: { version: '1.0' }, adult_eligibility: { version: '1.0' } },
+      registrationOpen: true,
+      registrationCategories: ['student', 'professional', 'mentor', 'recruiter'],
+    })
   })
 
   it('reports registrationOpen: false while registration is closed, and the registration routes refuse with 403 REGISTRATION_CLOSED', async () => {
@@ -173,6 +178,59 @@ describe('legal router: registration with explicit declarations', () => {
 
     const ok = await api.post(`${AUTH}/register/complete`, { ...base, legal: legalDeclarations(CURRENT_1_0) })
     assert.equal(ok.status, 201)
+  })
+})
+
+describe('legal router: the student-first registration categories', () => {
+  it('reports the configured categories, refuses a closed category with 403 before the token is consumed, and keeps existing accounts untouched', async () => {
+    const h = createAuthHarness({ legal: CURRENT_1_0, registrationCategories: ['student'] })
+    const api = client(h)
+    const requirements = await api.get(`${LEGAL}/requirements`)
+    assert.deepEqual((requirements.body as { registrationCategories: string[] }).registrationCategories, ['student'])
+
+    await api.post(`${AUTH}/register/start`, { email: 'mentor@example.test' })
+    const token = tokenFromEmail(h.email.sent.at(-1)!.text)
+    const base = { token, displayName: 'Member One', password: PASSWORD, legal: legalDeclarations(CURRENT_1_0) }
+    for (const category of ['mentor', 'recruiter', 'professional']) {
+      const refused = await api.post(`${AUTH}/register/complete`, { ...base, category })
+      assert.equal(refused.status, 403, category)
+      assert.equal(errorOf(refused).code, 'REGISTRATION_CATEGORY_CLOSED')
+      assert.ok(!JSON.stringify(refused.body).includes(category), 'the submitted word is not echoed')
+    }
+    assert.equal(h.hasher.calls.hash, 0, 'nothing was hashed')
+    assert.equal(h.store.intents.size, 1, 'the link survives for a completion with an open category')
+    assert.equal(h.store.accounts.size, 0)
+    assert.equal(h.store.roles.length, 0, 'no role request was recorded')
+
+    const ok = await api.post(`${AUTH}/register/complete`, { ...base, category: 'student' })
+    assert.equal(ok.status, 201)
+    assert.equal((ok.body as { account: { category: string } }).account.category, 'student')
+
+    // An unknown word is still a validation error, not a closed category.
+    await api.post(`${AUTH}/register/start`, { email: 'other@example.test' })
+    const invalid = await api.post(`${AUTH}/register/complete`, { ...base, token: tokenFromEmail(h.email.sent.at(-1)!.text), category: 'admin' })
+    assert.equal(invalid.status, 400)
+    assert.equal(errorOf(invalid).code, VALIDATION_FAILED_CODE)
+  })
+
+  it('accepts every category by default, so a harness without the option behaves as before', async () => {
+    const h = createAuthHarness({ legal: CURRENT_1_0 })
+    assert.deepEqual((await client(h).get(`${LEGAL}/requirements`)).body, {
+      minimumAge: 18,
+      documents: { terms: { version: '1.0' }, privacy: { version: '1.0' }, adult_eligibility: { version: '1.0' } },
+      registrationOpen: true,
+      registrationCategories: ['student', 'professional', 'mentor', 'recruiter'],
+    })
+    const api = client(h)
+    await api.post(`${AUTH}/register/start`, { email: 'mentor@example.test' })
+    const complete = await api.post(`${AUTH}/register/complete`, {
+      token: tokenFromEmail(h.email.sent.at(-1)!.text),
+      displayName: 'Mentor One',
+      category: 'mentor',
+      password: PASSWORD,
+      legal: legalDeclarations(CURRENT_1_0),
+    })
+    assert.equal(complete.status, 201)
   })
 })
 

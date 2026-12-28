@@ -10,8 +10,8 @@ import RouteLoading from '../../components/feedback/RouteLoading'
 import { legalDocumentList, legalPublications } from '../../data/legalDocuments'
 import { usePageMeta } from '../../hooks/usePageMeta'
 import { authApi, describeAuthError, fieldErrorsFrom, isAbortError, type FieldErrors } from '../../lib/auth'
-import { parseRegistrationRole, rememberRegistrationRole } from '../../lib/auth/registrationRole.ts'
-import type { AccountCategory } from '../../lib/auth/types.ts'
+import { allRolesOpen, offeredRole, parseRegistrationRole, registrationRoleOptions, rememberRegistrationRole } from '../../lib/auth/registrationRole.ts'
+import { ACCOUNT_CATEGORIES, type AccountCategory } from '../../lib/auth/types.ts'
 import { checkEmail } from '../../lib/auth/validation.ts'
 import { registrationAvailability, useLegalRequirements } from '../../lib/legal'
 
@@ -66,6 +66,12 @@ function RegisterPage() {
   // page says so instead of asking for an address the backend would refuse.
   const requirements = useLegalRequirements()
   const availability = requirements.status === 'ready' ? registrationAvailability(requirements.requirements, legalPublications) : null
+  // The categories open to registration (the student-first launch lists
+  // students only). A homepage preselection of a closed role is dropped
+  // here, so the completion page never preselects what it cannot offer.
+  const openCategories = requirements.status === 'ready' ? requirements.requirements.registrationCategories : ACCOUNT_CATEGORIES
+  const role = offeredRole(requestedRole, openCategories)
+  const openRoleNames = registrationRoleOptions(openCategories).map((option) => roleLabels[option.value])
 
   useEffect(() => {
     mounted.current = true
@@ -92,7 +98,7 @@ function RegisterPage() {
     try {
       if (kind === 'start') {
         await authApi.registerStart(address, current.signal)
-        rememberRegistrationRole(requestedRole)
+        rememberRegistrationRole(role)
       } else {
         await authApi.registerResend(address, current.signal)
       }
@@ -121,7 +127,7 @@ function RegisterPage() {
     void send('start', emailCheck.value)
   }
 
-  const roleIntro = requestedRole ? ` as a ${roleLabels[requestedRole]}` : ''
+  const roleIntro = role ? ` as a ${roleLabels[role]}` : ''
 
   return (
     <div className="w-full">
@@ -189,6 +195,12 @@ function RegisterPage() {
               to choose your name, password and how you are joining.
             </p>
           </div>
+
+          {!allRolesOpen(openCategories) && (
+            <Alert variant="info" className="mb-5">
+              Right now you can join as a {openRoleNames.join(' or ')}. Mentor and recruiter registration follows in a later phase.
+            </Alert>
+          )}
 
           <form className="space-y-5" onSubmit={handleSubmit} noValidate>
             <Input

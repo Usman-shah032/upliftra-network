@@ -1,5 +1,5 @@
 import { EnvValidationError, type EnvIssue, type EnvSource, type NodeEnv } from '../config/env.js'
-import { LEGAL_VERSION_PATTERN } from '../db/constants.js'
+import { ACCOUNT_CATEGORIES, LEGAL_VERSION_PATTERN, type AccountCategory } from '../db/constants.js'
 import { DEFAULT_DRAFT_LEGAL_VERSION } from './policy.js'
 import type { LegalVersions } from '../legal/requirements.js'
 
@@ -24,18 +24,30 @@ import type { LegalVersions } from '../legal/requirements.js'
  *   three registration routes answer `403 REGISTRATION_CLOSED` and
  *   `GET /legal/requirements` reports `registrationOpen: false`; signing in,
  *   re-acceptance and recovery stay available to existing members.
+ * - `REGISTRATION_CATEGORIES`: which registration categories a new account
+ *   may be completed with while registration is open, as a comma-separated
+ *   subset of `student`, `professional`, `mentor`, `recruiter`. Unset means
+ *   all four. The student-first launch sets `student`: `POST
+ *   /register/complete` then refuses any other category with
+ *   `403 REGISTRATION_CATEGORY_CLOSED` before the token is consumed, and
+ *   `GET /legal/requirements` reports the list as `registrationCategories`
+ *   so the completion form offers only those. Existing accounts, their
+ *   categories, roles and capabilities are untouched: the list is read by
+ *   the registration routes only.
  * - Cookie `Secure`: always on for an `https://` application origin. An
  *   `http://` origin is accepted only outside production and only for a
  *   loopback host (`localhost`, `127.0.0.1`, `[::1]`), which is the one
  *   case where a browser treats the cookie as secure-enough without TLS.
  */
 
-export const AUTH_ENV_VARIABLES = ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION', 'LEGAL_ADULT_ELIGIBILITY_VERSION', 'REGISTRATION_OPEN'] as const
+export const AUTH_ENV_VARIABLES = ['LEGAL_TERMS_VERSION', 'LEGAL_PRIVACY_VERSION', 'LEGAL_ADULT_ELIGIBILITY_VERSION', 'REGISTRATION_OPEN', 'REGISTRATION_CATEGORIES'] as const
 
 export interface AuthConfig {
   readonly legal: LegalVersions
   readonly cookieSecure: boolean
   readonly registrationOpen: boolean
+  /** The categories `POST /register/complete` accepts, in the fixed order of `ACCOUNT_CATEGORIES`; never empty. */
+  readonly registrationCategories: readonly AccountCategory[]
 }
 
 const DRAFT_MARKER = /draft/i
@@ -76,6 +88,25 @@ function registrationOpen(source: EnvSource, nodeEnv: NodeEnv, issues: EnvIssue[
   return false
 }
 
+/**
+ * The configured subset of the account categories, in the canonical order
+ * whatever order was written; unset means every category. An unknown or
+ * repeated word, or an empty list, is a configuration error, so a typo can
+ * never silently open or close a category.
+ */
+function registrationCategories(source: EnvSource, issues: EnvIssue[]): readonly AccountCategory[] {
+  const value = pick(source, 'REGISTRATION_CATEGORIES')
+  if (value === undefined) return ACCOUNT_CATEGORIES
+  const words = value.split(',').map((word) => word.trim())
+  const known = new Set<string>(ACCOUNT_CATEGORIES)
+  const valid = words.every((word) => known.has(word)) && new Set(words).size === words.length && words.length > 0
+  if (!valid) {
+    issues.push({ variable: 'REGISTRATION_CATEGORIES', message: `must be a comma-separated list of distinct words among ${ACCOUNT_CATEGORIES.join(', ')}` })
+    return ACCOUNT_CATEGORIES
+  }
+  return ACCOUNT_CATEGORIES.filter((category) => words.includes(category))
+}
+
 export function cookieSecureFor(appOrigin: string, nodeEnv: NodeEnv): boolean | undefined {
   if (appOrigin.startsWith('https://')) return true
   if (nodeEnv === 'production') return undefined
@@ -97,10 +128,11 @@ export function parseAuthEnv(source: EnvSource, nodeEnv: NodeEnv, appOrigin: str
   const privacyVersion = legalVersion(source, 'LEGAL_PRIVACY_VERSION', nodeEnv, issues)
   const adultEligibilityVersion = legalVersion(source, 'LEGAL_ADULT_ELIGIBILITY_VERSION', nodeEnv, issues)
   const open = registrationOpen(source, nodeEnv, issues)
+  const categories = registrationCategories(source, issues)
   const cookieSecure = cookieSecureFor(appOrigin, nodeEnv)
   if (cookieSecure === undefined) {
     issues.push({ variable: 'APP_ORIGIN', message: 'must be https:// unless it is a loopback http:// development origin (session cookies need Secure)' })
   }
   if (issues.length > 0) throw new EnvValidationError(issues)
-  return { legal: { termsVersion, privacyVersion, adultEligibilityVersion }, cookieSecure: cookieSecure as boolean, registrationOpen: open }
+  return { legal: { termsVersion, privacyVersion, adultEligibilityVersion }, cookieSecure: cookieSecure as boolean, registrationOpen: open, registrationCategories: categories }
 }

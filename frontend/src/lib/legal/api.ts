@@ -1,4 +1,5 @@
 import { createJsonClient, unexpectedResponse, type FetchLike } from '../api/client.ts'
+import { ACCOUNT_CATEGORIES, type AccountCategory } from '../auth/types.ts'
 import { LEGAL_DOCUMENT_KEYS, type LegalDeclarations, type LegalDocumentStanding, type LegalRequirements, type LegalStanding } from './types.ts'
 
 /**
@@ -77,7 +78,25 @@ export function parseLegalRequirements(value: unknown): LegalRequirements | null
   // Registration is open only on the backend's explicit word; a missing or
   // malformed flag closes it rather than refusing the answer, so the
   // acceptance page (which needs only the versions) keeps working.
-  return { minimumAge, documents: documents as LegalRequirements['documents'], registrationOpen: value['registrationOpen'] === true }
+  return {
+    minimumAge,
+    documents: documents as LegalRequirements['documents'],
+    registrationOpen: value['registrationOpen'] === true,
+    registrationCategories: parseRegistrationCategories(value['registrationCategories']),
+  }
+}
+
+/**
+ * The categories the backend reports, in the fixed order, unknown words
+ * dropped. A missing or malformed list, or one with no known category,
+ * means every category: the backend decides what it accepts, and the form
+ * only avoids offering what the backend has said it refuses.
+ */
+function parseRegistrationCategories(value: unknown): readonly AccountCategory[] {
+  if (!Array.isArray(value)) return ACCOUNT_CATEGORIES
+  const reported = new Set(value.filter((entry): entry is AccountCategory => (ACCOUNT_CATEGORIES as readonly unknown[]).includes(entry)))
+  const categories = ACCOUNT_CATEGORIES.filter((category) => reported.has(category))
+  return categories.length === 0 ? ACCOUNT_CATEGORIES : categories
 }
 
 function parseDocumentStanding(value: unknown): LegalDocumentStanding | null {

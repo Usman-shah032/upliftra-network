@@ -1,5 +1,32 @@
 import { ACCOUNT_CATEGORIES, type AccountCategory } from './types.ts'
 
+/** The label of each category on the registration forms. */
+export const REGISTRATION_ROLE_LABELS: Readonly<Record<AccountCategory, string>> = {
+  student: 'Student',
+  professional: 'Professional',
+  mentor: 'Mentor',
+  recruiter: 'Recruiter / Company',
+}
+
+/**
+ * The options the completion form offers: the categories the backend
+ * reports as open to registration (`registrationCategories`), in the
+ * fixed order. The backend refuses the rest, so they are not offered.
+ */
+export function registrationRoleOptions(open: readonly AccountCategory[]): { value: AccountCategory; label: string }[] {
+  return ACCOUNT_CATEGORIES.filter((category) => open.includes(category)).map((value) => ({ value, label: REGISTRATION_ROLE_LABELS[value] }))
+}
+
+/** True when the backend offers every category; false while registration is narrowed (the student-first launch). */
+export function allRolesOpen(open: readonly AccountCategory[]): boolean {
+  return ACCOUNT_CATEGORIES.every((category) => open.includes(category))
+}
+
+/** A preselected role only if it can be chosen; otherwise no preselection. */
+export function offeredRole(role: AccountCategory | '', open: readonly AccountCategory[]): AccountCategory | '' {
+  return role !== '' && open.includes(role) ? role : ''
+}
+
 /**
  * Carries the role chosen on the homepage portal cards (`/register?role=`)
  * across the e-mail round trip, so the completion page can preselect it.

@@ -140,4 +140,6 @@ export const AUTH_ERROR_CODES = {
   legalVersionMismatch: 'LEGAL_VERSION_MISMATCH',
   /** 403 on the three registration routes while the backend's `REGISTRATION_OPEN` is false. */
   registrationClosed: 'REGISTRATION_CLOSED',
+  /** 403 from `/register/complete` for a category outside the backend's `REGISTRATION_CATEGORIES`; the link is not consumed. */
+  registrationCategoryClosed: 'REGISTRATION_CATEGORY_CLOSED',
 } as const

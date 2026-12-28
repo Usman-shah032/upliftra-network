@@ -82,6 +82,8 @@ export function describeAuthError(error: unknown, shownFields: readonly string[]
       return 'The documents were updated while this page was open. Please review the current versions and confirm them again.'
     case AUTH_ERROR_CODES.registrationClosed:
       return 'Public registration is not open yet. Existing members can still sign in.'
+    case AUTH_ERROR_CODES.registrationCategoryClosed:
+      return 'Registration is not open for that role yet. Choose one of the roles offered; your link is still valid.'
     case AUTH_ERROR_CODES.originNotTrusted:
       return 'The request was not accepted. Reload the page and try again.'
     case AUTH_ERROR_CODES.rateLimited:

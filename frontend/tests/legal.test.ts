@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import { ApiError, NetworkError } from '../src/lib/api/client.ts'
 import { createAuthController } from '../src/lib/auth/controller.ts'
+import { allRolesOpen, offeredRole, registrationRoleOptions } from '../src/lib/auth/registrationRole.ts'
 import { guardLegalCompliance } from '../src/lib/auth/guards.ts'
 import { LEGAL_ACCEPT_PATH, legalAcceptPathFor, safeRedirectPath } from '../src/lib/auth/redirect.ts'
 import { authReducer, initialAuthState } from '../src/lib/auth/state.ts'
@@ -80,12 +81,39 @@ describe('legal API client', () => {
   })
 
   it('reads registration as open only on an explicit true, and still answers the versions when the flag is missing', () => {
-    const withoutFlag: Omit<typeof sampleRequirements, 'registrationOpen'> = { minimumAge: sampleRequirements.minimumAge, documents: sampleRequirements.documents }
+    const withoutFlag: Omit<typeof sampleRequirements, 'registrationOpen' | 'registrationCategories'> = { minimumAge: sampleRequirements.minimumAge, documents: sampleRequirements.documents }
     assert.equal(parseLegalRequirements(withoutFlag)?.registrationOpen, false, 'missing flag: closed, versions kept')
     assert.deepEqual(parseLegalRequirements(withoutFlag)?.documents, sampleRequirements.documents)
     assert.equal(parseLegalRequirements({ ...withoutFlag, registrationOpen: 'true' })?.registrationOpen, false, 'a string is not open')
     assert.equal(parseLegalRequirements({ ...withoutFlag, registrationOpen: false })?.registrationOpen, false)
     assert.equal(parseLegalRequirements({ ...withoutFlag, registrationOpen: true })?.registrationOpen, true)
+  })
+
+  it('reads the open registration categories in the fixed order, and offers every category when the backend reports none', () => {
+    const all = ['student', 'professional', 'mentor', 'recruiter']
+    const base = { minimumAge: sampleRequirements.minimumAge, documents: sampleRequirements.documents, registrationOpen: true }
+    assert.deepEqual(parseLegalRequirements(base)?.registrationCategories, all, 'an older backend: every category')
+    assert.deepEqual(parseLegalRequirements({ ...base, registrationCategories: ['student'] })?.registrationCategories, ['student'], 'the student-first launch')
+    assert.deepEqual(parseLegalRequirements({ ...base, registrationCategories: ['mentor', 'student'] })?.registrationCategories, ['student', 'mentor'], 'fixed order')
+    assert.deepEqual(parseLegalRequirements({ ...base, registrationCategories: ['student', 'admin', 42] })?.registrationCategories, ['student'], 'unknown entries dropped')
+    assert.deepEqual(parseLegalRequirements({ ...base, registrationCategories: [] })?.registrationCategories, all, 'an empty list cannot close registration on its own')
+    assert.deepEqual(parseLegalRequirements({ ...base, registrationCategories: 'student' })?.registrationCategories, all, 'a malformed list is ignored')
+  })
+})
+
+describe('registration role options', () => {
+  it('offers only the open categories, drops a preselection that is not offered, and knows when registration is narrowed', () => {
+    assert.deepEqual(
+      registrationRoleOptions(['student', 'professional', 'mentor', 'recruiter']).map((option) => option.value),
+      ['student', 'professional', 'mentor', 'recruiter'],
+    )
+    assert.deepEqual(registrationRoleOptions(['student']), [{ value: 'student', label: 'Student' }])
+    assert.deepEqual(registrationRoleOptions(['recruiter', 'student']).map((option) => option.label), ['Student', 'Recruiter / Company'])
+    assert.equal(offeredRole('mentor', ['student']), '', 'a homepage preselection of a closed role is dropped')
+    assert.equal(offeredRole('student', ['student']), 'student')
+    assert.equal(offeredRole('', ['student']), '')
+    assert.equal(allRolesOpen(['student', 'professional', 'mentor', 'recruiter']), true)
+    assert.equal(allRolesOpen(['student']), false)
   })
 })
 

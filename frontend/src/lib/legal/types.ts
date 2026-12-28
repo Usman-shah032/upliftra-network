@@ -7,6 +7,8 @@
  * request; everything here is navigation and presentation.
  */
 
+import type { AccountCategory } from '../auth/types.ts'
+
 /** The closed document vocabulary, in the order the backend lists it. */
 export const LEGAL_DOCUMENT_KEYS = ['terms', 'privacy', 'adult_eligibility'] as const
 export type LegalDocumentKey = (typeof LEGAL_DOCUMENT_KEYS)[number]
@@ -17,6 +19,13 @@ export type LegalRequirements = {
   documents: Readonly<Record<LegalDocumentKey, { version: string }>>
   /** The backend's `REGISTRATION_OPEN`; anything but an explicit `true` in the answer is read as closed. */
   registrationOpen: boolean
+  /**
+   * The backend's `REGISTRATION_CATEGORIES`: the categories a registration
+   * may be completed with, in the fixed order (the student-first launch
+   * lists students only). A backend that does not report the list offers
+   * every category, as before; the backend refuses a closed one anyway.
+   */
+  registrationCategories: readonly AccountCategory[]
 }
 
 /**

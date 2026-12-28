@@ -102,6 +102,7 @@ async function main(): Promise<void> {
     legal: config.auth.legal,
     cookieSecure: config.auth.cookieSecure,
     registrationOpen: config.auth.registrationOpen,
+    registrationCategories: config.auth.registrationCategories,
     clock: systemClock,
   })
   // Object storage for profile pictures: built from validated configuration only; no request

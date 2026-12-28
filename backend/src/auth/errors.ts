@@ -13,10 +13,16 @@ export const AUTH_ERROR_CODES = {
   forbidden: 'FORBIDDEN',
   /** Public registration is closed by configuration (`REGISTRATION_OPEN`); existing members are unaffected. */
   registrationClosed: 'REGISTRATION_CLOSED',
+  /** The chosen registration category is not open by configuration (`REGISTRATION_CATEGORIES`); the token is not consumed. */
+  registrationCategoryClosed: 'REGISTRATION_CATEGORY_CLOSED',
 } as const
 
 export function registrationClosed(): AppError {
   return new AppError(AUTH_ERROR_CODES.registrationClosed, 403, 'Public registration is not open yet.')
+}
+
+export function registrationCategoryClosed(): AppError {
+  return new AppError(AUTH_ERROR_CODES.registrationCategoryClosed, 403, 'Registration is not open for this role yet.')
 }
 
 export function invalidCredentials(): AppError {

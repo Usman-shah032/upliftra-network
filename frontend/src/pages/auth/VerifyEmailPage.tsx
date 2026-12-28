@@ -23,8 +23,8 @@ import {
   type FieldErrors,
 } from '../../lib/auth'
 import { afterRegistration, switchToNewAccount } from '../../lib/auth/registrationCompletion.ts'
-import { parseRegistrationRole, takeRegistrationRole } from '../../lib/auth/registrationRole.ts'
-import { AUTH_ERROR_CODES, type AccountCategory } from '../../lib/auth/types.ts'
+import { allRolesOpen, offeredRole, parseRegistrationRole, registrationRoleOptions, takeRegistrationRole } from '../../lib/auth/registrationRole.ts'
+import { ACCOUNT_CATEGORIES, AUTH_ERROR_CODES, type AccountCategory } from '../../lib/auth/types.ts'
 import { useFragmentToken } from '../../lib/auth/useFragmentToken.ts'
 import {
   LEGAL_DOCUMENT_KEYS,
@@ -47,13 +47,6 @@ import {
 
 const linkClass =
   'rounded-sm font-semibold text-brand-600 transition-colors duration-150 hover:text-brand-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus/30'
-
-const roleOptions: { value: AccountCategory; label: string }[] = [
-  { value: 'student', label: 'Student' },
-  { value: 'professional', label: 'Professional' },
-  { value: 'mentor', label: 'Mentor' },
-  { value: 'recruiter', label: 'Recruiter / Company' },
-]
 
 /**
  * Field names this form renders errors for; details on any other field keep
@@ -147,7 +140,7 @@ function VerifyEmailPage() {
     if (!registrationAvailability(requirements.requirements, legalPublications).open) return
 
     const nameCheck = checkDisplayName(displayName)
-    const roleCheck = checkCategory(role)
+    const roleCheck = checkCategory(offeredRole(role, requirements.requirements.registrationCategories))
     const passwordCheck = checkNewPassword(password)
     const confirmCheck = checkPasswordConfirmation(password, confirmPassword)
     const errors: Record<string, string> = {}
@@ -346,6 +339,15 @@ function VerifyEmailPage() {
   // here as the version the backend records: the form gives way to the
   // explanation. The link keeps its own lifetime meanwhile.
   const availability = requirements.status === 'ready' ? registrationAvailability(requirements.requirements, legalPublications) : null
+  // Only the categories the backend reports as open are offered (the
+  // student-first launch lists students only); a preselection from the
+  // homepage that is not offered is dropped rather than submitted.
+  const openCategories = requirements.status === 'ready' ? requirements.requirements.registrationCategories : ACCOUNT_CATEGORIES
+  const roleOptions = registrationRoleOptions(openCategories)
+  const selectedRole = offeredRole(role, openCategories)
+  const roleHint = allRolesOpen(openCategories)
+    ? 'Mentor and recruiter access is confirmed by Upliftra Network separately; choosing it here only tells us how you want to take part.'
+    : 'Only the roles listed are open to registration right now. Mentor and recruiter registration follows in a later phase and is confirmed by Upliftra Network separately.'
   if (availability !== null && !availability.open) {
     return (
       <div className="w-full">
@@ -419,10 +421,10 @@ function VerifyEmailPage() {
           placeholder="Select your role"
           options={roleOptions}
           required
-          value={role}
+          value={selectedRole}
           onChange={(event) => setRole(parseRegistrationRole(event.target.value))}
           error={fieldErrors['category']}
-          hint="Mentor and recruiter access is confirmed by Upliftra Network separately; choosing it here only tells us how you want to take part."
+          hint={roleHint}
           disabled={submitting}
         />
 

@@ -36,6 +36,7 @@ export const sampleRequirements: LegalRequirements = {
   minimumAge: 18,
   documents: { terms: { version: '2026-12-draft' }, privacy: { version: '2026-12-draft' }, adult_eligibility: { version: '2026-12-draft' } },
   registrationOpen: true,
+  registrationCategories: ['student', 'professional', 'mentor', 'recruiter'],
 }
 
 /** The declarations a form built from `sampleRequirements` sends. */

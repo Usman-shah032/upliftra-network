@@ -40,7 +40,7 @@ export function createLegalRouter(auth: AuthModule): Router {
   router.use(noStore)
 
   router.get('/requirements', reads, (_req, res) => {
-    res.status(200).json(publicLegalRequirements(auth.legal.requirements, auth.registrationOpen))
+    res.status(200).json(publicLegalRequirements(auth.legal.requirements, auth.registrationOpen, auth.registrationCategories))
   })
 
   router.get('/status', reads, session, signedIn, async (_req, res) => {

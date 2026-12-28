@@ -14,7 +14,7 @@ import {
   registerStartBodySchema,
   resetPasswordBodySchema,
 } from '../../auth/validation.js'
-import { registrationClosed } from '../../auth/errors.js'
+import { registrationCategoryClosed, registrationClosed } from '../../auth/errors.js'
 import { publicLegalStatus } from '../../legal/contracts.js'
 import { authenticate, requireAuthenticated } from '../../middleware/authenticate.js'
 import { requireJson } from '../../middleware/requireJson.js'
@@ -106,6 +106,10 @@ export function createAuthRouter(auth: AuthModule, options: AuthRouterOptions = 
 
   router.post('/register/complete', origin, registrationOpen, attempts, json, async (req, res) => {
     const body = parseBody(registerCompleteBodySchema, req.body)
+    // A category outside the configured list (`REGISTRATION_CATEGORIES`) is
+    // refused here, before the token is looked up or consumed, so the link
+    // keeps its own lifetime and the person can complete with an open one.
+    if (!auth.registrationCategories.includes(body.category)) throw registrationCategoryClosed()
     const account = await auth.registration.complete({
       ...context(req),
       token: body.token,
